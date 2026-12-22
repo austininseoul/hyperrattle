@@ -272,38 +272,19 @@ fn blur_alpha_separable(img: &mut ImageF32, radius: f32) {
     let w = img.width as usize;
     let h = img.height as usize;
     let sigma = (radius * 0.5).max(0.5);
-    let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
-    let mut weights = Vec::with_capacity((2 * r + 1) as usize);
-    let mut wsum = 0.0_f32;
-    for k in -r..=r {
-        let wt = (-(k * k) as f32 * inv_2s2).exp();
-        weights.push(wt);
-        wsum += wt;
-    }
-    for wt in &mut weights {
-        *wt /= wsum;
-    }
-
-    let mut tmp = vec![0.0_f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = 0.0_f32;
-            for (ki, &wt) in weights.iter().enumerate() {
-                let sx = (x as i32 + ki as i32 - r).clamp(0, w as i32 - 1) as usize;
-                acc += img.data[(y * w + sx) * 4 + 3] * wt;
-            }
-            tmp[y * w + x] = acc;
-        }
-    }
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = 0.0_f32;
-            for (ki, &wt) in weights.iter().enumerate() {
-                let sy = (y as i32 + ki as i32 - r).clamp(0, h as i32 - 1) as usize;
-                acc += tmp[sy * w + x] * wt;
-            }
-            img.data[(y * w + x) * 4 + 3] = acc.clamp(0.0, 1.0);
-        }
+    let weights = crate::model::kernels::gaussian_weights(sigma, r);
+    let alpha: Vec<f32> = img.data.chunks_exact(4).map(|p| p[3]).collect();
+    let blurred = crate::model::kernels::convolve_separable(
+        &alpha,
+        w,
+        h,
+        1,
+        Some(&weights),
+        Some(&weights),
+        crate::model::kernels::Edge::Clamp,
+    );
+    for (px, a) in img.data.chunks_exact_mut(4).zip(blurred) {
+        px[3] = a.clamp(0.0, 1.0);
     }
 }
 

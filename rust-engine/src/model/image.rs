@@ -1,5 +1,6 @@
 //! 32-bit floating-point HDR image surface, multi-channel render frame, and audio clip types.
 
+use rayon::prelude::*;
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -32,10 +33,8 @@ impl ImageF32 {
     /// Creates a new image filled uniformly with `rgba` (unclamped HDR values allowed).
     pub fn filled(width: u32, height: u32, rgba: [f32; 4]) -> Self {
         let pixels = (width as usize).saturating_mul(height as usize);
-        let mut data = Vec::with_capacity(pixels.saturating_mul(4));
-        for _ in 0..pixels {
-            data.extend_from_slice(&rgba);
-        }
+        // `repeat` fills by doubling memcpy — far faster than a per-pixel push loop.
+        let data = rgba.repeat(pixels);
         Self { width, height, data }
     }
 
@@ -91,6 +90,7 @@ impl ImageF32 {
     }
 
     /// Bilinear sample at floating-point pixel coordinates `(x, y)`, treating out-of-bounds as transparent black.
+    #[inline]
     pub fn sample_bilinear(&self, x: f32, y: f32) -> [f32; 4] {
         if self.is_empty() || !x.is_finite() || !y.is_finite() {
             return [0.0; 4];
@@ -100,10 +100,31 @@ impl ImageF32 {
         let fx = x - x0 as f32;
         let fy = y - y0 as f32;
 
-        let p00 = self.get_pixel(x0, y0);
-        let p10 = self.get_pixel(x0 + 1, y0);
-        let p01 = self.get_pixel(x0, y0 + 1);
-        let p11 = self.get_pixel(x0 + 1, y0 + 1);
+        // Interior fast path: all four taps in bounds -> direct slice reads, no per-tap checks.
+        let (p00, p10, p01, p11) = if x0 >= 0
+            && y0 >= 0
+            && x0 + 1 < self.width as i32
+            && y0 + 1 < self.height as i32
+            && self.data.len() >= self.pixel_count() * 4
+        {
+            let stride = self.width as usize * 4;
+            let i0 = y0 as usize * stride + x0 as usize * 4;
+            let i1 = i0 + stride;
+            let d = &self.data;
+            (
+                [d[i0], d[i0 + 1], d[i0 + 2], d[i0 + 3]],
+                [d[i0 + 4], d[i0 + 5], d[i0 + 6], d[i0 + 7]],
+                [d[i1], d[i1 + 1], d[i1 + 2], d[i1 + 3]],
+                [d[i1 + 4], d[i1 + 5], d[i1 + 6], d[i1 + 7]],
+            )
+        } else {
+            (
+                self.get_pixel(x0, y0),
+                self.get_pixel(x0 + 1, y0),
+                self.get_pixel(x0, y0 + 1),
+                self.get_pixel(x0 + 1, y0 + 1),
+            )
+        };
 
         let w00 = (1.0 - fx) * (1.0 - fy);
         let w10 = fx * (1.0 - fy);
@@ -325,30 +346,50 @@ impl ImageF32 {
             return;
         }
 
-        for sy in y_start..y_end {
-            let dy = (sy + dst_y) as u32;
-            for sx in x_start..x_end {
-                let dx = (sx + dst_x) as u32;
-                let s = src.get_pixel(sx, sy);
-                let sa = (s[3] * op).clamp(0.0, 1.0);
-                if sa <= 0.0 {
-                    continue;
+        // Row-parallel Source-Over (rows are independent).
+        let dw = self.width as usize;
+        let sw = src.width as usize;
+        let (ys, ye) = ((y_start + dst_y) as usize, (y_end + dst_y) as usize);
+        let src_data = &src.data;
+        self.data[ys * dw * 4..ye * dw * 4]
+            .par_chunks_mut(dw * 4)
+            .enumerate()
+            .for_each(|(off, drow)| {
+                let sy = y_start as usize + off;
+                let srow = &src_data[sy * sw * 4..(sy + 1) * sw * 4];
+                // Fully transparent-black spans contribute nothing (sa == 0): find the live span
+                // with a vectorisable scan instead of testing every pixel.
+                let span = &srow[x_start as usize * 4..x_end as usize * 4];
+                let Some(first) = span.iter().position(|v| *v != 0.0) else {
+                    return;
+                };
+                let last = span.iter().rposition(|v| *v != 0.0).unwrap_or(first);
+                let (lo, hi) = (x_start + (first / 4) as i32, x_start + (last / 4) as i32 + 1);
+                for sx in lo..hi {
+                    let dx = (sx + dst_x) as usize;
+                    let si = sx as usize * 4;
+                    let s = [srow[si], srow[si + 1], srow[si + 2], srow[si + 3]];
+                    let sa = (s[3] * op).clamp(0.0, 1.0);
+                    if sa <= 0.0 {
+                        continue;
+                    }
+                    let di = dx * 4;
+                    let d = [drow[di], drow[di + 1], drow[di + 2], drow[di + 3]];
+                    let da = d[3].clamp(0.0, 1.0);
+                    let out_a = sa + da * (1.0 - sa);
+                    let px = if out_a <= 1e-7 {
+                        [0.0; 4]
+                    } else {
+                        let inv_a = 1.0 / out_a;
+                        let d_weight = da * (1.0 - sa);
+                        let r = (s[0] * sa + d[0] * d_weight) * inv_a;
+                        let g = (s[1] * sa + d[1] * d_weight) * inv_a;
+                        let b = (s[2] * sa + d[2] * d_weight) * inv_a;
+                        [r, g, b, out_a]
+                    };
+                    drow[di..di + 4].copy_from_slice(&px);
                 }
-                let d = self.get_pixel(dx as i32, dy as i32);
-                let da = d[3].clamp(0.0, 1.0);
-                let out_a = sa + da * (1.0 - sa);
-                if out_a <= 1e-7 {
-                    self.set_pixel(dx, dy, [0.0; 4]);
-                } else {
-                    let inv_a = 1.0 / out_a;
-                    let d_weight = da * (1.0 - sa);
-                    let r = (s[0] * sa + d[0] * d_weight) * inv_a;
-                    let g = (s[1] * sa + d[1] * d_weight) * inv_a;
-                    let b = (s[2] * sa + d[2] * d_weight) * inv_a;
-                    self.set_pixel(dx, dy, [r, g, b, out_a]);
-                }
-            }
-        }
+            });
     }
 }
 

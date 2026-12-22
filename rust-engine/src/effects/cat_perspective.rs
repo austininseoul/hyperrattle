@@ -64,49 +64,16 @@ fn blur_alpha(mask: &[f32], w: u32, h: u32, sigma: f32) -> Vec<f32> {
         return mask.to_vec();
     }
     let r = (sigma * 2.5).ceil().clamp(1.0, 48.0) as i32;
-    let inv2s2 = 1.0 / (2.0 * sigma * sigma);
-    let mut k = Vec::with_capacity((2 * r + 1) as usize);
-    let mut sum = 0.0_f32;
-    for i in -r..=r {
-        let v = (-(i * i) as f32 * inv2s2).exp();
-        k.push(v);
-        sum += v;
-    }
-    for v in &mut k {
-        *v /= sum;
-    }
-
-    let wi = w as i32;
-    let hi = h as i32;
-    let mut tmp = vec![0.0_f32; mask.len()];
-    for y in 0..hi {
-        let row = (y as usize) * (w as usize);
-        for x in 0..wi {
-            let mut acc = 0.0;
-            for (i, &wt) in k.iter().enumerate() {
-                let sx = x + i as i32 - r;
-                if sx >= 0 && sx < wi {
-                    acc += mask[row + sx as usize] * wt;
-                }
-            }
-            tmp[row + x as usize] = acc;
-        }
-    }
-
-    let mut out = vec![0.0_f32; mask.len()];
-    for y in 0..hi {
-        for x in 0..wi {
-            let mut acc = 0.0;
-            for (i, &wt) in k.iter().enumerate() {
-                let sy = y + i as i32 - r;
-                if sy >= 0 && sy < hi {
-                    acc += tmp[(sy as usize) * (w as usize) + x as usize] * wt;
-                }
-            }
-            out[(y as usize) * (w as usize) + x as usize] = acc;
-        }
-    }
-    out
+    let k = crate::model::kernels::gaussian_weights(sigma, r);
+    crate::model::kernels::convolve_separable(
+        mask,
+        w as usize,
+        h as usize,
+        1,
+        Some(&k),
+        Some(&k),
+        crate::model::kernels::Edge::Zero,
+    )
 }
 
 /// Returns specifications for the Perspective category (10 effects).

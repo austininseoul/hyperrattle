@@ -78,54 +78,21 @@ fn gaussian_blur_separable(src: &ImageF32, sigma_x: f32, sigma_y: f32, repeat_ed
             return vec![1.0];
         }
         let r = (sigma * 3.0).ceil().clamp(1.0, 64.0) as i32;
-        let mut k = Vec::with_capacity((2 * r + 1) as usize);
-        let inv2s2 = 1.0 / (2.0 * sigma * sigma);
-        let mut sum = 0.0_f32;
-        for i in -r..=r {
-            let v = (-(i * i) as f32 * inv2s2).exp();
-            k.push(v);
-            sum += v;
-        }
-        for v in &mut k {
-            *v /= sum;
-        }
-        k
+        crate::model::kernels::gaussian_weights(sigma, r)
     };
-
     let kx = build_kernel(sigma_x);
-    let rx = (kx.len() as i32 - 1) / 2;
-    let mut tmp = ImageF32::new(src.width, src.height);
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = [0.0_f32; 4];
-            for (i, &wt) in kx.iter().enumerate() {
-                let sx = x + i as i32 - rx;
-                let p = if repeat_edge { src.get_pixel_clamped(sx, y) } else { src.get_pixel(sx, y) };
-                for c in 0..4 {
-                    acc[c] += p[c] * wt;
-                }
-            }
-            tmp.set_pixel(x as u32, y as u32, acc);
-        }
-    }
-
     let ky = build_kernel(sigma_y);
-    let ry = (ky.len() as i32 - 1) / 2;
-    let mut out = ImageF32::new(src.width, src.height);
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = [0.0_f32; 4];
-            for (i, &wt) in ky.iter().enumerate() {
-                let sy = y + i as i32 - ry;
-                let p = if repeat_edge { tmp.get_pixel_clamped(x, sy) } else { tmp.get_pixel(x, sy) };
-                for c in 0..4 {
-                    acc[c] += p[c] * wt;
-                }
-            }
-            out.set_pixel(x as u32, y as u32, acc);
-        }
-    }
-    out
+    let edge = if repeat_edge { crate::model::kernels::Edge::Clamp } else { crate::model::kernels::Edge::Zero };
+    let data = crate::model::kernels::convolve_separable(
+        &src.data,
+        src.width as usize,
+        src.height as usize,
+        4,
+        Some(&kx),
+        Some(&ky),
+        edge,
+    );
+    ImageF32 { width: src.width, height: src.height, data }
 }
 
 fn glyph_5x7(ch: char) -> [u8; 7] {

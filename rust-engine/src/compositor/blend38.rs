@@ -441,6 +441,14 @@ pub fn composite_image_blend(
     let dancing = mode == BlendMode::DancingDissolve;
     let seed_mix = if dancing { frame_seed.wrapping_mul(0x9E37_79B9) } else { 0 };
 
+    // Every mode except the four stencil/silhouette modes returns `dst` untouched for a fully
+    // transparent-black source pixel, so those pixels (typically most of a comp-sized layer
+    // buffer holding a small title or shape) can be skipped without changing the result.
+    let skip_empty = !matches!(
+        mode,
+        BlendMode::StencilAlpha | BlendMode::StencilLuma | BlendMode::SilhouetteAlpha | BlendMode::SilhouetteLuma
+    );
+
     dst.data
         .par_chunks_mut(dst_stride)
         .take(h)
@@ -448,7 +456,16 @@ pub fn composite_image_blend(
         .for_each(|(y, dst_row)| {
             let src_row = &src.data[y * src_stride..y * src_stride + w * 4];
             let y_hash = (y as u32).wrapping_mul(0x27D4_EB2D) ^ seed_mix;
-            for x in 0..w {
+            let (x_begin, x_end) = if skip_empty {
+                let Some(first) = src_row.iter().position(|v| *v != 0.0) else {
+                    return;
+                };
+                let last = src_row.iter().rposition(|v| *v != 0.0).unwrap_or(first);
+                (first / 4, last / 4 + 1)
+            } else {
+                (0, w)
+            };
+            for x in x_begin..x_end {
                 let i = x * 4;
                 let d = [dst_row[i], dst_row[i + 1], dst_row[i + 2], dst_row[i + 3]];
                 let s = [src_row[i], src_row[i + 1], src_row[i + 2], src_row[i + 3]];

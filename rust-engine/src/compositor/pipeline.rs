@@ -71,6 +71,14 @@ pub fn render_comp_frame(
     effect_runner: EffectRunner<'_>,
     expr_eval: Option<ExprEvalFn<'_>>,
 ) -> RenderFrame {
+    let _p = crate::profile::scope(|| format!("FRAME comp {comp_id} @ {time:.3}s scale {}", opts.resolution_scale));
+    // Warm the global font library on the pool while lower layers render, so the first text
+    // layer doesn't stall the frame on font discovery + parsing.
+    if project.comps().any(|c| c.layers.iter().any(|l| l.kind == LayerKind::Text)) {
+        rayon::spawn(|| {
+            let _ = crate::text::font::global_font_library();
+        });
+    }
     let mut visited = HashSet::new();
     render_comp_recursive(project, comp_id, time, opts, effect_runner, expr_eval, 0, &mut visited)
 }
@@ -196,6 +204,7 @@ fn render_comp_recursive(
 
         // Flush any accumulated 3D bin before rendering a 2D or Adjustment layer!
         if !pending_3d_cards.is_empty() {
+            let _p = crate::profile::scope(|| format!("3d bin ({} cards)", pending_3d_cards.len()));
             flush_3d_bin(comp, &pending_3d_cards, &lights, out_w, out_h, scale, time, opts, &mut frame);
             pending_3d_cards.clear();
             rendered_any_3d = true;
@@ -224,6 +233,7 @@ fn render_comp_recursive(
         }
 
         // Render 2D Layer (with optional Motion Blur shutter accumulation!).
+        let _layer_prof = crate::profile::scope(|| format!("layer total `{}` (depth {depth})", layer.name));
         let use_mb = opts.motion_blur && comp.motion_blur_enabled && layer.motion_blur;
         let rendered_comp_space = if use_mb {
             render_2d_layer_motion_blurred(
@@ -267,6 +277,7 @@ fn render_comp_recursive(
 
         // Apply Layer Styles in comp space (so drop shadows & outer glows aren't clipped to layer bounds).
         if !layer.layer_styles.is_empty() {
+            let _p = crate::profile::scope(|| format!("  layer styles `{}`", layer.name));
             layer_img = apply_layer_styles(&layer_img, &layer.layer_styles, comp.global_light, time);
         }
 
@@ -292,14 +303,12 @@ fn render_comp_recursive(
             }
         }
 
-        // Store in aux_layers for subsequent layers' Displacement / Set Matte / etc. effects.
-        aux_layers.insert(layer.uid, layer_img.clone());
-
         // Composite onto frame with layer's BlendMode & evaluated opacity.
         let opacity = (eval_prop_f64(project, comp, layer, &layer.transform.opacity, time, opts, expr_eval, 100.0)
             * 0.01)
             .clamp(0.0, 1.0) as f32;
         let frame_seed = (time * comp.frame_rate.as_f64()).round() as i64;
+        let _p = crate::profile::scope(|| format!("  blend+ids `{}`", layer.name));
         composite_image_blend(
             &mut frame.color,
             &layer_img,
@@ -311,18 +320,23 @@ fn render_comp_recursive(
         // Record Cryptomatte / object IDs where layer contributes opaque coverage.
         if let Some(ref mut ids) = frame.object_ids {
             let uid32 = layer.uid as u32;
-            for (i, px) in layer_img.data.chunks_exact(4).enumerate() {
-                if px[3] * opacity > 0.25 && i < ids.len() {
-                    ids[i] = uid32;
+            ids.par_iter_mut().zip(layer_img.data.par_chunks_exact(4)).for_each(|(id, px)| {
+                if px[3] * opacity > 0.25 {
+                    *id = uid32;
                 }
-            }
+            });
         }
+
+        // Store in aux_layers for subsequent layers' Displacement / Set Matte / etc. effects
+        // (moved, not cloned: the composite above only needed a borrow).
+        aux_layers.insert(layer.uid, layer_img);
     }
 
     // Flush trailing 3D bin (or wireframe-only view if requested).
     if !pending_3d_cards.is_empty()
         || (opts.show_wireframes && !rendered_any_3d && (opts.camera_view != CameraView::ActiveCamera || !lights.is_empty()))
     {
+        let _p = crate::profile::scope(|| format!("3d bin trailing ({} cards)", pending_3d_cards.len()));
         flush_3d_bin(comp, &pending_3d_cards, &lights, out_w, out_h, scale, time, opts, &mut frame);
     }
 
@@ -757,6 +771,12 @@ fn render_2d_layer_at_time(
         .mul(world_2d)
         .mul(Mat2D::translate(-local_origin[0], -local_origin[1]));
 
+    let _p = crate::profile::scope(|| {
+        format!(
+            "  warp `{}` {}x{} -> {out_w}x{out_h} [{:.3} {:.3} {:.3} {:.3} | {:.3} {:.3}]",
+            layer.name, local_img.width, local_img.height, to_out.a, to_out.b, to_out.c, to_out.d, to_out.tx, to_out.ty
+        )
+    });
     warp_image_2d(&local_img, out_w, out_h, to_out, layer.quality_best)
 }
 
@@ -777,6 +797,7 @@ fn render_layer_local_source(
     frame: &RenderFrame,
     aux_layers: &HashMap<u64, ImageF32>,
 ) -> (ImageF32, [f32; 2]) {
+    let src_prof = crate::profile::scope(|| format!("  source `{}` ({:?})", layer.name, layer.kind));
     let (mut img, origin) = match layer.kind {
         LayerKind::Solid | LayerKind::Guide => {
             let (w, h, col) = resolve_solid_source(project, comp, layer);
@@ -826,6 +847,7 @@ fn render_layer_local_source(
         }
     };
 
+    drop(src_prof);
     if img.is_empty() {
         return (img, origin);
     }
@@ -861,6 +883,9 @@ fn render_layer_local_source(
                 prev_frames: &[],
                 seed: layer.uid ^ eff.uid,
             };
+            let _p = crate::profile::scope(|| {
+                format!("  effect {} on `{}` {}x{}", eff.effect_id, layer.name, img.width, img.height)
+            });
             img = effect_runner(&eff.effect_id, &params, &img, &ctx);
         }
     }

@@ -1569,59 +1569,21 @@ fn gaussian_blur_premul_rgba(buf: &mut [f32], w: usize, h: usize, sigma_x: f32, 
     if w == 0 || h == 0 {
         return;
     }
-    let mut tmp = buf.to_vec();
-
-    if sigma_x > 0.05 {
-        let kx = gaussian_kernel(sigma_x);
-        let rx = (kx.len() / 2) as i32;
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = [0.0_f32; 4];
-                for (ki, &weight) in kx.iter().enumerate() {
-                    let sx = x as i32 + ki as i32 - rx;
-                    if sx >= 0 && sx < w as i32 {
-                        let off = (y * w + sx as usize) * 4;
-                        acc[0] += buf[off] * weight;
-                        acc[1] += buf[off + 1] * weight;
-                        acc[2] += buf[off + 2] * weight;
-                        acc[3] += buf[off + 3] * weight;
-                    }
-                }
-                let dst = (y * w + x) * 4;
-                tmp[dst] = acc[0];
-                tmp[dst + 1] = acc[1];
-                tmp[dst + 2] = acc[2];
-                tmp[dst + 3] = acc[3];
-            }
-        }
+    let kx = (sigma_x > 0.05).then(|| gaussian_kernel(sigma_x));
+    let ky = (sigma_y > 0.05).then(|| gaussian_kernel(sigma_y));
+    if kx.is_none() && ky.is_none() {
+        return;
     }
-
-    if sigma_y > 0.05 {
-        let ky = gaussian_kernel(sigma_y);
-        let ry = (ky.len() / 2) as i32;
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = [0.0_f32; 4];
-                for (ki, &weight) in ky.iter().enumerate() {
-                    let sy = y as i32 + ki as i32 - ry;
-                    if sy >= 0 && sy < h as i32 {
-                        let off = (sy as usize * w + x) * 4;
-                        acc[0] += tmp[off] * weight;
-                        acc[1] += tmp[off + 1] * weight;
-                        acc[2] += tmp[off + 2] * weight;
-                        acc[3] += tmp[off + 3] * weight;
-                    }
-                }
-                let dst = (y * w + x) * 4;
-                buf[dst] = acc[0];
-                buf[dst + 1] = acc[1];
-                buf[dst + 2] = acc[2];
-                buf[dst + 3] = acc[3];
-            }
-        }
-    } else if sigma_x > 0.05 {
-        buf.copy_from_slice(&tmp);
-    }
+    let out = crate::model::kernels::convolve_separable(
+        buf,
+        w,
+        h,
+        4,
+        kx.as_deref(),
+        ky.as_deref(),
+        crate::model::kernels::Edge::Zero,
+    );
+    buf[..out.len()].copy_from_slice(&out);
 }
 
 #[cfg(test)]

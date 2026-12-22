@@ -17,8 +17,8 @@ use crate::effects::{EffectContext, apply_effect, builtin_presets, effect_catalo
 use crate::expr::evaluate_expression;
 use crate::io_policy::IoPolicy;
 use crate::model::{
-    Comp, FrameRate, History, ImageF32, Layer, OutputFormat, Project, PropValue, Property,
-    RenderFrame,
+    Comp, FrameRate, History, ImageF32, Layer, OutputFormat, Project, ProjectItem, PropValue,
+    Property, RenderFrame,
 };
 use crate::render3d::CameraView;
 use crate::script::ScriptUiWindowDescriptor;
@@ -230,6 +230,73 @@ pub struct StudioSession {
     pub(crate) render_progress: RenderProgressSnapshot,
     pub(crate) jobs: Vec<BackgroundJob>,
     pub(crate) next_job_id: u64,
+    pub(crate) frame_cache: FrameCache,
+}
+
+/// Interactive-viewer RAM cache (After Effects' "green bar"): finished frames keyed by a hash of
+/// the full serialized project + comp + time + render options, so revisiting a frame while
+/// scrubbing, looping a RAM preview or repainting the viewer is a memcpy instead of a re-render.
+/// Any edit changes the project hash, so stale frames can never be served. Bounded by the
+/// `memory.ramCacheMb` preference (oldest frames evicted first; `0` disables caching).
+#[derive(Default)]
+pub struct FrameCache {
+    entries: std::collections::VecDeque<(u64, RenderFrame, usize)>,
+    bytes: usize,
+    pub hits: u64,
+    pub misses: u64,
+}
+
+impl FrameCache {
+    fn frame_bytes(f: &RenderFrame) -> usize {
+        f.color.data.len() * 4
+            + f.depth.as_ref().map_or(0, |d| d.len() * 4)
+            + f.object_ids.as_ref().map_or(0, |d| d.len() * 4)
+            + f.normals.as_ref().map_or(0, |d| d.len() * 12)
+            + f.extra_channels.values().map(|v| v.len() * 4).sum::<usize>()
+    }
+
+    fn get(&mut self, key: u64) -> Option<RenderFrame> {
+        let pos = self.entries.iter().position(|(k, _, _)| *k == key)?;
+        // Move to the back (most recently used).
+        let entry = self.entries.remove(pos)?;
+        let frame = entry.1.clone();
+        self.entries.push_back(entry);
+        Some(frame)
+    }
+
+    fn insert(&mut self, key: u64, frame: &RenderFrame, cap_bytes: usize) {
+        let size = Self::frame_bytes(frame);
+        if cap_bytes == 0 || size > cap_bytes {
+            return;
+        }
+        while self.bytes + size > cap_bytes {
+            let Some((_, _, sz)) = self.entries.pop_front() else { break };
+            self.bytes -= sz;
+        }
+        self.entries.push_back((key, frame.clone(), size));
+        self.bytes += size;
+    }
+
+    /// Drops every cached frame.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    /// Number of cached frames.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// True when no frames are cached.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Bytes currently held by cached frames.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
 }
 
 impl Default for StudioSession {
@@ -301,6 +368,7 @@ impl StudioSession {
             render_progress: RenderProgressSnapshot::default(),
             jobs: Vec::new(),
             next_job_id: 1,
+            frame_cache: FrameCache::default(),
         }
     }
 
@@ -351,9 +419,52 @@ impl StudioSession {
             eval_expressions: true,
         };
         let started = Instant::now();
+        let cap_bytes = self.prefs.get("memory.ramCacheMb").and_then(Value::as_u64).unwrap_or(2048) as usize * 1024 * 1024;
+        let key = (cap_bytes > 0).then(|| self.frame_cache_key(comp_id, self.current_time, &opts)).flatten();
+        if let Some(k) = key
+            && let Some(frame) = self.frame_cache.get(k)
+        {
+            self.frame_cache.hits += 1;
+            self.last_render_ms = started.elapsed().as_secs_f64() * 1000.0;
+            return Ok(frame);
+        }
         let frame = self.render_frame_at(comp_id, self.current_time, &opts)?;
+        if let Some(k) = key {
+            self.frame_cache.misses += 1;
+            self.frame_cache.insert(k, &frame, cap_bytes);
+        }
         self.last_render_ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(frame)
+    }
+
+    /// Viewer RAM-cache key: hash of the serialized project + comp + time + render options.
+    fn frame_cache_key(&self, comp_id: u64, time: f64, opts: &RenderOptions) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let bytes = serde_json::to_vec(&self.project).ok()?;
+        bytes.hash(&mut h);
+        // Decoded footage is `serde(skip)`: fold in its presence + dimensions too.
+        for item in &self.project.items {
+            if let ProjectItem::Footage(f) = item
+                && let Some(img) = &f.cached_image
+            {
+                (f.id, img.width, img.height, img.data.len()).hash(&mut h);
+            }
+        }
+        comp_id.hash(&mut h);
+        time.to_bits().hash(&mut h);
+        format!("{opts:?}").hash(&mut h);
+        Some(h.finish())
+    }
+
+    /// Viewer RAM cache statistics `(frames, bytes, hits, misses)`.
+    pub fn frame_cache_stats(&self) -> (usize, usize, u64, u64) {
+        (self.frame_cache.len(), self.frame_cache.bytes(), self.frame_cache.hits, self.frame_cache.misses)
+    }
+
+    /// Purges the viewer RAM cache.
+    pub fn purge_frame_cache(&mut self) {
+        self.frame_cache.clear();
     }
 
     /// Renders composition `comp_id` at `time` (seconds), wiring all 308 built-in HDR effects

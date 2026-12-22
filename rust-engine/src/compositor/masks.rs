@@ -314,45 +314,17 @@ pub fn gaussian_blur_mask(mask: &[f32], width: u32, height: u32, radius_x: f32, 
     if w == 0 || h == 0 || (radius_x < 0.05 && radius_y < 0.05) {
         return mask.to_vec();
     }
-
-    let tmp = if radius_x >= 0.05 {
-        let kernel = build_gaussian_kernel(radius_x);
-        let half = (kernel.len() / 2) as i32;
-        let mut horiz = vec![0.0_f32; w * h];
-        horiz.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-            let src_row = &mask[y * w..(y + 1) * w];
-            for x in 0..w {
-                let mut sum = 0.0_f32;
-                for (ki, &kw) in kernel.iter().enumerate() {
-                    let sx = (x as i32 + ki as i32 - half).clamp(0, w as i32 - 1) as usize;
-                    sum += src_row[sx] * kw;
-                }
-                row[x] = sum;
-            }
-        });
-        horiz
-    } else {
-        mask.to_vec()
-    };
-
-    if radius_y < 0.05 {
-        return tmp;
-    }
-
-    let kernel = build_gaussian_kernel(radius_y);
-    let half = (kernel.len() / 2) as i32;
-    let mut out = vec![0.0_f32; w * h];
-    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for x in 0..w {
-            let mut sum = 0.0_f32;
-            for (ki, &kw) in kernel.iter().enumerate() {
-                let sy = (y as i32 + ki as i32 - half).clamp(0, h as i32 - 1) as usize;
-                sum += tmp[sy * w + x] * kw;
-            }
-            row[x] = sum;
-        }
-    });
-    out
+    let kx = (radius_x >= 0.05).then(|| build_gaussian_kernel(radius_x));
+    let ky = (radius_y >= 0.05).then(|| build_gaussian_kernel(radius_y));
+    crate::model::kernels::convolve_separable(
+        mask,
+        w,
+        h,
+        1,
+        kx.as_deref(),
+        ky.as_deref(),
+        crate::model::kernels::Edge::Clamp,
+    )
 }
 
 pub(crate) fn build_gaussian_kernel(radius: f32) -> Vec<f32> {

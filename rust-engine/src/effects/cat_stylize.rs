@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use crate::model::{ImageF32, PropValue};
+use rayon::prelude::*;
 
 use super::types::{EffectContext, EffectParamSpec, EffectSpec};
 
@@ -94,47 +95,17 @@ fn gaussian_blur(src: &ImageF32, sigma: f32) -> ImageF32 {
         return src.clone();
     }
     let r = (sigma * 2.6).ceil().clamp(1.0, 48.0) as i32;
-    let inv2s2 = 1.0 / (2.0 * sigma * sigma);
-    let mut k = Vec::with_capacity((2 * r + 1) as usize);
-    let mut sum = 0.0_f32;
-    for i in -r..=r {
-        let wt = (-(i * i) as f32 * inv2s2).exp();
-        k.push(wt);
-        sum += wt;
-    }
-    for wt in &mut k {
-        *wt /= sum;
-    }
-
-    let wi = src.width as i32;
-    let hi = src.height as i32;
-    let mut tmp = ImageF32::new(src.width, src.height);
-    for y in 0..hi {
-        for x in 0..wi {
-            let mut acc = [0.0_f32; 4];
-            for (i, &wt) in k.iter().enumerate() {
-                let p = src.get_pixel_clamped(x + i as i32 - r, y);
-                for c in 0..4 {
-                    acc[c] += p[c] * wt;
-                }
-            }
-            tmp.set_pixel(x as u32, y as u32, acc);
-        }
-    }
-    let mut out = ImageF32::new(src.width, src.height);
-    for y in 0..hi {
-        for x in 0..wi {
-            let mut acc = [0.0_f32; 4];
-            for (i, &wt) in k.iter().enumerate() {
-                let p = tmp.get_pixel_clamped(x, y + i as i32 - r);
-                for c in 0..4 {
-                    acc[c] += p[c] * wt;
-                }
-            }
-            out.set_pixel(x as u32, y as u32, acc);
-        }
-    }
-    out
+    let k = crate::model::kernels::gaussian_weights(sigma, r);
+    let data = crate::model::kernels::convolve_separable(
+        &src.data,
+        src.width as usize,
+        src.height as usize,
+        4,
+        Some(&k),
+        Some(&k),
+        crate::model::kernels::Edge::Clamp,
+    );
+    ImageF32 { width: src.width, height: src.height, data }
 }
 
 /// Returns specifications for the Stylize category (25 effects).
@@ -600,36 +571,38 @@ pub fn apply(
             let col_a = pcolor(params, &["color_a", "Color A"], [1.0, 0.85, 0.4, 1.0]);
             let col_b = pcolor(params, &["color_b", "Color B"], [0.4, 0.65, 1.0, 1.0]);
 
-            // Bright-pass extraction (matching AE 2026 HDR behavior)
+            // Bright-pass extraction (matching AE 2026 HDR behavior) — row-parallel.
             let mut bright = ImageF32::new(input.width, input.height);
-            for i in 0..input.pixel_count() {
-                let b = i * 4;
-                let p = [input.data[b], input.data[b + 1], input.data[b + 2], input.data[b + 3]];
-                if based_on == 1 {
-                    let a = (p[3] - thresh).max(0.0);
-                    bright.data[b] = col_a[0] * a;
-                    bright.data[b + 1] = col_a[1] * a;
-                    bright.data[b + 2] = col_a[2] * a;
-                    bright.data[b + 3] = a;
-                } else if color_mode == 1 {
-                    let l = luma601(p);
-                    if l > thresh {
-                        let t = ((l - thresh) / (1.0 - thresh).max(0.05)).clamp(0.0, 1.0);
-                        let excess = (l - thresh) * 1.6;
-                        bright.data[b] = (col_b[0] + (col_a[0] - col_b[0]) * t) * excess;
-                        bright.data[b + 1] = (col_b[1] + (col_a[1] - col_b[1]) * t) * excess;
-                        bright.data[b + 2] = (col_b[2] + (col_a[2] - col_b[2]) * t) * excess;
-                        bright.data[b + 3] = p[3];
-                    }
-                } else {
-                    for c in 0..3 {
-                        if p[c] > thresh {
-                            bright.data[b + c] = (p[c] - thresh) / (1.0 - thresh * 0.5).max(0.25);
+            let row_len = (input.width as usize * 4).max(4);
+            bright.data.par_chunks_mut(row_len).zip(input.data.par_chunks(row_len)).for_each(|(brow, irow)| {
+                for (bp, p) in brow.chunks_exact_mut(4).zip(irow.chunks_exact(4)) {
+                    let p = [p[0], p[1], p[2], p[3]];
+                    if based_on == 1 {
+                        let a = (p[3] - thresh).max(0.0);
+                        bp[0] = col_a[0] * a;
+                        bp[1] = col_a[1] * a;
+                        bp[2] = col_a[2] * a;
+                        bp[3] = a;
+                    } else if color_mode == 1 {
+                        let l = luma601(p);
+                        if l > thresh {
+                            let t = ((l - thresh) / (1.0 - thresh).max(0.05)).clamp(0.0, 1.0);
+                            let excess = (l - thresh) * 1.6;
+                            bp[0] = (col_b[0] + (col_a[0] - col_b[0]) * t) * excess;
+                            bp[1] = (col_b[1] + (col_a[1] - col_b[1]) * t) * excess;
+                            bp[2] = (col_b[2] + (col_a[2] - col_b[2]) * t) * excess;
+                            bp[3] = p[3];
                         }
+                    } else {
+                        for c in 0..3 {
+                            if p[c] > thresh {
+                                bp[c] = (p[c] - thresh) / (1.0 - thresh * 0.5).max(0.25);
+                            }
+                        }
+                        bp[3] = p[3];
                     }
-                    bright.data[b + 3] = p[3];
                 }
-            }
+            });
 
             // Multi-radius separable Gaussian halo (tight core + wide scatter)
             let sigma1 = (radius * 0.384).max(0.5);
@@ -637,28 +610,37 @@ pub fn apply(
             let halo2 = gaussian_blur(&bright, (sigma1 * 2.2).min(48.0));
 
             let mut out = ImageF32::new(input.width, input.height);
-            for i in 0..out.pixel_count() {
-                let b = i * 4;
-                let g = [
-                    (halo1.data[b] * 0.65 + halo2.data[b] * 0.35) * intensity,
-                    (halo1.data[b + 1] * 0.65 + halo2.data[b + 1] * 0.35) * intensity,
-                    (halo1.data[b + 2] * 0.65 + halo2.data[b + 2] * 0.35) * intensity,
-                    (halo1.data[b + 3] * 0.65 + halo2.data[b + 3] * 0.35).clamp(0.0, 1.0),
-                ];
-                if comp_orig == 2 {
-                    out.data[b..b + 4].copy_from_slice(&g);
-                } else {
-                    let o = [input.data[b], input.data[b + 1], input.data[b + 2], input.data[b + 3]];
-                    for c in 0..3 {
-                        out.data[b + c] = match op {
-                            1 => 1.0 - (1.0 - o[c].min(1.0)) * (1.0 - g[c].min(1.0)) + (o[c] - 1.0).max(0.0) + (g[c] - 1.0).max(0.0),
-                            2 => o[c].max(g[c]),
-                            _ => o[c] + g[c],
-                        };
+            out.data
+                .par_chunks_mut(row_len)
+                .zip(input.data.par_chunks(row_len))
+                .zip(halo1.data.par_chunks(row_len).zip(halo2.data.par_chunks(row_len)))
+                .for_each(|((orow, irow), (h1row, h2row))| {
+                    for (((op_px, o), h1), h2) in orow
+                        .chunks_exact_mut(4)
+                        .zip(irow.chunks_exact(4))
+                        .zip(h1row.chunks_exact(4))
+                        .zip(h2row.chunks_exact(4))
+                    {
+                        let g = [
+                            (h1[0] * 0.65 + h2[0] * 0.35) * intensity,
+                            (h1[1] * 0.65 + h2[1] * 0.35) * intensity,
+                            (h1[2] * 0.65 + h2[2] * 0.35) * intensity,
+                            (h1[3] * 0.65 + h2[3] * 0.35).clamp(0.0, 1.0),
+                        ];
+                        if comp_orig == 2 {
+                            op_px.copy_from_slice(&g);
+                        } else {
+                            for c in 0..3 {
+                                op_px[c] = match op {
+                                    1 => 1.0 - (1.0 - o[c].min(1.0)) * (1.0 - g[c].min(1.0)) + (o[c] - 1.0).max(0.0) + (g[c] - 1.0).max(0.0),
+                                    2 => o[c].max(g[c]),
+                                    _ => o[c] + g[c],
+                                };
+                            }
+                            op_px[3] = o[3].max(g[3]).clamp(0.0, 1.0);
+                        }
                     }
-                    out.data[b + 3] = o[3].max(g[3]).clamp(0.0, 1.0);
-                }
-            }
+                });
             Some(out)
         }
         "ec.stylize.ccglass" => Some(relief_shade(input, params, true)),

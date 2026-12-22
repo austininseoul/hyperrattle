@@ -21,6 +21,7 @@ pub mod expr;
 pub mod io_policy;
 pub mod lottie;
 pub mod mcp;
+pub mod profile;
 pub mod model;
 pub mod puppet;
 pub mod render3d;

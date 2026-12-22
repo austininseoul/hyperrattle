@@ -777,6 +777,7 @@ pub fn dispatch(
                 }
             }
             session.snapshot_frame = None;
+            session.purge_frame_cache();
             Ok(json!({ "purged": "all" }))
         }
         "edit.purgeImageCache" => {
@@ -786,6 +787,7 @@ pub fn dispatch(
                 }
             }
             session.snapshot_frame = None;
+            session.purge_frame_cache();
             Ok(json!({ "purged": "imageCache" }))
         }
         "edit.purgeDiskCache" => Ok(json!({ "purged": "diskCache" })),

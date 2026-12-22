@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
+use rayon::prelude::*;
 use crate::model::{ImageF32, PropValue};
 
 use super::types::{EffectContext, EffectParamSpec, EffectSpec};
@@ -640,8 +641,11 @@ pub fn apply(
             let len2 = (vx * vx + vy * vy).max(1e-4);
             let len = len2.sqrt();
             let mut out = ImageF32::new(input.width, input.height);
-            for y in 0..input.height {
-                for x in 0..input.width {
+            let iw = input.width as usize;
+            out.data.par_chunks_mut((iw * 4).max(4)).enumerate().for_each(|(y, orow)| {
+                let y = y as u32;
+                for (x, px) in orow.chunks_exact_mut(4).enumerate() {
+                    let x = x as u32;
                     let dx = x as f32 + 0.5 - p0[0];
                     let dy = y as f32 + 0.5 - p0[1];
                     let mut t = if shape == 1 {
@@ -660,18 +664,14 @@ pub fn apply(
                         c0[3] + (c1[3] - c0[3]) * t,
                     ];
                     let orig = input.get_pixel(x as i32, y as i32);
-                    out.set_pixel(
-                        x,
-                        y,
-                        [
-                            g[0] * (1.0 - blend) + orig[0] * blend,
-                            g[1] * (1.0 - blend) + orig[1] * blend,
-                            g[2] * (1.0 - blend) + orig[2] * blend,
-                            orig[3].max(g[3] * (1.0 - blend)),
-                        ],
-                    );
+                    px.copy_from_slice(&[
+                        g[0] * (1.0 - blend) + orig[0] * blend,
+                        g[1] * (1.0 - blend) + orig[1] * blend,
+                        g[2] * (1.0 - blend) + orig[2] * blend,
+                        orig[3].max(g[3] * (1.0 - blend)),
+                    ]);
                 }
-            }
+            });
             Some(out)
         }
         "ec.generate.fourcolor" => {
@@ -1014,27 +1014,47 @@ pub fn apply(
                 (pf32(params, &["radius", "Radius"], 35.0) / 100.0).clamp(0.01, 2.0)
             };
             let samples = 24;
+            // Per-sample ray parameters are identical for every pixel: hoist them out of the loop.
+            let taps: Vec<(f32, f32)> = (0..samples)
+                .map(|s| {
+                    let t = (s as f32 / samples as f32) * ray_len.min(0.95);
+                    (t, 1.0 - t / ray_len.max(0.05))
+                })
+                .collect();
+            let mut wsum = 0.0_f32;
+            for &(_, wt) in &taps {
+                wsum += wt;
+            }
+            let inv = intensity / wsum.max(1e-4);
+            // Skip-empty acceleration: a ray contributes only where it crosses non-transparent
+            // pixels, so samples outside the alpha bounding box (grown by one bilinear texel)
+            // are exactly zero and can be skipped without changing the result.
+            let bounds = crate::model::kernels::nonzero_bounds(&input.data, input.width as usize, input.height as usize, 4)
+                .map(|b| [b[0] as f32 - 1.0, b[1] as f32 - 1.0, b[2] as f32, b[3] as f32]);
             let mut out = ImageF32::new(input.width, input.height);
-            for y in 0..input.height {
-                for x in 0..input.width {
+            let iw = input.width as usize;
+            out.data.par_chunks_mut((iw * 4).max(4)).enumerate().for_each(|(y, orow)| {
+                let y = y as u32;
+                for (x, px) in orow.chunks_exact_mut(4).enumerate() {
+                    let x = x as u32;
                     let orig = input.get_pixel(x as i32, y as i32);
                     let mut acc = [0.0_f32; 3];
-                    let mut wsum = 0.0_f32;
-                    for s in 0..samples {
-                        let t = (s as f32 / samples as f32) * ray_len.min(0.95);
-                        let sx = x as f32 + (center[0] - x as f32) * t;
-                        let sy = y as f32 + (center[1] - y as f32) * t;
-                        let wt = 1.0 - t / ray_len.max(0.05);
-                        let sp = input.sample_bilinear(sx, sy);
-                        acc[0] += sp[0] * sp[3] * wt;
-                        acc[1] += sp[1] * sp[3] * wt;
-                        acc[2] += sp[2] * sp[3] * wt;
-                        wsum += wt;
+                    if let Some(bb) = bounds {
+                        for &(t, wt) in &taps {
+                            let sx = x as f32 + (center[0] - x as f32) * t;
+                            let sy = y as f32 + (center[1] - y as f32) * t;
+                            if sx < bb[0] || sy < bb[1] || sx >= bb[2] || sy >= bb[3] {
+                                continue;
+                            }
+                            let sp = input.sample_bilinear(sx, sy);
+                            acc[0] += sp[0] * sp[3] * wt;
+                            acc[1] += sp[1] * sp[3] * wt;
+                            acc[2] += sp[2] * sp[3] * wt;
+                        }
                     }
-                    let inv = intensity / wsum.max(1e-4);
-                    out.set_pixel(x, y, [orig[0] + acc[0] * inv, orig[1] + acc[1] * inv, orig[2] + acc[2] * inv, orig[3].max((acc[0] + acc[1] + acc[2]) * inv * 0.25).clamp(0.0, 1.0)]);
+                    px.copy_from_slice(&[orig[0] + acc[0] * inv, orig[1] + acc[1] * inv, orig[2] + acc[2] * inv, orig[3].max((acc[0] + acc[1] + acc[2]) * inv * 0.25).clamp(0.0, 1.0)]);
                 }
-            }
+            });
             Some(out)
         }
         "ec.generate.cclightsweep" => {

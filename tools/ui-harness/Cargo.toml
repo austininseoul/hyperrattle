@@ -25,6 +25,7 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
-lto = false
-codegen-units = 16
+# Whole-program optimisation: cross-crate inlining of the hot pixel loops (image/kernels/effects).
+lto = "fat"
+codegen-units = 1
 strip = true

@@ -292,61 +292,23 @@ fn gaussian_kernel(sigma: f32) -> Vec<f32> {
 }
 
 fn gaussian_blur_image(input: &ImageF32, radius_x: f32, radius_y: f32, repeat_edge: bool) -> ImageF32 {
-    let w = input.width as usize;
-    let h = input.height as usize;
-    let mut mid = input.clone();
-
-    if radius_x > 0.1 {
-        let sigma = (radius_x * 0.5).max(0.35);
-        let kernel = gaussian_kernel(sigma);
-        let r = (kernel.len() / 2) as i32;
-        mid = ImageF32::new(input.width, input.height);
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = [0.0_f32; 4];
-                for (ki, &wt) in kernel.iter().enumerate() {
-                    let sx = x as i32 + ki as i32 - r;
-                    let p = if repeat_edge {
-                        input.get_pixel_clamped(sx, y as i32)
-                    } else {
-                        input.get_pixel(sx, y as i32)
-                    };
-                    acc[0] += p[0] * wt;
-                    acc[1] += p[1] * wt;
-                    acc[2] += p[2] * wt;
-                    acc[3] += p[3] * wt;
-                }
-                mid.set_pixel(x as u32, y as u32, acc);
-            }
-        }
+    use crate::model::kernels::{Edge, convolve_separable};
+    let kx = (radius_x > 0.1).then(|| gaussian_kernel((radius_x * 0.5).max(0.35)));
+    let ky = (radius_y > 0.1).then(|| gaussian_kernel((radius_y * 0.5).max(0.35)));
+    if kx.is_none() && ky.is_none() {
+        return input.clone();
     }
-
-    if radius_y <= 0.1 {
-        return mid;
-    }
-    let sigma = (radius_y * 0.5).max(0.35);
-    let kernel = gaussian_kernel(sigma);
-    let r = (kernel.len() / 2) as i32;
-    let mut out = ImageF32::new(input.width, input.height);
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = [0.0_f32; 4];
-            for (ki, &wt) in kernel.iter().enumerate() {
-                let sy = y as i32 + ki as i32 - r;
-                let p = if repeat_edge {
-                    mid.get_pixel_clamped(x as i32, sy)
-                } else {
-                    mid.get_pixel(x as i32, sy)
-                };
-                acc[0] += p[0] * wt;
-                acc[1] += p[1] * wt;
-                acc[2] += p[2] * wt;
-                acc[3] += p[3] * wt;
-            }
-            out.set_pixel(x as u32, y as u32, acc);
-        }
-    }
-    out
+    let edge = if repeat_edge { Edge::Clamp } else { Edge::Zero };
+    let data = convolve_separable(
+        &input.data,
+        input.width as usize,
+        input.height as usize,
+        4,
+        kx.as_deref(),
+        ky.as_deref(),
+        edge,
+    );
+    ImageF32 { width: input.width, height: input.height, data }
 }
 
 fn box_blur_1d_h(src: &ImageF32, radius: i32, repeat_edge: bool) -> ImageF32 {

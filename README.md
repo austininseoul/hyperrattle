@@ -8,7 +8,8 @@
   <a href="docs/EFFECTS.md"><strong>308 Effects Catalog</strong></a> ·
   <a href="docs/ARCHITECTURE.md"><strong>Architecture</strong></a> ·
   <a href="docs/UI_DESIGN.md"><strong>Rune UI Design</strong></a> ·
-  <a href="docs/TEST_REPORT.md"><strong>Test Report</strong></a>
+  <a href="docs/TEST_REPORT.md"><strong>Test Report</strong></a> ·
+  <a href="docs/PERFORMANCE.md"><strong>Performance</strong></a>
 </p>
 
 # RattleFX
@@ -48,6 +49,7 @@
 - **Sandboxed Expressions & ExtendScript:** Pure-Rust JavaScript expression evaluator (`wiggle`, `noise`, `loopIn`/`loopOut`, `smooth`, `posterizeTime`, `sampleImage`, legacy vector array math, `propertyGroup`, 2D/3D coordinate transforms) plus an ExtendScript (`.jsx`) & ScriptUI runtime.
 - **Full Desktop Studio (Rune UI):** **18 studio panels**, **16 interactive tools**, **15 dialogs**, **10 workspaces**, **4 WCAG-AA verified palettes** (`Dark`, `Medium`, `Gray`, `Light`), **16 After Effects label colors**, and **9 named headless UI scenes**.
 - **Automation, CLI & MCP:** **647 registered undoable & query commands** across 30 menus, **14 CLI subcommands**, an HMAC-SHA256 authenticated loopback TCP control server, and a **12-tool / 4-resource MCP server** with strict `IoPolicy` confinement.
+- **Fast, Exact Rendering:** one ROI-aware, rayon-parallel separable convolution behind every blur/glow/feather (bit-identical to the naive loops), transparent-span skipping in the 38-mode blender, and an AE-style viewer RAM cache — the animated title renders **~10× faster** (4.35 s → 0.42 s per 1080p frame) with **0 changed pixels**. See [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md).
 
 ---
 
@@ -130,7 +132,7 @@ cargo run --release --manifest-path rune-app/Cargo.toml
 
 ## Tests & Formal Verification
 
-All verification, engine, and headless UI tests run without a display server or FFmpeg (**186 / 186 automated tests passing + 383 AnTT theorems verified**):
+All verification, engine, and headless UI tests run without a display server or FFmpeg (**190 / 190 automated tests passing + 383 AnTT theorems verified**):
 
 ```bash
 # 1. Verify the 11 pure-Rattle crate graph & 1:1 transpiled rt_core sync
@@ -161,7 +163,8 @@ cargo run --manifest-path tools/ui-harness/Cargo.toml -- render all --out docs/w
 | [`docs/EFFECTS.md`](docs/EFFECTS.md) | Complete reference of all **308 built-in 32-bit float HDR effects** (21 categories) and **84 animation presets** |
 | [`docs/PARITY.md`](docs/PARITY.md) | Subsystem-by-subsystem EffectCraft parity matrix, verified source counts, and honest limits |
 | [`docs/UI_DESIGN.md`](docs/UI_DESIGN.md) | Design tokens, 4 WCAG-AA palettes, 16 AE label colors, typography, 18 panels, 16 tools, 15 dialogs & 9 scenes |
-| [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) | Full automated verification results across all 5 CI gates (186 tests + 383 theorems) |
+| [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) | Full automated verification results across all 5 CI gates (190 tests + 383 theorems) |
+| [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) | Render optimisation pass: exact ROI-aware parallel convolution, viewer RAM cache, before/after benchmarks & profiler |
 | [`verification/VERIFICATION.md`](verification/VERIFICATION.md) | Formal verification summary for all **383 AnTT theorems** across 9 domain suites + aggregator |
 | [`assets/icons/rattlefx-logo.svg`](assets/icons/rattlefx-logo.svg) | Vector SVG app emblem (`512×512`) |
 | [`ATTRIBUTION.md`](ATTRIBUTION.md) | Public specifications, SIL OFL 1.1 fonts, icons, Rust crate dependencies, and related projects |

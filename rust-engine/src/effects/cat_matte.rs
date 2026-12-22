@@ -232,38 +232,18 @@ fn gaussian_blur_channel(buf: &[f32], w: usize, h: usize, radius: f32) -> Vec<f3
         return buf.to_vec();
     }
     let sigma = (radius * 0.5).max(0.4);
-    let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
-    let mut weights = Vec::with_capacity((2 * r + 1) as usize);
-    let mut wsum = 0.0_f32;
-    for k in -r..=r {
-        let wt = (-(k * k) as f32 * inv_2s2).exp();
-        weights.push(wt);
-        wsum += wt;
-    }
-    for wt in &mut weights {
-        *wt /= wsum;
-    }
-    let mut tmp = vec![0.0_f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = 0.0_f32;
-            for (ki, &wt) in weights.iter().enumerate() {
-                let sx = (x as i32 + ki as i32 - r).clamp(0, w as i32 - 1) as usize;
-                acc += buf[y * w + sx] * wt;
-            }
-            tmp[y * w + x] = acc;
-        }
-    }
-    let mut out = vec![0.0_f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = 0.0_f32;
-            for (ki, &wt) in weights.iter().enumerate() {
-                let sy = (y as i32 + ki as i32 - r).clamp(0, h as i32 - 1) as usize;
-                acc += tmp[sy * w + x] * wt;
-            }
-            out[y * w + x] = acc.clamp(0.0, 1.0);
-        }
+    let weights = crate::model::kernels::gaussian_weights(sigma, r);
+    let mut out = crate::model::kernels::convolve_separable(
+        buf,
+        w,
+        h,
+        1,
+        Some(&weights),
+        Some(&weights),
+        crate::model::kernels::Edge::Clamp,
+    );
+    for v in &mut out {
+        *v = v.clamp(0.0, 1.0);
     }
     out
 }
