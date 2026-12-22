@@ -1,0 +1,2098 @@
+# Values of the definitions in verification/src. tools/check_proofs.py --write-vectors writes this file.
+# definition <tab> arguments <tab> result
+# definition <tab> table limit/step ... <tab> number of values <tab> hash of all values in order
+Time.TICKS_PER_SEC		1411200000
+Time.frame_start	0 1 2	0
+Time.frame_start	0 60 2	0
+Time.frame_start	0 119 2	0
+Time.frame_start	1 1 1411199999	1411199999
+Time.frame_start	2 119 1411199999	23717648
+Time.frame_start	8267 54 330139747	50541949787
+Time.frame_start	15911 37 490336280	210857852732
+Time.frame_start	16300 101 1044404241	168552367607
+Time.frame_start	21632 69 1087288092	340872695742
+Time.frame_start	34916 45 1245511961	966406569562
+Time.frame_start	37089 98 309392633	117092483320
+Time.frame_start	39411 117 1243817718	418975214394
+Time.frame_start	49829 111 674462241	302772783845
+Time.frame_start	50000 120 2	834
+Time.frame_start	50786 42 128595742	155496746506
+Time.frame_start	73255 102 185730380	133389009676
+Time.frame_start	74771 89 1410344267	1184863496493
+Time.frame_start	91986 90 1128075354	1152968216812
+Time.frame_start	99999 119 0	0
+Time.frame_start	99999 119 705600000	592935247059
+Time.frame_start	99999 119 1411199999	1185870493278
+Time.frame_start	100000 119 1	841
+Time.frame_at	0 2 1411200000	0
+Time.frame_at	1 60 1411200000	0
+Time.frame_at	2 1 1	2
+Time.frame_at	7714510065 6 518815621	89
+Time.frame_at	14243905347 89 1120043993	1131
+Time.frame_at	39370498616 60 1011093434	2336
+Time.frame_at	54906112293 44 1389418248	1738
+Time.frame_at	70560000000 60 1	4233600000000
+Time.frame_at	70560000000 60 1411199999	3000
+Time.frame_at	72810772672 103 202595673	37017
+Time.frame_at	83969224070 72 941569669	6420
+Time.frame_at	93889090963 66 1131434734	5476
+Time.frame_at	106372766884 104 135730522	81505
+Time.frame_at	116986819888 76 405381102	21932
+Time.frame_at	123579760752 85 85200815	123288
+Time.frame_at	135975238148 19 1102497341	2343
+Time.frame_at	136722980136 54 966547689	7638
+Time.frame_at	141119999999 0 2	0
+Time.frame_at	141119999999 60 1	8467199999940
+Time.frame_at	141120000000 1 1	141120000000
+Time.frame_at	141120000000 119 1411199999	11900
+Time.df_label	1	1
+Time.df_label	2	2
+Time.df_label	17	17
+Time.df_label	19	19
+Time.df_label	1797	1797
+Time.df_label	1798	1798
+Time.df_label	1799	1799
+Time.df_label	17982	18000
+Time.df_label	17983	18001
+Time.df_label	773838	774612
+Time.df_label	1002362	1003366
+Time.df_label	1217343	1218561
+Time.df_label	1300791	1302093
+Time.df_label	1494819	1496315
+Time.df_label	1648951	1650603
+Time.df_label	1704261	1705967
+Time.df_label	2130472	2132604
+Time.df_label	2825274	2828102
+Time.df_label	3110175	3113289
+Time.df_label	3645738	3649388
+Time.df_label	3684918	3688608
+Time.df_label	3857338	3861200
+Time.df_label	3930156	3934090
+Time.df_label	5178816	5184000
+Time.df_frame	0	0
+Time.df_frame	1	1
+Time.df_frame	2	2
+Time.df_frame	1799	1799
+Time.df_frame	1800	1798
+Time.df_frame	1801	1799
+Time.df_frame	18000	17982
+Time.df_frame	18001	17983
+Time.df_frame	229591	229361
+Time.df_frame	372915	372541
+Time.df_frame	508799	508291
+Time.df_frame	618018	617400
+Time.df_frame	736850	736112
+Time.df_frame	901661	900761
+Time.df_frame	954484	953530
+Time.df_frame	979600	978620
+Time.df_frame	1046037	1044991
+Time.df_frame	1295999	1294703
+Time.df_frame	1347862	1346514
+Time.df_frame	1876155	1874279
+Time.df_frame	1908033	1906125
+Time.df_frame	2249222	2246972
+Time.df_frame	2485183	2482699
+Time.df_frame	2591999	2589407
+Time.df60_label	0	0
+Time.df60_label	1	1
+Time.df60_label	3	3
+Time.df60_label	4	4
+Time.df60_label	5	5
+Time.df60_label	393	393
+Time.df60_label	3596	3596
+Time.df60_label	3597	3597
+Time.df60_label	35964	36000
+Time.df60_label	35965	36001
+Time.df60_label	136926	137066
+Time.df60_label	214041	214257
+Time.df60_label	744617	745365
+Time.df60_label	1128592	1129720
+Time.df60_label	1568925	1570497
+Time.df60_label	2065332	2067400
+Time.df60_label	2161671	2163835
+Time.df60_label	3750431	3754183
+Time.df60_label	4314937	4319257
+Time.df60_label	4490378	4494874
+Time.df60_label	4527870	4532406
+Time.df60_label	4849975	4854831
+Time.df60_label	5178815	5183999
+Time.df60_label	5178816	5184000
+Time.df60_frame	1	1
+Time.df60_frame	3	3
+Time.df60_frame	3599	3599
+Time.df60_frame	3600	3596
+Time.df60_frame	3601	3597
+Time.df60_frame	35999	35963
+Time.df60_frame	36000	35964
+Time.df60_frame	36001	35965
+Time.df60_frame	439061	438625
+Time.df60_frame	468736	468268
+Time.df60_frame	972345	971373
+Time.df60_frame	1211669	1210457
+Time.df60_frame	1398841	1397441
+Time.df60_frame	1792741	1790949
+Time.df60_frame	2494902	2492406
+Time.df60_frame	2611146	2608534
+Time.df60_frame	3318607	3315291
+Time.df60_frame	3778489	3774709
+Time.df60_frame	4480235	4475755
+Time.df60_frame	4589794	4585206
+Time.df60_frame	4805216	4800412
+Time.df60_frame	5134614	5129478
+Time.df60_frame	5183998	5178814
+Time.df60_frame	5183999	5178815
+Time.stretch_time	0 0	0
+Time.stretch_time	0 1	0
+Time.stretch_time	1 0	0
+Time.stretch_time	1 99999	9
+Time.stretch_time	2 1	0
+Time.stretch_time	2 2	0
+Time.stretch_time	2 100000	20
+Time.stretch_time	38997170 80048	312164546
+Time.stretch_time	61659084 46301	285487724
+Time.stretch_time	203448288 29258	595249001
+Time.stretch_time	223186799 73465	1639641818
+Time.stretch_time	385168367 8087	311485658
+Time.stretch_time	399568945 32934	1315940363
+Time.stretch_time	424723294 55424	2353986384
+Time.stretch_time	445712560 77118	3437246120
+Time.stretch_time	500000000 1	50000
+Time.stretch_time	763728695 84043	6418605071
+Time.stretch_time	791279296 96340	7623184737
+Time.stretch_time	827913554 89444	7405189992
+Time.stretch_time	947670786 53524	5072313114
+Time.stretch_time	999999999 9999	999899999
+Time.stretch_time	999999999 50000	4999999995
+Time.stretch_time	999999999 99999	9999899990
+Time.stretch_time	1000000000 0	0
+Time.reverse_time	0 500000	500000
+Time.reverse_time	0 1000000	1000000
+Time.reverse_time	1 0	0
+Time.reverse_time	1 500000	499999
+Time.reverse_time	2 0	0
+Time.reverse_time	2 2	0
+Time.reverse_time	34098 68074	33976
+Time.reverse_time	149486 93662	0
+Time.reverse_time	163245 943449	780204
+Time.reverse_time	173184 290014	116830
+Time.reverse_time	182533 469116	286583
+Time.reverse_time	203862 382824	178962
+Time.reverse_time	349611 174334	0
+Time.reverse_time	500000 0	0
+Time.reverse_time	617930 571948	0
+Time.reverse_time	632480 744118	111638
+Time.reverse_time	714198 681352	0
+Time.reverse_time	872928 140279	0
+Time.reverse_time	881023 494729	0
+Time.reverse_time	898376 729635	0
+Time.reverse_time	999999 2	0
+Time.reverse_time	999999 500000	0
+Time.reverse_time	1000000 0	0
+Time.reverse_time	1000000 1	0
+Time.clamp_shutter	0	0
+Time.clamp_shutter	1	1
+Time.clamp_shutter	2	2
+Time.clamp_shutter	30	30
+Time.clamp_shutter	270	270
+Time.clamp_shutter	328	328
+Time.clamp_shutter	535	535
+Time.clamp_shutter	711	711
+Time.clamp_shutter	715	715
+Time.clamp_shutter	719	719
+Time.clamp_shutter	720	720
+Time.clamp_shutter	721	720
+Time.clamp_shutter	846	720
+Time.clamp_shutter	866	720
+Time.clamp_shutter	891	720
+Time.clamp_shutter	901	720
+Time.clamp_shutter	949	720
+Time.clamp_shutter	1045	720
+Time.clamp_shutter	1118	720
+Time.clamp_shutter	1134	720
+Time.clamp_shutter	1230	720
+Time.clamp_shutter	1263	720
+Time.clamp_shutter	1270	720
+Time.clamp_shutter	1439	720
+Time.clamp_shutter	table 1440/10	145	10299615940569150367
+Time.shutter_sample	0 5000 0 32	0
+Time.shutter_sample	1 1 63 2	32
+Time.shutter_sample	2 1 0 2	2
+Time.shutter_sample	2 5000 63 2	157502
+Time.shutter_sample	3029 2578 50 3	45995
+Time.shutter_sample	10163 2565 51 26	15194
+Time.shutter_sample	14443 5608 10 35	16045
+Time.shutter_sample	30301 3624 48 23	37864
+Time.shutter_sample	43577 754 21 25	44210
+Time.shutter_sample	45720 9959 39 15	71613
+Time.shutter_sample	50000 0 64 63	50000
+Time.shutter_sample	64586 6857 55 47	72610
+Time.shutter_sample	72462 4730 3 38	72835
+Time.shutter_sample	76585 5281 0 13	76585
+Time.shutter_sample	79549 2630 0 39	79549
+Time.shutter_sample	81495 6584 22 26	87066
+Time.shutter_sample	97024 7795 5 57	97707
+Time.shutter_sample	99999 0 2 63	99999
+Time.shutter_sample	99999 0 63 63	99999
+Time.shutter_sample	99999 1 2 63	99999
+Time.shutter_sample	99999 2 2 64	99999
+Time.shutter_sample	99999 2 64 64	100001
+Time.shutter_sample	100000 5000 32 2	180000
+Geom3D.FP_SCALE		10000
+Geom3D.TILE_SIZE		256
+Geom3D.min_n	0 4294967295	0
+Geom3D.min_n	1 2	1
+Geom3D.min_n	2 2147483647	2
+Geom3D.min_n	2 4294967294	2
+Geom3D.min_n	2 4294967295	2
+Geom3D.min_n	56929535 588643480	56929535
+Geom3D.min_n	181234693 1267511915	181234693
+Geom3D.min_n	425106209 242049897	242049897
+Geom3D.min_n	1575325145 3020556621	1575325145
+Geom3D.min_n	1778830414 3824477570	1778830414
+Geom3D.min_n	1982573777 339075132	339075132
+Geom3D.min_n	2147483647 0	0
+Geom3D.min_n	2147483647 2	2
+Geom3D.min_n	2147483647 4294967294	2147483647
+Geom3D.min_n	2547509832 3320614828	2547509832
+Geom3D.min_n	2944873833 2653523063	2653523063
+Geom3D.min_n	2975649810 389131475	389131475
+Geom3D.min_n	3083444538 1604690010	1604690010
+Geom3D.min_n	3378522951 578196843	578196843
+Geom3D.min_n	3917054360 2290497565	2290497565
+Geom3D.min_n	4294967294 0	0
+Geom3D.min_n	4294967294 1	1
+Geom3D.min_n	4294967294 4294967294	4294967294
+Geom3D.min_n	4294967295 4294967295	4294967295
+Geom3D.max_n	0 2	2
+Geom3D.max_n	0 4294967294	4294967294
+Geom3D.max_n	0 4294967295	4294967295
+Geom3D.max_n	1 0	1
+Geom3D.max_n	1 1	1
+Geom3D.max_n	1 2	2
+Geom3D.max_n	1 4294967295	4294967295
+Geom3D.max_n	2 2	2
+Geom3D.max_n	2 4294967294	4294967294
+Geom3D.max_n	157646506 3803717010	3803717010
+Geom3D.max_n	212348059 3104819462	3104819462
+Geom3D.max_n	525944637 761847237	761847237
+Geom3D.max_n	766472262 51778669	766472262
+Geom3D.max_n	813961746 1271972593	1271972593
+Geom3D.max_n	856729854 2133803809	2133803809
+Geom3D.max_n	2290577364 972932127	2290577364
+Geom3D.max_n	2705034601 2508904030	2705034601
+Geom3D.max_n	3245412136 360753440	3245412136
+Geom3D.max_n	3278012368 1899451106	3278012368
+Geom3D.max_n	3724446430 2146932245	3724446430
+Geom3D.max_n	4098847963 176523397	4098847963
+Geom3D.max_n	4294967294 2	4294967294
+Geom3D.max_n	4294967294 4294967295	4294967295
+Geom3D.max_n	4294967295 4294967295	4294967295
+Geom3D.clamp_n	0 1 4294967295	1
+Geom3D.clamp_n	0 2147483647 4294967294	2147483647
+Geom3D.clamp_n	2 1 4294967295	2
+Geom3D.clamp_n	2 2 2	2
+Geom3D.clamp_n	2 2 4294967294	2
+Geom3D.clamp_n	62465301 1305176293 1238372008	1305176293
+Geom3D.clamp_n	144675883 872510762 1039344126	872510762
+Geom3D.clamp_n	646408400 4283129481 1456535092	4283129481
+Geom3D.clamp_n	1096606248 3348755774 3659277468	3348755774
+Geom3D.clamp_n	1338880540 1770384808 2865536478	1770384808
+Geom3D.clamp_n	1439382282 2533102211 675706590	2533102211
+Geom3D.clamp_n	1850236718 4045360297 1037819397	4045360297
+Geom3D.clamp_n	2147483647 1 0	1
+Geom3D.clamp_n	2147483647 2 4294967295	2147483647
+Geom3D.clamp_n	2147483647 4294967295 4294967294	4294967295
+Geom3D.clamp_n	2205476717 3007697950 3392751275	3007697950
+Geom3D.clamp_n	2832048366 1967345516 1285599413	1967345516
+Geom3D.clamp_n	2888055083 345541766 411178453	411178453
+Geom3D.clamp_n	2893526195 3349732674 68630671	3349732674
+Geom3D.clamp_n	3900834020 2763187879 2452233634	2763187879
+Geom3D.clamp_n	4294967294 4294967294 4294967295	4294967294
+Geom3D.clamp_n	4294967295 1 1	1
+Geom3D.clamp_n	4294967295 2147483647 4294967294	4294967294
+Geom3D.clamp_n	4294967295 4294967295 4294967294	4294967295
+Geom3D.rect_meet_len	0 1 1 8192	0
+Geom3D.rect_meet_len	0 2 16384 16384	0
+Geom3D.rect_meet_len	1 16383 1 1	0
+Geom3D.rect_meet_len	1 16384 16384 1	0
+Geom3D.rect_meet_len	2 0 1 8192	0
+Geom3D.rect_meet_len	2 8192 1 16383	8190
+Geom3D.rect_meet_len	2 16384 1 8192	8190
+Geom3D.rect_meet_len	2417 1340 4417 5884	0
+Geom3D.rect_meet_len	3287 2536 1964 12077	0
+Geom3D.rect_meet_len	3991 11818 14962 5315	0
+Geom3D.rect_meet_len	4097 15892 10127 10443	316
+Geom3D.rect_meet_len	4490 9840 15693 7627	0
+Geom3D.rect_meet_len	8192 16383 1 16384	8191
+Geom3D.rect_meet_len	8218 4561 12196 6425	0
+Geom3D.rect_meet_len	8898 7717 9145 9226	0
+Geom3D.rect_meet_len	9696 15464 7660 6296	0
+Geom3D.rect_meet_len	11116 7013 11697 12604	0
+Geom3D.rect_meet_len	11859 10195 3350 11182	0
+Geom3D.rect_meet_len	15097 2109 16012 2892	0
+Geom3D.rect_meet_len	15291 15947 4187 3911	0
+Geom3D.rect_meet_len	16383 16383 1 2	0
+Geom3D.rect_meet_len	16383 16383 2 1	0
+Geom3D.rect_meet_len	16383 16383 2 2	0
+Geom3D.rect_meet_len	16384 2 16384 16383	0
+Geom3D.tiles_needed	1	1
+Geom3D.tiles_needed	2	1
+Geom3D.tiles_needed	114	1
+Geom3D.tiles_needed	254	1
+Geom3D.tiles_needed	255	1
+Geom3D.tiles_needed	256	1
+Geom3D.tiles_needed	1019	4
+Geom3D.tiles_needed	2978	12
+Geom3D.tiles_needed	4059	16
+Geom3D.tiles_needed	6125	24
+Geom3D.tiles_needed	8192	32
+Geom3D.tiles_needed	9027	36
+Geom3D.tiles_needed	10158	40
+Geom3D.tiles_needed	10304	41
+Geom3D.tiles_needed	11832	47
+Geom3D.tiles_needed	12104	48
+Geom3D.tiles_needed	12210	48
+Geom3D.tiles_needed	14213	56
+Geom3D.tiles_needed	15429	61
+Geom3D.tiles_needed	15554	61
+Geom3D.tiles_needed	16295	64
+Geom3D.tiles_needed	16316	64
+Geom3D.tiles_needed	16383	64
+Geom3D.tiles_needed	16384	64
+Geom3D.tiles_needed	table 16384/64	257	8986956471978541791
+Geom3D.bilinear_w00	0 0	65536
+Geom3D.bilinear_w00	0 255	256
+Geom3D.bilinear_w00	0 256	0
+Geom3D.bilinear_w00	1 0	65280
+Geom3D.bilinear_w00	1 2	64770
+Geom3D.bilinear_w00	37 52	44676
+Geom3D.bilinear_w00	50 113	29458
+Geom3D.bilinear_w00	64 130	24192
+Geom3D.bilinear_w00	74 238	3276
+Geom3D.bilinear_w00	84 126	22360
+Geom3D.bilinear_w00	94 16	38880
+Geom3D.bilinear_w00	124 86	22440
+Geom3D.bilinear_w00	128 0	32768
+Geom3D.bilinear_w00	128 1	32640
+Geom3D.bilinear_w00	128 229	3456
+Geom3D.bilinear_w00	128 255	128
+Geom3D.bilinear_w00	134 141	14030
+Geom3D.bilinear_w00	165 47	19019
+Geom3D.bilinear_w00	168 243	1144
+Geom3D.bilinear_w00	187 162	6486
+Geom3D.bilinear_w00	236 26	4600
+Geom3D.bilinear_w00	256 0	0
+Geom3D.bilinear_w00	256 2	0
+Geom3D.bilinear_w00	256 256	0
+Geom3D.bilinear_w00	table 256/16 256/16	289	10075272299290532191
+Geom3D.bilinear_w11	0 2	0
+Geom3D.bilinear_w11	0 256	0
+Geom3D.bilinear_w11	1 2	2
+Geom3D.bilinear_w11	1 255	255
+Geom3D.bilinear_w11	1 256	256
+Geom3D.bilinear_w11	2 0	0
+Geom3D.bilinear_w11	2 2	4
+Geom3D.bilinear_w11	69 13	897
+Geom3D.bilinear_w11	91 32	2912
+Geom3D.bilinear_w11	92 123	11316
+Geom3D.bilinear_w11	95 105	9975
+Geom3D.bilinear_w11	111 37	4107
+Geom3D.bilinear_w11	114 113	12882
+Geom3D.bilinear_w11	128 2	256
+Geom3D.bilinear_w11	146 6	876
+Geom3D.bilinear_w11	149 170	25330
+Geom3D.bilinear_w11	160 62	9920
+Geom3D.bilinear_w11	161 116	18676
+Geom3D.bilinear_w11	178 110	19580
+Geom3D.bilinear_w11	182 93	16926
+Geom3D.bilinear_w11	191 96	18336
+Geom3D.bilinear_w11	255 0	0
+Geom3D.bilinear_w11	255 255	65025
+Geom3D.bilinear_w11	256 256	65536
+Geom3D.bilinear_w11	table 256/16 256/16	289	10029754100078975327
+Geom3D.bilinear_interp	0 2 254 254 1 255	253
+Geom3D.bilinear_interp	0 254 1 2 255 255	2
+Geom3D.bilinear_interp	1 0 1 127 0 256	1
+Geom3D.bilinear_interp	1 254 255 1 2 0	2
+Geom3D.bilinear_interp	1 255 255 254 255 2	254
+Geom3D.bilinear_interp	2 1 1 1 0 0	2
+Geom3D.bilinear_interp	2 127 2 2 1 2	2
+Geom3D.bilinear_interp	2 254 1 127 2 256	1
+Geom3D.bilinear_interp	2 255 2 1 128 255	1
+Geom3D.bilinear_interp	3 242 57 62 106 29	97
+Geom3D.bilinear_interp	4 233 175 161 159 78	152
+Geom3D.bilinear_interp	33 51 16 239 1 53	29
+Geom3D.bilinear_interp	78 116 233 80 13 182	183
+Geom3D.bilinear_interp	82 141 236 59 218 119	110
+Geom3D.bilinear_interp	127 254 0 255 1 256	0
+Geom3D.bilinear_interp	153 7 63 197 63 67	111
+Geom3D.bilinear_interp	158 65 91 211 79 102	128
+Geom3D.bilinear_interp	186 29 5 200 70 49	126
+Geom3D.bilinear_interp	198 21 104 163 0 238	110
+Geom3D.bilinear_interp	205 202 94 99 169 226	109
+Geom3D.bilinear_interp	219 12 72 61 171 251	64
+Geom3D.bilinear_interp	238 126 191 252 20 16	227
+Geom3D.bilinear_interp	254 255 0 255 0 1	253
+Geom3D.bilinear_interp	255 254 127 254 128 1	254
+Geom3D.nearest_coord	0 1 2	0
+Geom3D.nearest_coord	1 1 2048	2048
+Geom3D.nearest_coord	1 1 4095	4095
+Geom3D.nearest_coord	1 2 0	0
+Geom3D.nearest_coord	2 4095 4095	2
+Geom3D.nearest_coord	2 4096 4096	2
+Geom3D.nearest_coord	620 2371 3678	961
+Geom3D.nearest_coord	1420 2862 3355	1664
+Geom3D.nearest_coord	1423 3179 512	229
+Geom3D.nearest_coord	2048 2 0	0
+Geom3D.nearest_coord	2267 4057 130	72
+Geom3D.nearest_coord	2619 2505 1349	1410
+Geom3D.nearest_coord	2761 1472 3277	6146
+Geom3D.nearest_coord	3042 2067 1278	1880
+Geom3D.nearest_coord	3130 1798 1584	2757
+Geom3D.nearest_coord	3259 2926 2601	2897
+Geom3D.nearest_coord	3739 1475 3473	8803
+Geom3D.nearest_coord	4046 3553 1516	1726
+Geom3D.nearest_coord	4090 524 401	3129
+Geom3D.nearest_coord	4095 4095 1	1
+Geom3D.nearest_coord	4096 1 0	0
+Geom3D.nearest_coord	4096 2048 2	4
+Geom3D.nearest_coord	4096 4095 4096	4097
+Geom3D.depth_norm_fp	1 2 10000	0
+Geom3D.depth_norm_fp	1 1000 10000	0
+Geom3D.depth_norm_fp	2 0 99999	0
+Geom3D.depth_norm_fp	10001 0 2	50005000
+Geom3D.depth_norm_fp	13912 599 20021	6854
+Geom3D.depth_norm_fp	16546 326 89508	1818
+Geom3D.depth_norm_fp	25020 231 3303	80693
+Geom3D.depth_norm_fp	32776 613 90362	3583
+Geom3D.depth_norm_fp	59007 138 40137	14717
+Geom3D.depth_norm_fp	63930 1 12345	51789
+Geom3D.depth_norm_fp	69928 587 11450	63832
+Geom3D.depth_norm_fp	71819 695 38309	18908
+Geom3D.depth_norm_fp	80251 308 29977	26944
+Geom3D.depth_norm_fp	91046 786 11548	83869
+Geom3D.depth_norm_fp	93803 227 56949	16497
+Geom3D.depth_norm_fp	94373 230 17468	54613
+Geom3D.depth_norm_fp	99999 500 9999	104746
+Geom3D.depth_norm_fp	99999 1000 50000	20203
+Geom3D.depth_norm_fp	100000 2 9999	100028
+Geom3D.depth_norm_fp	100000 2 10001	100008
+Geom3D.scale_fp	0 0	0
+Geom3D.scale_fp	0 19999	0
+Geom3D.scale_fp	1 9999	0
+Geom3D.scale_fp	1 10001	1
+Geom3D.scale_fp	2 10001	2
+Geom3D.scale_fp	2 20000	4
+Geom3D.scale_fp	9999 19999	19997
+Geom3D.scale_fp	28642 14941	42794
+Geom3D.scale_fp	34376 10392	35723
+Geom3D.scale_fp	40860 3534	14439
+Geom3D.scale_fp	50000 0	0
+Geom3D.scale_fp	53135 11326	60180
+Geom3D.scale_fp	55694 13716	76389
+Geom3D.scale_fp	57772 8973	51838
+Geom3D.scale_fp	57773 7975	46073
+Geom3D.scale_fp	70927 16911	119944
+Geom3D.scale_fp	76823 15290	117462
+Geom3D.scale_fp	78736 11606	91381
+Geom3D.scale_fp	83492 10133	84602
+Geom3D.scale_fp	94277 11086	104515
+Geom3D.scale_fp	96640 11078	107057
+Geom3D.scale_fp	99999 0	0
+Geom3D.scale_fp	99999 19999	199988
+Geom3D.scale_fp	100000 9999	99990
+Color38.clamp_u8	0	0
+Color38.clamp_u8	2	2
+Color38.clamp_u8	16	16
+Color38.clamp_u8	91	91
+Color38.clamp_u8	123	123
+Color38.clamp_u8	146	146
+Color38.clamp_u8	149	149
+Color38.clamp_u8	254	254
+Color38.clamp_u8	256	255
+Color38.clamp_u8	443	255
+Color38.clamp_u8	482	255
+Color38.clamp_u8	496	255
+Color38.clamp_u8	512	255
+Color38.clamp_u8	532	255
+Color38.clamp_u8	597	255
+Color38.clamp_u8	728	255
+Color38.clamp_u8	818	255
+Color38.clamp_u8	843	255
+Color38.clamp_u8	902	255
+Color38.clamp_u8	916	255
+Color38.clamp_u8	924	255
+Color38.clamp_u8	943	255
+Color38.clamp_u8	958	255
+Color38.clamp_u8	1023	255
+Color38.clamp_u8	table 1024/4	257	3461609691500300974
+Color38.u8_to_u16	0	0
+Color38.u8_to_u16	1	257
+Color38.u8_to_u16	2	514
+Color38.u8_to_u16	9	2313
+Color38.u8_to_u16	31	7967
+Color38.u8_to_u16	41	10537
+Color38.u8_to_u16	54	13878
+Color38.u8_to_u16	62	15934
+Color38.u8_to_u16	76	19532
+Color38.u8_to_u16	83	21331
+Color38.u8_to_u16	101	25957
+Color38.u8_to_u16	103	26471
+Color38.u8_to_u16	108	27756
+Color38.u8_to_u16	127	32639
+Color38.u8_to_u16	128	32896
+Color38.u8_to_u16	131	33667
+Color38.u8_to_u16	156	40092
+Color38.u8_to_u16	184	47288
+Color38.u8_to_u16	198	50886
+Color38.u8_to_u16	231	59367
+Color38.u8_to_u16	243	62451
+Color38.u8_to_u16	252	64764
+Color38.u8_to_u16	254	65278
+Color38.u8_to_u16	255	65535
+Color38.u8_to_u16	table 255/1	256	9118344080440066597
+Color38.u16_to_u8	2	0
+Color38.u16_to_u8	128	0
+Color38.u16_to_u8	256	1
+Color38.u16_to_u8	257	1
+Color38.u16_to_u8	258	1
+Color38.u16_to_u8	4406	17
+Color38.u16_to_u8	7267	28
+Color38.u16_to_u8	7606	30
+Color38.u16_to_u8	13513	53
+Color38.u16_to_u8	16597	65
+Color38.u16_to_u8	20711	81
+Color38.u16_to_u8	22275	87
+Color38.u16_to_u8	27760	108
+Color38.u16_to_u8	28622	111
+Color38.u16_to_u8	32767	127
+Color38.u16_to_u8	35128	137
+Color38.u16_to_u8	43020	167
+Color38.u16_to_u8	43482	169
+Color38.u16_to_u8	44680	174
+Color38.u16_to_u8	48623	189
+Color38.u16_to_u8	49518	193
+Color38.u16_to_u8	57473	224
+Color38.u16_to_u8	65534	255
+Color38.u16_to_u8	65535	255
+Color38.u16_to_u8	table 65535/257	256	4774620800949106213
+Color38.luma_u8	0 254 30	152
+Color38.luma_u8	1 254 28	152
+Color38.luma_u8	2 151 76	98
+Color38.luma_u8	29 255 0	158
+Color38.luma_u8	30 167 30	110
+Color38.luma_u8	30 254 0	158
+Color38.luma_u8	48 236 104	165
+Color38.luma_u8	59 61 242	81
+Color38.luma_u8	78 2 78	33
+Color38.luma_u8	82 237 132	178
+Color38.luma_u8	118 120 231	132
+Color38.luma_u8	128 254 76	196
+Color38.luma_u8	129 233 214	200
+Color38.luma_u8	129 255 1	188
+Color38.luma_u8	133 84 202	112
+Color38.luma_u8	144 133 118	135
+Color38.luma_u8	149 150 2	133
+Color38.luma_u8	150 28 30	65
+Color38.luma_u8	151 1 128	61
+Color38.luma_u8	151 255 28	198
+Color38.luma_u8	171 137 38	136
+Color38.luma_u8	213 2 166	84
+Color38.luma_u8	232 138 191	172
+Color38.luma_u8	244 154 137	179
+Color38.luma_u8	table 255/15 255/15 255/15	5832	5671697200001627544
+Color38.premul_u8	0 1	0
+Color38.premul_u8	1 1	0
+Color38.premul_u8	2 0	0
+Color38.premul_u8	2 1	0
+Color38.premul_u8	2 126	1
+Color38.premul_u8	27 34	4
+Color38.premul_u8	27 50	5
+Color38.premul_u8	68 172	46
+Color38.premul_u8	87 231	79
+Color38.premul_u8	94 167	62
+Color38.premul_u8	107 151	63
+Color38.premul_u8	127 1	0
+Color38.premul_u8	128 2	1
+Color38.premul_u8	128 127	64
+Color38.premul_u8	140 20	11
+Color38.premul_u8	166 144	94
+Color38.premul_u8	179 133	93
+Color38.premul_u8	185 203	147
+Color38.premul_u8	244 232	222
+Color38.premul_u8	253 23	23
+Color38.premul_u8	254 126	126
+Color38.premul_u8	254 127	127
+Color38.premul_u8	254 255	254
+Color38.premul_u8	255 1	1
+Color38.premul_u8	table 255/5 255/5	2704	1957182752002187307
+Color38.lerp_u8	1 1 126	1
+Color38.lerp_u8	1 254 1	2
+Color38.lerp_u8	7 65 113	33
+Color38.lerp_u8	34 173 94	85
+Color38.lerp_u8	57 102 58	67
+Color38.lerp_u8	83 121 86	96
+Color38.lerp_u8	126 0 127	63
+Color38.lerp_u8	126 127 1	126
+Color38.lerp_u8	126 254 128	190
+Color38.lerp_u8	127 2 255	2
+Color38.lerp_u8	127 126 2	127
+Color38.lerp_u8	127 126 127	127
+Color38.lerp_u8	128 127 128	127
+Color38.lerp_u8	128 128 128	128
+Color38.lerp_u8	130 63 97	105
+Color38.lerp_u8	186 45 56	155
+Color38.lerp_u8	211 6 170	74
+Color38.lerp_u8	214 99 31	200
+Color38.lerp_u8	224 73 136	143
+Color38.lerp_u8	224 181 33	218
+Color38.lerp_u8	228 1 163	83
+Color38.lerp_u8	228 143 194	163
+Color38.lerp_u8	255 126 0	255
+Color38.lerp_u8	255 127 1	254
+Color38.lerp_u8	table 255/15 255/15 255/15	5832	4393967934068888565
+Color38.blend_darken	0 0	0
+Color38.blend_darken	0 2	0
+Color38.blend_darken	0 127	0
+Color38.blend_darken	0 254	0
+Color38.blend_darken	1 2	1
+Color38.blend_darken	2 1	1
+Color38.blend_darken	31 190	31
+Color38.blend_darken	67 65	65
+Color38.blend_darken	74 148	74
+Color38.blend_darken	79 58	58
+Color38.blend_darken	127 0	0
+Color38.blend_darken	127 255	127
+Color38.blend_darken	160 105	105
+Color38.blend_darken	168 70	70
+Color38.blend_darken	172 225	172
+Color38.blend_darken	176 225	176
+Color38.blend_darken	180 21	21
+Color38.blend_darken	184 136	136
+Color38.blend_darken	193 196	193
+Color38.blend_darken	217 108	108
+Color38.blend_darken	230 151	151
+Color38.blend_darken	239 154	154
+Color38.blend_darken	254 127	127
+Color38.blend_darken	255 1	1
+Color38.blend_darken	table 255/5 255/5	2704	9222237488357267935
+Color38.blend_multiply	0 127	0
+Color38.blend_multiply	1 0	0
+Color38.blend_multiply	1 1	0
+Color38.blend_multiply	2 126	1
+Color38.blend_multiply	2 127	1
+Color38.blend_multiply	26 186	19
+Color38.blend_multiply	28 87	10
+Color38.blend_multiply	108 195	83
+Color38.blend_multiply	109 158	68
+Color38.blend_multiply	114 248	111
+Color38.blend_multiply	126 127	63
+Color38.blend_multiply	127 126	63
+Color38.blend_multiply	128 0	0
+Color38.blend_multiply	128 2	1
+Color38.blend_multiply	135 160	85
+Color38.blend_multiply	136 130	69
+Color38.blend_multiply	162 236	150
+Color38.blend_multiply	176 144	99
+Color38.blend_multiply	177 188	130
+Color38.blend_multiply	234 32	29
+Color38.blend_multiply	252 181	179
+Color38.blend_multiply	254 2	2
+Color38.blend_multiply	254 126	126
+Color38.blend_multiply	254 127	127
+Color38.blend_multiply	table 255/5 255/5	2704	1957182752002187307
+Color38.blend_linear_burn	0 1	0
+Color38.blend_linear_burn	0 2	0
+Color38.blend_linear_burn	0 255	0
+Color38.blend_linear_burn	1 1	0
+Color38.blend_linear_burn	1 127	0
+Color38.blend_linear_burn	1 255	1
+Color38.blend_linear_burn	2 0	0
+Color38.blend_linear_burn	2 2	0
+Color38.blend_linear_burn	2 254	1
+Color38.blend_linear_burn	2 255	2
+Color38.blend_linear_burn	63 222	30
+Color38.blend_linear_burn	85 39	0
+Color38.blend_linear_burn	123 99	0
+Color38.blend_linear_burn	126 190	61
+Color38.blend_linear_burn	127 0	0
+Color38.blend_linear_burn	128 195	68
+Color38.blend_linear_burn	133 84	0
+Color38.blend_linear_burn	156 67	0
+Color38.blend_linear_burn	168 55	0
+Color38.blend_linear_burn	211 94	50
+Color38.blend_linear_burn	220 66	31
+Color38.blend_linear_burn	233 70	48
+Color38.blend_linear_burn	239 241	225
+Color38.blend_linear_burn	254 255	254
+Color38.blend_linear_burn	table 255/5 255/5	2704	16344742531825290853
+Color38.blend_add	0 0	0
+Color38.blend_add	0 1	1
+Color38.blend_add	0 254	254
+Color38.blend_add	0 255	255
+Color38.blend_add	2 1	3
+Color38.blend_add	28 173	201
+Color38.blend_add	38 115	153
+Color38.blend_add	40 180	220
+Color38.blend_add	48 212	255
+Color38.blend_add	72 97	169
+Color38.blend_add	107 234	255
+Color38.blend_add	127 1	128
+Color38.blend_add	127 2	129
+Color38.blend_add	150 110	255
+Color38.blend_add	168 226	255
+Color38.blend_add	171 134	255
+Color38.blend_add	183 14	197
+Color38.blend_add	193 124	255
+Color38.blend_add	196 79	255
+Color38.blend_add	209 73	255
+Color38.blend_add	241 218	255
+Color38.blend_add	254 0	254
+Color38.blend_add	254 255	255
+Color38.blend_add	255 0	255
+Color38.blend_add	table 255/5 255/5	2704	11122603764080647733
+Color38.blend_lighten	0 0	0
+Color38.blend_lighten	0 127	127
+Color38.blend_lighten	0 254	254
+Color38.blend_lighten	1 0	1
+Color38.blend_lighten	1 2	2
+Color38.blend_lighten	2 0	2
+Color38.blend_lighten	2 2	2
+Color38.blend_lighten	44 116	116
+Color38.blend_lighten	47 56	56
+Color38.blend_lighten	88 101	101
+Color38.blend_lighten	105 220	220
+Color38.blend_lighten	106 194	194
+Color38.blend_lighten	121 22	121
+Color38.blend_lighten	127 2	127
+Color38.blend_lighten	139 105	139
+Color38.blend_lighten	145 27	145
+Color38.blend_lighten	186 221	221
+Color38.blend_lighten	194 54	194
+Color38.blend_lighten	232 202	232
+Color38.blend_lighten	233 108	233
+Color38.blend_lighten	235 210	235
+Color38.blend_lighten	254 0	254
+Color38.blend_lighten	254 254	254
+Color38.blend_lighten	255 1	255
+Color38.blend_lighten	table 255/5 255/5	2704	1367002843140657415
+Color38.blend_screen	0 1	1
+Color38.blend_screen	0 254	254
+Color38.blend_screen	1 0	1
+Color38.blend_screen	1 127	128
+Color38.blend_screen	2 0	2
+Color38.blend_screen	2 254	254
+Color38.blend_screen	19 88	100
+Color38.blend_screen	48 96	126
+Color38.blend_screen	66 63	113
+Color38.blend_screen	77 183	205
+Color38.blend_screen	80 20	94
+Color38.blend_screen	84 88	143
+Color38.blend_screen	127 2	128
+Color38.blend_screen	127 254	254
+Color38.blend_screen	127 255	255
+Color38.blend_screen	132 52	157
+Color38.blend_screen	147 36	162
+Color38.blend_screen	176 209	241
+Color38.blend_screen	209 162	238
+Color38.blend_screen	225 83	235
+Color38.blend_screen	234 127	244
+Color38.blend_screen	250 117	252
+Color38.blend_screen	254 126	254
+Color38.blend_screen	255 255	255
+Color38.blend_screen	table 255/5 255/5	2704	9855243270321912639
+Color38.blend_overlay	0 0	0
+Color38.blend_overlay	1 128	1
+Color38.blend_overlay	1 129	1
+Color38.blend_overlay	2 1	0
+Color38.blend_overlay	2 129	2
+Color38.blend_overlay	47 243	90
+Color38.blend_overlay	55 7	3
+Color38.blend_overlay	69 117	63
+Color38.blend_overlay	71 166	92
+Color38.blend_overlay	79 235	146
+Color38.blend_overlay	100 49	38
+Color38.blend_overlay	101 26	21
+Color38.blend_overlay	126 3	3
+Color38.blend_overlay	126 127	126
+Color38.blend_overlay	128 129	129
+Color38.blend_overlay	129 0	3
+Color38.blend_overlay	153 114	142
+Color38.blend_overlay	171 184	208
+Color38.blend_overlay	197 120	194
+Color38.blend_overlay	246 6	237
+Color38.blend_overlay	250 124	250
+Color38.blend_overlay	254 129	254
+Color38.blend_overlay	255 2	255
+Color38.blend_overlay	255 255	255
+Color38.blend_overlay	table 255/5 255/5	2704	1927493470754912305
+Color38.blend_hard_light	0 128	1
+Color38.blend_hard_light	0 193	131
+Color38.blend_hard_light	3 127	3
+Color38.blend_hard_light	3 254	253
+Color38.blend_hard_light	8 76	5
+Color38.blend_hard_light	24 236	221
+Color38.blend_hard_light	42 104	34
+Color38.blend_hard_light	65 197	169
+Color38.blend_hard_light	67 213	193
+Color38.blend_hard_light	76 158	119
+Color38.blend_hard_light	98 86	66
+Color38.blend_hard_light	126 0	0
+Color38.blend_hard_light	126 127	126
+Color38.blend_hard_light	127 2	2
+Color38.blend_hard_light	127 255	255
+Color38.blend_hard_light	128 254	254
+Color38.blend_hard_light	129 1	1
+Color38.blend_hard_light	129 128	129
+Color38.blend_hard_light	141 107	118
+Color38.blend_hard_light	161 58	73
+Color38.blend_hard_light	174 221	233
+Color38.blend_hard_light	219 221	245
+Color38.blend_hard_light	254 128	254
+Color38.blend_hard_light	254 129	254
+Color38.blend_hard_light	table 255/5 255/5	2704	3001992141998049509
+Color38.blend_difference	0 2	2
+Color38.blend_difference	0 254	254
+Color38.blend_difference	1 0	1
+Color38.blend_difference	1 127	126
+Color38.blend_difference	2 0	2
+Color38.blend_difference	2 1	1
+Color38.blend_difference	3 206	203
+Color38.blend_difference	12 84	72
+Color38.blend_difference	59 27	32
+Color38.blend_difference	87 111	24
+Color38.blend_difference	88 121	33
+Color38.blend_difference	88 246	158
+Color38.blend_difference	119 130	11
+Color38.blend_difference	127 0	127
+Color38.blend_difference	149 84	65
+Color38.blend_difference	187 91	96
+Color38.blend_difference	202 154	48
+Color38.blend_difference	218 200	18
+Color38.blend_difference	230 62	168
+Color38.blend_difference	239 170	69
+Color38.blend_difference	254 2	252
+Color38.blend_difference	254 127	127
+Color38.blend_difference	254 254	0
+Color38.blend_difference	255 255	0
+Color38.blend_difference	table 255/5 255/5	2704	6858364900098366925
+Color38.blend_exclusion	0 0	0
+Color38.blend_exclusion	1 126	126
+Color38.blend_exclusion	1 128	128
+Color38.blend_exclusion	2 126	126
+Color38.blend_exclusion	2 128	128
+Color38.blend_exclusion	3 0	3
+Color38.blend_exclusion	19 17	33
+Color38.blend_exclusion	49 76	96
+Color38.blend_exclusion	78 149	136
+Color38.blend_exclusion	97 254	158
+Color38.blend_exclusion	104 100	122
+Color38.blend_exclusion	125 126	127
+Color38.blend_exclusion	126 3	126
+Color38.blend_exclusion	127 255	128
+Color38.blend_exclusion	128 3	128
+Color38.blend_exclusion	128 126	128
+Color38.blend_exclusion	128 254	127
+Color38.blend_exclusion	155 205	111
+Color38.blend_exclusion	167 7	165
+Color38.blend_exclusion	180 193	101
+Color38.blend_exclusion	184 94	142
+Color38.blend_exclusion	192 177	102
+Color38.blend_exclusion	252 15	237
+Color38.blend_exclusion	255 128	127
+Color38.blend_exclusion	table 255/5 255/5	2704	6578110334644510441
+Color38.blend_subtract	0 0	0
+Color38.blend_subtract	1 1	0
+Color38.blend_subtract	1 127	0
+Color38.blend_subtract	1 254	0
+Color38.blend_subtract	1 255	0
+Color38.blend_subtract	2 127	0
+Color38.blend_subtract	15 153	0
+Color38.blend_subtract	63 217	0
+Color38.blend_subtract	75 32	43
+Color38.blend_subtract	79 119	0
+Color38.blend_subtract	122 130	0
+Color38.blend_subtract	127 254	0
+Color38.blend_subtract	142 97	45
+Color38.blend_subtract	143 56	87
+Color38.blend_subtract	152 191	0
+Color38.blend_subtract	169 152	17
+Color38.blend_subtract	199 255	0
+Color38.blend_subtract	224 139	85
+Color38.blend_subtract	225 121	104
+Color38.blend_subtract	234 174	60
+Color38.blend_subtract	254 1	253
+Color38.blend_subtract	254 254	0
+Color38.blend_subtract	255 2	253
+Color38.blend_subtract	255 255	0
+Color38.blend_subtract	table 255/5 255/5	2704	156211617618494573
+Color38.blend_hard_mix	0 1	0
+Color38.blend_hard_mix	1 1	0
+Color38.blend_hard_mix	1 254	255
+Color38.blend_hard_mix	1 255	255
+Color38.blend_hard_mix	2 0	0
+Color38.blend_hard_mix	30 126	0
+Color38.blend_hard_mix	77 156	0
+Color38.blend_hard_mix	84 60	0
+Color38.blend_hard_mix	86 160	0
+Color38.blend_hard_mix	89 80	0
+Color38.blend_hard_mix	89 211	255
+Color38.blend_hard_mix	111 145	255
+Color38.blend_hard_mix	127 0	0
+Color38.blend_hard_mix	127 255	255
+Color38.blend_hard_mix	138 228	255
+Color38.blend_hard_mix	188 127	255
+Color38.blend_hard_mix	248 151	255
+Color38.blend_hard_mix	251 42	255
+Color38.blend_hard_mix	251 167	255
+Color38.blend_hard_mix	254 0	0
+Color38.blend_hard_mix	254 254	255
+Color38.blend_hard_mix	255 0	255
+Color38.blend_hard_mix	255 1	255
+Color38.blend_hard_mix	255 2	255
+Color38.blend_hard_mix	table 255/5 255/5	2704	17485863684873266553
+Color38.blend_stencil_alpha	0 1	0
+Color38.blend_stencil_alpha	1 1	0
+Color38.blend_stencil_alpha	1 126	0
+Color38.blend_stencil_alpha	2 2	0
+Color38.blend_stencil_alpha	10 1	0
+Color38.blend_stencil_alpha	20 77	6
+Color38.blend_stencil_alpha	41 209	34
+Color38.blend_stencil_alpha	68 155	41
+Color38.blend_stencil_alpha	90 18	6
+Color38.blend_stencil_alpha	100 49	19
+Color38.blend_stencil_alpha	101 225	89
+Color38.blend_stencil_alpha	106 241	100
+Color38.blend_stencil_alpha	123 119	57
+Color38.blend_stencil_alpha	127 126	63
+Color38.blend_stencil_alpha	128 128	64
+Color38.blend_stencil_alpha	155 237	144
+Color38.blend_stencil_alpha	217 62	53
+Color38.blend_stencil_alpha	222 138	120
+Color38.blend_stencil_alpha	254 2	2
+Color38.blend_stencil_alpha	254 127	127
+Color38.blend_stencil_alpha	255 0	0
+Color38.blend_stencil_alpha	255 2	2
+Color38.blend_stencil_alpha	255 127	127
+Color38.blend_stencil_alpha	255 255	255
+Color38.blend_stencil_alpha	table 255/5 255/5	2704	1957182752002187307
+Color38.blend_silhouette_alpha	0 2	0
+Color38.blend_silhouette_alpha	0 254	0
+Color38.blend_silhouette_alpha	1 126	1
+Color38.blend_silhouette_alpha	2 126	1
+Color38.blend_silhouette_alpha	11 153	4
+Color38.blend_silhouette_alpha	15 126	8
+Color38.blend_silhouette_alpha	16 39	14
+Color38.blend_silhouette_alpha	39 253	0
+Color38.blend_silhouette_alpha	90 212	15
+Color38.blend_silhouette_alpha	99 128	49
+Color38.blend_silhouette_alpha	126 254	0
+Color38.blend_silhouette_alpha	127 0	127
+Color38.blend_silhouette_alpha	127 128	63
+Color38.blend_silhouette_alpha	128 1	127
+Color38.blend_silhouette_alpha	128 127	64
+Color38.blend_silhouette_alpha	142 163	51
+Color38.blend_silhouette_alpha	150 231	14
+Color38.blend_silhouette_alpha	161 246	6
+Color38.blend_silhouette_alpha	173 11	166
+Color38.blend_silhouette_alpha	191 210	34
+Color38.blend_silhouette_alpha	204 16	191
+Color38.blend_silhouette_alpha	212 176	66
+Color38.blend_silhouette_alpha	254 255	0
+Color38.blend_silhouette_alpha	255 1	254
+Color38.blend_silhouette_alpha	table 255/5 255/5	2704	11760663060533489887
+Color38.blend_alpha_add	0 2	2
+Color38.blend_alpha_add	1 254	255
+Color38.blend_alpha_add	2 1	3
+Color38.blend_alpha_add	2 127	129
+Color38.blend_alpha_add	25 18	43
+Color38.blend_alpha_add	35 92	127
+Color38.blend_alpha_add	40 43	83
+Color38.blend_alpha_add	95 225	255
+Color38.blend_alpha_add	115 126	241
+Color38.blend_alpha_add	121 48	169
+Color38.blend_alpha_add	127 1	128
+Color38.blend_alpha_add	127 2	129
+Color38.blend_alpha_add	127 127	254
+Color38.blend_alpha_add	127 255	255
+Color38.blend_alpha_add	186 59	245
+Color38.blend_alpha_add	191 125	255
+Color38.blend_alpha_add	203 210	255
+Color38.blend_alpha_add	207 10	217
+Color38.blend_alpha_add	212 158	255
+Color38.blend_alpha_add	228 169	255
+Color38.blend_alpha_add	254 2	255
+Color38.blend_alpha_add	254 127	255
+Color38.blend_alpha_add	254 255	255
+Color38.blend_alpha_add	255 2	255
+Color38.blend_alpha_add	table 255/5 255/5	2704	11122603764080647733
+Keyframe.KF_SCALE		10000
+Keyframe.lerp_fp	0 50000 5000	25000
+Keyframe.lerp_fp	1 9999 10000	9999
+Keyframe.lerp_fp	2 2 5000	2
+Keyframe.lerp_fp	2 10000 2	3
+Keyframe.lerp_fp	2 99999 0	2
+Keyframe.lerp_fp	4086 59541 7134	43647
+Keyframe.lerp_fp	9999 2 9999	2
+Keyframe.lerp_fp	9999 9999 1	9999
+Keyframe.lerp_fp	25231 8 5763	10694
+Keyframe.lerp_fp	26801 27449 2758	26979
+Keyframe.lerp_fp	28146 82861 9047	77646
+Keyframe.lerp_fp	36583 61542 7306	54818
+Keyframe.lerp_fp	50000 0 0	50000
+Keyframe.lerp_fp	54628 7485 6044	26134
+Keyframe.lerp_fp	59959 18027 5178	38246
+Keyframe.lerp_fp	73430 78915 9375	78572
+Keyframe.lerp_fp	74620 86122 271	74931
+Keyframe.lerp_fp	76590 60478 658	75529
+Keyframe.lerp_fp	78658 71975 826	78105
+Keyframe.lerp_fp	82263 81815 107	82258
+Keyframe.lerp_fp	99999 0 9999	9
+Keyframe.lerp_fp	100000 50000 1	99995
+Keyframe.lerp_fp	100000 50000 9999	50005
+Keyframe.lerp_fp	100000 100000 1	100000
+Keyframe.bernstein_b0	0	1000000000000
+Keyframe.bernstein_b0	1	999700029999
+Keyframe.bernstein_b0	2	999400119992
+Keyframe.bernstein_b0	39	988345570681
+Keyframe.bernstein_b0	279	918613512361
+Keyframe.bernstein_b0	704	803319566336
+Keyframe.bernstein_b0	786	782248292344
+Keyframe.bernstein_b0	1322	653520081752
+Keyframe.bernstein_b0	1978	516235626648
+Keyframe.bernstein_b0	2460	428661064000
+Keyframe.bernstein_b0	3394	288280793016
+Keyframe.bernstein_b0	3417	285280157287
+Keyframe.bernstein_b0	4502	166193565992
+Keyframe.bernstein_b0	4649	153216258551
+Keyframe.bernstein_b0	4786	141746740344
+Keyframe.bernstein_b0	4790	141420761000
+Keyframe.bernstein_b0	4932	130169674432
+Keyframe.bernstein_b0	5000	125000000000
+Keyframe.bernstein_b0	5986	64674354744
+Keyframe.bernstein_b0	6191	55262804129
+Keyframe.bernstein_b0	8264	5231776256
+Keyframe.bernstein_b0	9116	690807104
+Keyframe.bernstein_b0	9999	1
+Keyframe.bernstein_b0	10000	0
+Keyframe.bernstein_b0	table 10000/100	101	13011370790938792911
+Keyframe.bernstein_b1	0	0
+Keyframe.bernstein_b1	1	299940003
+Keyframe.bernstein_b1	2	599760024
+Keyframe.bernstein_b1	3	899460081
+Keyframe.bernstein_b1	1023	247320057501
+Keyframe.bernstein_b1	1305	295985842875
+Keyframe.bernstein_b1	1812	364447617984
+Keyframe.bernstein_b1	2000	384000000000
+Keyframe.bernstein_b1	2109	393968883087
+Keyframe.bernstein_b1	3296	444402475008
+Keyframe.bernstein_b1	3484	443773691712
+Keyframe.bernstein_b1	3724	440044702272
+Keyframe.bernstein_b1	5000	375000000000
+Keyframe.bernstein_b1	5103	367119143181
+Keyframe.bernstein_b1	5326	349059797928
+Keyframe.bernstein_b1	6177	270836661699
+Keyframe.bernstein_b1	8107	87153063129
+Keyframe.bernstein_b1	8179	81365698017
+Keyframe.bernstein_b1	8632	48462395904
+Keyframe.bernstein_b1	8649	47358490347
+Keyframe.bernstein_b1	9291	14011227513
+Keyframe.bernstein_b1	9876	455560128
+Keyframe.bernstein_b1	9999	29997
+Keyframe.bernstein_b1	10000	0
+Keyframe.bernstein_b1	table 10000/100	101	14411675336945727951
+Keyframe.bernstein_b2	0	0
+Keyframe.bernstein_b2	1	29997
+Keyframe.bernstein_b2	2	119976
+Keyframe.bernstein_b2	3	269919
+Keyframe.bernstein_b2	170	852261000
+Keyframe.bernstein_b2	294	2516843448
+Keyframe.bernstein_b2	493	6932000529
+Keyframe.bernstein_b2	588	9762427584
+Keyframe.bernstein_b2	1252	41137574976
+Keyframe.bernstein_b2	1391	49972171587
+Keyframe.bernstein_b2	1638	67306841784
+Keyframe.bernstein_b2	2688	158495145984
+Keyframe.bernstein_b2	5000	375000000000
+Keyframe.bernstein_b2	6104	435481041408
+Keyframe.bernstein_b2	7278	432547173144
+Keyframe.bernstein_b2	7389	427660815393
+Keyframe.bernstein_b2	7496	422099400192
+Keyframe.bernstein_b2	7537	419742260541
+Keyframe.bernstein_b2	8308	350360057664
+Keyframe.bernstein_b2	8510	323717847000
+Keyframe.bernstein_b2	8972	248252081856
+Keyframe.bernstein_b2	9940	17784648000
+Keyframe.bernstein_b2	9999	299940003
+Keyframe.bernstein_b2	10000	0
+Keyframe.bernstein_b2	table 10000/100	101	14088829528851432143
+Keyframe.bernstein_b3	0	0
+Keyframe.bernstein_b3	1	1
+Keyframe.bernstein_b3	2	8
+Keyframe.bernstein_b3	40	64000
+Keyframe.bernstein_b3	726	382657176
+Keyframe.bernstein_b3	956	873722816
+Keyframe.bernstein_b3	1222	1824793048
+Keyframe.bernstein_b3	1857	6403769793
+Keyframe.bernstein_b3	2069	8856894509
+Keyframe.bernstein_b3	2196	10590025536
+Keyframe.bernstein_b3	4236	76009496256
+Keyframe.bernstein_b3	4401	85242093201
+Keyframe.bernstein_b3	5000	125000000000
+Keyframe.bernstein_b3	5068	130169674432
+Keyframe.bernstein_b3	5470	163667323000
+Keyframe.bernstein_b3	5593	174958262857
+Keyframe.bernstein_b3	7064	352494278144
+Keyframe.bernstein_b3	7158	366754188312
+Keyframe.bernstein_b3	7842	482259191688
+Keyframe.bernstein_b3	8242	559883708488
+Keyframe.bernstein_b3	8267	564993970163
+Keyframe.bernstein_b3	8407	594186995143
+Keyframe.bernstein_b3	9999	999700029999
+Keyframe.bernstein_b3	10000	1000000000000
+Keyframe.bernstein_b3	table 10000/100	101	10067585431275919567
+Keyframe.bezier_eval	0 1 0 2 3	0
+Keyframe.bezier_eval	0 1 2 0 3	0
+Keyframe.bezier_eval	0 2 2 5000 3	0
+Keyframe.bezier_eval	0 2 3 10000 3	0
+Keyframe.bezier_eval	1 0 3 10000 1	0
+Keyframe.bezier_eval	2 3 5000 3 0	2
+Keyframe.bezier_eval	2 5000 5000 9999 3	6
+Keyframe.bezier_eval	2 5000 9999 2 1	3
+Keyframe.bezier_eval	693 2522 906 6488 6456	2791
+Keyframe.bezier_eval	728 1746 8409 7026 2367	2218
+Keyframe.bezier_eval	1654 2107 731 196 5317	1226
+Keyframe.bezier_eval	2997 2830 9445 3919 668	3048
+Keyframe.bezier_eval	4749 9660 1820 1686 1606	6213
+Keyframe.bezier_eval	6167 5370 4727 2910 9622	3111
+Keyframe.bezier_eval	6207 9562 561 4765 8205	3629
+Keyframe.bezier_eval	7283 6980 8558 5581 6883	7232
+Keyframe.bezier_eval	7334 7682 1630 5009 647	7325
+Keyframe.bezier_eval	7536 6591 6121 9142 3175	6876
+Keyframe.bezier_eval	8369 8415 9593 7183 4029	8667
+Keyframe.bezier_eval	9639 781 7732 1652 2453	5548
+Keyframe.bezier_eval	9999 1 10000 10000 10000	10000
+Keyframe.bezier_eval	9999 9999 0 5000 10000	5000
+Keyframe.bezier_eval	10000 0 3 0 1	9997
+Keyframe.bezier_eval	10000 9999 2 1 3	9999
+Keyframe.roving_time	0 0 0 5000	0
+Keyframe.roving_time	0 2 2 9999	0
+Keyframe.roving_time	0 19999 9999 5000	39994
+Keyframe.roving_time	1 19999 5000 2	49995001
+Keyframe.roving_time	2 10000 1 1	10000
+Keyframe.roving_time	646 10023 7096 184	362272
+Keyframe.roving_time	1635 1576 8311 5018	1635
+Keyframe.roving_time	2113 12621 4412 8884	7331
+Keyframe.roving_time	3961 11124 4667 3543	13396
+Keyframe.roving_time	5000 2 1 2	5000
+Keyframe.roving_time	5284 5494 5492 7375	5440
+Keyframe.roving_time	5361 11225 4581 5480	10263
+Keyframe.roving_time	5454 6993 798 5694	5669
+Keyframe.roving_time	5633 15726 1603 8587	7517
+Keyframe.roving_time	6441 15482 379 1898	8246
+Keyframe.roving_time	8707 3477 1931 1523	8707
+Keyframe.roving_time	9533 13155 7428 8099	12854
+Keyframe.roving_time	9681 15261 4493 1623	25128
+Keyframe.roving_time	9999 19999 2 2	19999
+Keyframe.roving_time	9999 19999 5000 10000	14999
+Keyframe.clamp_influence	0	1
+Keyframe.clamp_influence	1	1
+Keyframe.clamp_influence	2	2
+Keyframe.clamp_influence	1047	1047
+Keyframe.clamp_influence	1410	1410
+Keyframe.clamp_influence	1468	1468
+Keyframe.clamp_influence	1998	1998
+Keyframe.clamp_influence	3126	3126
+Keyframe.clamp_influence	6917	6917
+Keyframe.clamp_influence	7723	7723
+Keyframe.clamp_influence	7724	7724
+Keyframe.clamp_influence	8270	8270
+Keyframe.clamp_influence	9999	9999
+Keyframe.clamp_influence	10000	10000
+Keyframe.clamp_influence	10001	10000
+Keyframe.clamp_influence	12918	10000
+Keyframe.clamp_influence	14610	10000
+Keyframe.clamp_influence	16531	10000
+Keyframe.clamp_influence	16632	10000
+Keyframe.clamp_influence	16809	10000
+Keyframe.clamp_influence	17420	10000
+Keyframe.clamp_influence	17815	10000
+Keyframe.clamp_influence	19999	10000
+Keyframe.clamp_influence	20000	10000
+Keyframe.clamp_influence	table 20000/200	101	347050467481751540
+Surface.pixel_idx	0 16382 2	16382
+Surface.pixel_idx	1 0 16383	16383
+Surface.pixel_idx	2 1 16382	32765
+Surface.pixel_idx	2 2 8191	16384
+Surface.pixel_idx	2 8191 8191	24573
+Surface.pixel_idx	855 15855 16187	13855740
+Surface.pixel_idx	1030 9371 15819	16302941
+Surface.pixel_idx	1256 14697 3150	3971097
+Surface.pixel_idx	1825 1068 9508	17353168
+Surface.pixel_idx	5497 3719 4158	22860245
+Surface.pixel_idx	6406 4394 5121	32809520
+Surface.pixel_idx	7790 7562 1814	14138622
+Surface.pixel_idx	8192 1 0	1
+Surface.pixel_idx	8192 2 2	16386
+Surface.pixel_idx	9821 7102 6651	65326573
+Surface.pixel_idx	10337 3989 15307	158232448
+Surface.pixel_idx	12283 5962 1997	24535113
+Surface.pixel_idx	15409 9894 892	13754722
+Surface.pixel_idx	16125 9036 15231	245608911
+Surface.pixel_idx	16383 1 16382	268386307
+Surface.pixel_idx	16384 0 16383	268419072
+Surface.pixel_idx	16384 1 0	1
+Surface.pixel_idx	16384 2 2	32770
+Surface.pixel_idx	16384 16382 1	32766
+Surface.rgba_byte_offset	0 0 8191	0
+Surface.rgba_byte_offset	1 1 5	24
+Surface.rgba_byte_offset	1 16383 4	65548
+Surface.rgba_byte_offset	2 1 2	20
+Surface.rgba_byte_offset	2 1 5	44
+Surface.rgba_byte_offset	2 1 8191	65532
+Surface.rgba_byte_offset	3 1 3	40
+Surface.rgba_byte_offset	5 8191 16382	360404
+Surface.rgba_byte_offset	205 261 15615	12805344
+Surface.rgba_byte_offset	1512 5361 13898	84076548
+Surface.rgba_byte_offset	3150 3240 13405	168915960
+Surface.rgba_byte_offset	5851 15841 13542	317000332
+Surface.rgba_byte_offset	6352 8092 8353	212265392
+Surface.rgba_byte_offset	6468 12171 11045	285804924
+Surface.rgba_byte_offset	8192 0 16383	536838144
+Surface.rgba_byte_offset	8192 8191 3	131068
+Surface.rgba_byte_offset	8192 8191 16382	536838140
+Surface.rgba_byte_offset	9781 13573 14009	548142408
+Surface.rgba_byte_offset	12336 5828 13917	686743760
+Surface.rgba_byte_offset	13335 12904 2860	152604016
+Surface.rgba_byte_offset	13604 16057 13981	760854324
+Surface.rgba_byte_offset	13752 4265 14196	780910628
+Surface.rgba_byte_offset	15387 2182 16183	996040012
+Surface.rgba_byte_offset	16384 4 4	262160
+Surface.matte_alpha	0 0	0
+Surface.matte_alpha	2 126	1
+Surface.matte_alpha	13 170	9
+Surface.matte_alpha	18 181	13
+Surface.matte_alpha	30 61	7
+Surface.matte_alpha	43 74	12
+Surface.matte_alpha	61 75	18
+Surface.matte_alpha	64 58	15
+Surface.matte_alpha	65 118	30
+Surface.matte_alpha	126 1	0
+Surface.matte_alpha	126 127	63
+Surface.matte_alpha	127 126	63
+Surface.matte_alpha	127 255	127
+Surface.matte_alpha	128 1	1
+Surface.matte_alpha	128 2	1
+Surface.matte_alpha	128 255	128
+Surface.matte_alpha	135 125	66
+Surface.matte_alpha	164 179	115
+Surface.matte_alpha	171 136	91
+Surface.matte_alpha	178 255	178
+Surface.matte_alpha	195 111	85
+Surface.matte_alpha	218 18	15
+Surface.matte_alpha	254 254	253
+Surface.matte_alpha	255 255	255
+Surface.matte_alpha	table 255/5 255/5	2704	1957182752002187307
+Surface.matte_alpha_inv	0 254	0
+Surface.matte_alpha_inv	1 127	1
+Surface.matte_alpha_inv	2 2	2
+Surface.matte_alpha_inv	2 127	1
+Surface.matte_alpha_inv	3 154	1
+Surface.matte_alpha_inv	40 45	33
+Surface.matte_alpha_inv	58 239	4
+Surface.matte_alpha_inv	77 165	27
+Surface.matte_alpha_inv	80 94	51
+Surface.matte_alpha_inv	116 92	74
+Surface.matte_alpha_inv	124 120	66
+Surface.matte_alpha_inv	126 0	126
+Surface.matte_alpha_inv	126 127	63
+Surface.matte_alpha_inv	127 254	0
+Surface.matte_alpha_inv	128 127	64
+Surface.matte_alpha_inv	134 146	57
+Surface.matte_alpha_inv	140 75	99
+Surface.matte_alpha_inv	146 126	74
+Surface.matte_alpha_inv	207 188	54
+Surface.matte_alpha_inv	234 108	135
+Surface.matte_alpha_inv	238 227	26
+Surface.matte_alpha_inv	254 126	128
+Surface.matte_alpha_inv	255 0	255
+Surface.matte_alpha_inv	255 128	127
+Surface.matte_alpha_inv	table 255/5 255/5	2704	11760663060533489887
+Surface.mask_add	0 255	255
+Surface.mask_add	2 0	2
+Surface.mask_add	2 1	3
+Surface.mask_add	38 125	163
+Surface.mask_add	60 243	255
+Surface.mask_add	63 42	105
+Surface.mask_add	91 222	255
+Surface.mask_add	92 200	255
+Surface.mask_add	102 155	255
+Surface.mask_add	108 147	255
+Surface.mask_add	127 0	127
+Surface.mask_add	127 255	255
+Surface.mask_add	164 201	255
+Surface.mask_add	170 240	255
+Surface.mask_add	180 168	255
+Surface.mask_add	180 224	255
+Surface.mask_add	227 193	255
+Surface.mask_add	250 220	255
+Surface.mask_add	253 173	255
+Surface.mask_add	254 2	255
+Surface.mask_add	254 254	255
+Surface.mask_add	254 255	255
+Surface.mask_add	255 1	255
+Surface.mask_add	255 255	255
+Surface.mask_add	table 255/5 255/5	2704	11122603764080647733
+Surface.mask_subtract	0 1	0
+Surface.mask_subtract	0 2	0
+Surface.mask_subtract	0 33	0
+Surface.mask_subtract	0 254	0
+Surface.mask_subtract	2 127	0
+Surface.mask_subtract	2 254	0
+Surface.mask_subtract	2 255	0
+Surface.mask_subtract	19 191	0
+Surface.mask_subtract	65 51	14
+Surface.mask_subtract	65 144	0
+Surface.mask_subtract	66 186	0
+Surface.mask_subtract	109 164	0
+Surface.mask_subtract	114 62	52
+Surface.mask_subtract	124 146	0
+Surface.mask_subtract	127 0	127
+Surface.mask_subtract	127 255	0
+Surface.mask_subtract	141 246	0
+Surface.mask_subtract	161 149	12
+Surface.mask_subtract	167 160	7
+Surface.mask_subtract	214 94	120
+Surface.mask_subtract	254 0	254
+Surface.mask_subtract	254 1	253
+Surface.mask_subtract	254 254	0
+Surface.mask_subtract	255 127	128
+Surface.mask_subtract	table 255/5 255/5	2704	156211617618494573
+Surface.mask_intersect	0 1	0
+Surface.mask_intersect	1 126	0
+Surface.mask_intersect	13 82	4
+Surface.mask_intersect	19 131	10
+Surface.mask_intersect	20 215	17
+Surface.mask_intersect	22 248	21
+Surface.mask_intersect	29 223	25
+Surface.mask_intersect	32 243	30
+Surface.mask_intersect	50 86	17
+Surface.mask_intersect	95 115	43
+Surface.mask_intersect	103 88	36
+Surface.mask_intersect	114 195	87
+Surface.mask_intersect	126 0	0
+Surface.mask_intersect	126 127	63
+Surface.mask_intersect	127 0	0
+Surface.mask_intersect	127 126	63
+Surface.mask_intersect	127 254	127
+Surface.mask_intersect	128 0	0
+Surface.mask_intersect	128 2	1
+Surface.mask_intersect	146 44	25
+Surface.mask_intersect	223 238	208
+Surface.mask_intersect	246 176	170
+Surface.mask_intersect	254 0	0
+Surface.mask_intersect	255 1	1
+Surface.mask_intersect	table 255/5 255/5	2704	1957182752002187307
+Surface.blur_diameter	0	1
+Surface.blur_diameter	1	3
+Surface.blur_diameter	2	5
+Surface.blur_diameter	3	7
+Surface.blur_diameter	12	25
+Surface.blur_diameter	15	31
+Surface.blur_diameter	16	33
+Surface.blur_diameter	81	163
+Surface.blur_diameter	87	175
+Surface.blur_diameter	106	213
+Surface.blur_diameter	110	221
+Surface.blur_diameter	122	245
+Surface.blur_diameter	174	349
+Surface.blur_diameter	194	389
+Surface.blur_diameter	250	501
+Surface.blur_diameter	281	563
+Surface.blur_diameter	287	575
+Surface.blur_diameter	423	847
+Surface.blur_diameter	452	905
+Surface.blur_diameter	468	937
+Surface.blur_diameter	472	945
+Surface.blur_diameter	489	979
+Surface.blur_diameter	499	999
+Surface.blur_diameter	500	1001
+Surface.blur_diameter	table 500/5	101	11408930080092161948
+Vector.trim_clamp	0	0
+Vector.trim_clamp	1	1
+Vector.trim_clamp	2	2
+Vector.trim_clamp	621	621
+Vector.trim_clamp	1219	1219
+Vector.trim_clamp	1767	1767
+Vector.trim_clamp	1775	1775
+Vector.trim_clamp	3279	3279
+Vector.trim_clamp	5446	5446
+Vector.trim_clamp	5994	5994
+Vector.trim_clamp	6270	6270
+Vector.trim_clamp	7740	7740
+Vector.trim_clamp	8671	8671
+Vector.trim_clamp	10000	10000
+Vector.trim_clamp	10001	10000
+Vector.trim_clamp	10610	10000
+Vector.trim_clamp	13301	10000
+Vector.trim_clamp	13834	10000
+Vector.trim_clamp	17118	10000
+Vector.trim_clamp	17251	10000
+Vector.trim_clamp	18257	10000
+Vector.trim_clamp	19861	10000
+Vector.trim_clamp	19999	10000
+Vector.trim_clamp	20000	10000
+Vector.trim_clamp	table 20000/200	101	10011958674174112343
+Vector.trim_span	0 5000	5000
+Vector.trim_span	1 2	1
+Vector.trim_span	1 5000	4999
+Vector.trim_span	2 0	2
+Vector.trim_span	2 5000	4998
+Vector.trim_span	185 7096	6911
+Vector.trim_span	390 5083	4693
+Vector.trim_span	522 8548	8026
+Vector.trim_span	832 8685	7853
+Vector.trim_span	2145 153	1992
+Vector.trim_span	2721 3319	598
+Vector.trim_span	3064 5743	2679
+Vector.trim_span	3401 7492	4091
+Vector.trim_span	3704 6056	2352
+Vector.trim_span	4450 984	3466
+Vector.trim_span	5000 5000	0
+Vector.trim_span	7301 3366	3935
+Vector.trim_span	7718 6120	1598
+Vector.trim_span	9080 7767	1313
+Vector.trim_span	9179 6493	2686
+Vector.trim_span	9999 5000	4999
+Vector.trim_span	10000 1	9999
+Vector.trim_span	10000 2	9998
+Vector.trim_span	10000 10000	0
+Vector.trim_span	table 10000/500 10000/500	441	14652900708754096159
+Vector.trim_offset_wrap	0	0
+Vector.trim_offset_wrap	1	1
+Vector.trim_offset_wrap	2	2
+Vector.trim_offset_wrap	2029	2029
+Vector.trim_offset_wrap	8731	8731
+Vector.trim_offset_wrap	8925	8925
+Vector.trim_offset_wrap	9999	9999
+Vector.trim_offset_wrap	10000	0
+Vector.trim_offset_wrap	10001	1
+Vector.trim_offset_wrap	10771	771
+Vector.trim_offset_wrap	11953	1953
+Vector.trim_offset_wrap	12372	2372
+Vector.trim_offset_wrap	12781	2781
+Vector.trim_offset_wrap	13044	3044
+Vector.trim_offset_wrap	14000	4000
+Vector.trim_offset_wrap	18010	8010
+Vector.trim_offset_wrap	19893	9893
+Vector.trim_offset_wrap	20157	157
+Vector.trim_offset_wrap	23086	3086
+Vector.trim_offset_wrap	24404	4404
+Vector.trim_offset_wrap	25000	5000
+Vector.trim_offset_wrap	44071	4071
+Vector.trim_offset_wrap	49999	9999
+Vector.trim_offset_wrap	50000	0
+Vector.trim_offset_wrap	table 50000/500	101	1588222885724362207
+Vector.polystar_verts	0	6
+Vector.polystar_verts	1	6
+Vector.polystar_verts	2	6
+Vector.polystar_verts	3	6
+Vector.polystar_verts	7	14
+Vector.polystar_verts	8	16
+Vector.polystar_verts	9	18
+Vector.polystar_verts	14	28
+Vector.polystar_verts	16	32
+Vector.polystar_verts	21	42
+Vector.polystar_verts	22	44
+Vector.polystar_verts	24	48
+Vector.polystar_verts	32	64
+Vector.polystar_verts	33	66
+Vector.polystar_verts	34	68
+Vector.polystar_verts	43	86
+Vector.polystar_verts	45	90
+Vector.polystar_verts	47	94
+Vector.polystar_verts	48	96
+Vector.polystar_verts	52	104
+Vector.polystar_verts	57	114
+Vector.polystar_verts	59	118
+Vector.polystar_verts	63	126
+Vector.polystar_verts	64	128
+Vector.polystar_verts	table 64/1	65	7930287020119189879
+Vector.repeater_clamp	0	0
+Vector.repeater_clamp	1	1
+Vector.repeater_clamp	2	2
+Vector.repeater_clamp	115	115
+Vector.repeater_clamp	355	355
+Vector.repeater_clamp	397	397
+Vector.repeater_clamp	631	631
+Vector.repeater_clamp	651	651
+Vector.repeater_clamp	701	701
+Vector.repeater_clamp	760	760
+Vector.repeater_clamp	763	763
+Vector.repeater_clamp	775	775
+Vector.repeater_clamp	989	989
+Vector.repeater_clamp	999	999
+Vector.repeater_clamp	1000	1000
+Vector.repeater_clamp	1001	1000
+Vector.repeater_clamp	1104	1000
+Vector.repeater_clamp	1442	1000
+Vector.repeater_clamp	1638	1000
+Vector.repeater_clamp	1699	1000
+Vector.repeater_clamp	1815	1000
+Vector.repeater_clamp	1928	1000
+Vector.repeater_clamp	1999	1000
+Vector.repeater_clamp	2000	1000
+Vector.repeater_clamp	table 2000/20	101	13356110566557784787
+Vector.round_corner_clamp	0 1 2000	0
+Vector.round_corner_clamp	1 2 1999	1
+Vector.round_corner_clamp	1 2000 1000	1
+Vector.round_corner_clamp	2 0 1	0
+Vector.round_corner_clamp	2 0 2	0
+Vector.round_corner_clamp	2 1000 0	0
+Vector.round_corner_clamp	2 1999 0	0
+Vector.round_corner_clamp	3 1 0	0
+Vector.round_corner_clamp	3 1000 1999	3
+Vector.round_corner_clamp	60 1651 1091	60
+Vector.round_corner_clamp	256 659 134	67
+Vector.round_corner_clamp	323 1489 792	323
+Vector.round_corner_clamp	397 1659 375	187
+Vector.round_corner_clamp	463 776 1638	388
+Vector.round_corner_clamp	500 2000 2	1
+Vector.round_corner_clamp	500 2000 1999	500
+Vector.round_corner_clamp	599 998 1272	499
+Vector.round_corner_clamp	625 1871 1529	625
+Vector.round_corner_clamp	648 1890 1627	648
+Vector.round_corner_clamp	723 622 818	311
+Vector.round_corner_clamp	749 294 1269	147
+Vector.round_corner_clamp	857 1938 1225	612
+Vector.round_corner_clamp	961 1406 630	315
+Vector.round_corner_clamp	999 2 3	1
+Compose.over_alpha	0 0	0
+Compose.over_alpha	0 254	254
+Compose.over_alpha	1 2	3
+Compose.over_alpha	1 127	128
+Compose.over_alpha	2 2	4
+Compose.over_alpha	7 113	117
+Compose.over_alpha	50 238	242
+Compose.over_alpha	58 239	243
+Compose.over_alpha	71 101	144
+Compose.over_alpha	76 46	109
+Compose.over_alpha	94 252	254
+Compose.over_alpha	127 1	128
+Compose.over_alpha	127 254	255
+Compose.over_alpha	127 255	255
+Compose.over_alpha	128 247	252
+Compose.over_alpha	139 134	200
+Compose.over_alpha	167 17	173
+Compose.over_alpha	183 177	233
+Compose.over_alpha	185 71	205
+Compose.over_alpha	186 84	209
+Compose.over_alpha	251 62	252
+Compose.over_alpha	254 0	254
+Compose.over_alpha	254 255	255
+Compose.over_alpha	255 2	255
+Compose.over_alpha	table 255/5 255/5	2704	4434162888327938357
+Compose.eff_opacity	0 126	0
+Compose.eff_opacity	0 127	0
+Compose.eff_opacity	0 128	0
+Compose.eff_opacity	0 255	0
+Compose.eff_opacity	1 127	0
+Compose.eff_opacity	2 0	0
+Compose.eff_opacity	2 1	0
+Compose.eff_opacity	41 33	5
+Compose.eff_opacity	63 105	26
+Compose.eff_opacity	67 92	24
+Compose.eff_opacity	87 120	41
+Compose.eff_opacity	114 215	96
+Compose.eff_opacity	127 126	63
+Compose.eff_opacity	127 254	127
+Compose.eff_opacity	141 225	124
+Compose.eff_opacity	144 8	5
+Compose.eff_opacity	144 215	121
+Compose.eff_opacity	153 186	112
+Compose.eff_opacity	194 229	174
+Compose.eff_opacity	217 230	196
+Compose.eff_opacity	220 94	81
+Compose.eff_opacity	254 128	127
+Compose.eff_opacity	255 126	126
+Compose.eff_opacity	255 128	128
+Compose.eff_opacity	table 255/5 255/5	2704	1957182752002187307
+Compose.style_spread_px	0 1	0
+Compose.style_spread_px	1 0	0
+Compose.style_spread_px	9 82	7
+Compose.style_spread_px	22 10	2
+Compose.style_spread_px	30 20	6
+Compose.style_spread_px	33 0	0
+Compose.style_spread_px	33 27	8
+Compose.style_spread_px	44 80	35
+Compose.style_spread_px	66 5	3
+Compose.style_spread_px	91 48	43
+Compose.style_spread_px	99 1	0
+Compose.style_spread_px	99 2	1
+Compose.style_spread_px	99 99	98
+Compose.style_spread_px	100 0	0
+Compose.style_spread_px	100 100	100
+Compose.style_spread_px	101 1	1
+Compose.style_spread_px	101 99	99
+Compose.style_spread_px	125 50	62
+Compose.style_spread_px	139 49	68
+Compose.style_spread_px	141 94	132
+Compose.style_spread_px	174 66	114
+Compose.style_spread_px	233 19	44
+Compose.style_spread_px	249 0	0
+Compose.style_spread_px	250 2	5
+Compose.style_spread_px	table 250/10 100/5	546	3745493153825337205
+Compose.glow_range_clamp	0	1
+Compose.glow_range_clamp	1	1
+Compose.glow_range_clamp	2	2
+Compose.glow_range_clamp	12	12
+Compose.glow_range_clamp	18	18
+Compose.glow_range_clamp	23	23
+Compose.glow_range_clamp	53	53
+Compose.glow_range_clamp	54	54
+Compose.glow_range_clamp	66	66
+Compose.glow_range_clamp	70	70
+Compose.glow_range_clamp	75	75
+Compose.glow_range_clamp	94	94
+Compose.glow_range_clamp	99	99
+Compose.glow_range_clamp	100	100
+Compose.glow_range_clamp	101	100
+Compose.glow_range_clamp	146	100
+Compose.glow_range_clamp	159	100
+Compose.glow_range_clamp	170	100
+Compose.glow_range_clamp	179	100
+Compose.glow_range_clamp	181	100
+Compose.glow_range_clamp	190	100
+Compose.glow_range_clamp	192	100
+Compose.glow_range_clamp	199	100
+Compose.glow_range_clamp	200	100
+Compose.glow_range_clamp	table 200/2	101	1180516624310230538
+Compose.color_overlay_ch	0 126 126	62
+Compose.color_overlay_ch	0 128 2	1
+Compose.color_overlay_ch	0 128 126	63
+Compose.color_overlay_ch	1 126 126	63
+Compose.color_overlay_ch	5 165 225	146
+Compose.color_overlay_ch	59 242 246	236
+Compose.color_overlay_ch	82 124 254	124
+Compose.color_overlay_ch	126 2 0	126
+Compose.color_overlay_ch	126 126 126	126
+Compose.color_overlay_ch	126 255 254	254
+Compose.color_overlay_ch	127 0 255	0
+Compose.color_overlay_ch	127 126 254	126
+Compose.color_overlay_ch	128 2 0	128
+Compose.color_overlay_ch	128 254 0	128
+Compose.color_overlay_ch	134 100 208	106
+Compose.color_overlay_ch	139 100 175	112
+Compose.color_overlay_ch	140 233 0	140
+Compose.color_overlay_ch	147 63 80	121
+Compose.color_overlay_ch	158 174 200	171
+Compose.color_overlay_ch	170 17 236	28
+Compose.color_overlay_ch	170 134 37	165
+Compose.color_overlay_ch	189 112 227	120
+Compose.color_overlay_ch	194 111 174	137
+Compose.color_overlay_ch	254 126 128	190
+Compose.color_overlay_ch	table 255/15 255/15 255/15	5832	4393967934068888565
+Compose.stroke_style_alpha	0 126	0
+Compose.stroke_style_alpha	0 128	0
+Compose.stroke_style_alpha	2 128	1
+Compose.stroke_style_alpha	20 244	19
+Compose.stroke_style_alpha	54 9	2
+Compose.stroke_style_alpha	71 32	9
+Compose.stroke_style_alpha	109 155	66
+Compose.stroke_style_alpha	115 120	54
+Compose.stroke_style_alpha	126 2	1
+Compose.stroke_style_alpha	126 126	62
+Compose.stroke_style_alpha	127 2	1
+Compose.stroke_style_alpha	128 0	0
+Compose.stroke_style_alpha	128 2	1
+Compose.stroke_style_alpha	139 128	70
+Compose.stroke_style_alpha	169 236	156
+Compose.stroke_style_alpha	203 13	10
+Compose.stroke_style_alpha	210 76	63
+Compose.stroke_style_alpha	219 167	143
+Compose.stroke_style_alpha	220 165	142
+Compose.stroke_style_alpha	224 219	192
+Compose.stroke_style_alpha	254 255	254
+Compose.stroke_style_alpha	255 0	0
+Compose.stroke_style_alpha	255 126	126
+Compose.stroke_style_alpha	255 128	128
+Compose.stroke_style_alpha	table 255/5 255/5	2704	1957182752002187307
+Compose.shutter_avg	1 32	0
+Compose.shutter_avg	1 64	0
+Compose.shutter_avg	2 1	2
+Compose.shutter_avg	2 64	0
+Compose.shutter_avg	482 50	9
+Compose.shutter_avg	2323 7	331
+Compose.shutter_avg	8160 2	4080
+Compose.shutter_avg	8160 63	129
+Compose.shutter_avg	8667 20	433
+Compose.shutter_avg	9611 12	800
+Compose.shutter_avg	10066 41	245
+Compose.shutter_avg	10178 9	1130
+Compose.shutter_avg	10663 48	222
+Compose.shutter_avg	11380 27	421
+Compose.shutter_avg	11459 30	381
+Compose.shutter_avg	12276 54	227
+Compose.shutter_avg	13245 27	490
+Compose.shutter_avg	13693 29	472
+Compose.shutter_avg	16319 2	8159
+Compose.shutter_avg	16319 32	509
+Compose.shutter_avg	16320 32	510
+Compose.shutter_avg	16320 63	259
+Audio.clamp_sample	0	0
+Audio.clamp_sample	1	1
+Audio.clamp_sample	2	2
+Audio.clamp_sample	3841	3841
+Audio.clamp_sample	17221	17221
+Audio.clamp_sample	20866	20866
+Audio.clamp_sample	23471	23471
+Audio.clamp_sample	29228	29228
+Audio.clamp_sample	32766	32766
+Audio.clamp_sample	32767	32767
+Audio.clamp_sample	36038	32767
+Audio.clamp_sample	39601	32767
+Audio.clamp_sample	44839	32767
+Audio.clamp_sample	46730	32767
+Audio.clamp_sample	46781	32767
+Audio.clamp_sample	49211	32767
+Audio.clamp_sample	56384	32767
+Audio.clamp_sample	57737	32767
+Audio.clamp_sample	58064	32767
+Audio.clamp_sample	59699	32767
+Audio.clamp_sample	61391	32767
+Audio.clamp_sample	65377	32767
+Audio.clamp_sample	65534	32767
+Audio.clamp_sample	65535	32767
+Audio.clamp_sample	table 65535/255	258	11274944795399919968
+Audio.stereo_mix	0 2	2
+Audio.stereo_mix	0 32768	32767
+Audio.stereo_mix	1 32768	32767
+Audio.stereo_mix	16691 2792	19483
+Audio.stereo_mix	19476 56006	32767
+Audio.stereo_mix	32766 1	32767
+Audio.stereo_mix	32766 32766	32767
+Audio.stereo_mix	32766 32768	32767
+Audio.stereo_mix	32767 32768	32767
+Audio.stereo_mix	32768 32767	32767
+Audio.stereo_mix	37229 4090	32767
+Audio.stereo_mix	38331 6209	32767
+Audio.stereo_mix	41132 47734	32767
+Audio.stereo_mix	44780 47816	32767
+Audio.stereo_mix	45878 36945	32767
+Audio.stereo_mix	47002 30725	32767
+Audio.stereo_mix	48797 37596	32767
+Audio.stereo_mix	51055 30287	32767
+Audio.stereo_mix	59425 49930	32767
+Audio.stereo_mix	64650 12112	32767
+Audio.stereo_mix	65534 32767	32767
+Audio.stereo_mix	65534 32768	32767
+Audio.stereo_mix	65535 32766	32767
+Audio.stereo_mix	65535 32768	32767
+Audio.pan_left_gain	0	10000
+Audio.pan_left_gain	1	9999
+Audio.pan_left_gain	2	9998
+Audio.pan_left_gain	405	9595
+Audio.pan_left_gain	5452	4548
+Audio.pan_left_gain	5525	4475
+Audio.pan_left_gain	5956	4044
+Audio.pan_left_gain	6412	3588
+Audio.pan_left_gain	7191	2809
+Audio.pan_left_gain	7284	2716
+Audio.pan_left_gain	7500	2500
+Audio.pan_left_gain	8020	1980
+Audio.pan_left_gain	8210	1790
+Audio.pan_left_gain	9268	732
+Audio.pan_left_gain	9776	224
+Audio.pan_left_gain	9855	145
+Audio.pan_left_gain	9920	80
+Audio.pan_left_gain	9999	1
+Audio.pan_left_gain	10000	0
+Audio.pan_left_gain	11475	0
+Audio.pan_left_gain	13496	0
+Audio.pan_left_gain	14527	0
+Audio.pan_left_gain	14999	0
+Audio.pan_left_gain	15000	0
+Audio.pan_left_gain	table 15000/250	61	11672990008088805199
+Audio.pan_right_gain	0	0
+Audio.pan_right_gain	1	1
+Audio.pan_right_gain	2	2
+Audio.pan_right_gain	292	292
+Audio.pan_right_gain	1653	1653
+Audio.pan_right_gain	3511	3511
+Audio.pan_right_gain	3572	3572
+Audio.pan_right_gain	4070	4070
+Audio.pan_right_gain	5998	5998
+Audio.pan_right_gain	6072	6072
+Audio.pan_right_gain	7497	7497
+Audio.pan_right_gain	7500	7500
+Audio.pan_right_gain	7568	7568
+Audio.pan_right_gain	8571	8571
+Audio.pan_right_gain	8979	8979
+Audio.pan_right_gain	9555	9555
+Audio.pan_right_gain	9999	9999
+Audio.pan_right_gain	10000	10000
+Audio.pan_right_gain	11475	10000
+Audio.pan_right_gain	11606	10000
+Audio.pan_right_gain	13388	10000
+Audio.pan_right_gain	13417	10000
+Audio.pan_right_gain	14999	10000
+Audio.pan_right_gain	15000	10000
+Audio.pan_right_gain	table 15000/250	61	436180194562426383
+Audio.apply_gain	0 2	0
+Audio.apply_gain	1 2	0
+Audio.apply_gain	1 9999	0
+Audio.apply_gain	1 10000	1
+Audio.apply_gain	2 20000	4
+Audio.apply_gain	8514 6076	5173
+Audio.apply_gain	9999 1	0
+Audio.apply_gain	9999 2	1
+Audio.apply_gain	14299 7763	11100
+Audio.apply_gain	16383 19999	32764
+Audio.apply_gain	16383 20000	32766
+Audio.apply_gain	17631 18235	32150
+Audio.apply_gain	18210 7858	14309
+Audio.apply_gain	18681 5632	10521
+Audio.apply_gain	21343 425	907
+Audio.apply_gain	21445 2183	4681
+Audio.apply_gain	21567 1978	4265
+Audio.apply_gain	21831 3441	7512
+Audio.apply_gain	24441 10518	25707
+Audio.apply_gain	27198 13907	37824
+Audio.apply_gain	27635 14299	39515
+Audio.apply_gain	30013 9180	27551
+Audio.apply_gain	32766 2	6
+Audio.apply_gain	32767 19999	65530
+Audio.peak_meter	1 2	2
+Audio.peak_meter	1 32767	32767
+Audio.peak_meter	2 0	2
+Audio.peak_meter	2 1	2
+Audio.peak_meter	2 2	2
+Audio.peak_meter	2 65535	32767
+Audio.peak_meter	10680 50598	32767
+Audio.peak_meter	17008 10134	17008
+Audio.peak_meter	17481 40993	32767
+Audio.peak_meter	19772 3324	19772
+Audio.peak_meter	27796 16195	27796
+Audio.peak_meter	27902 13570	27902
+Audio.peak_meter	28039 20614	28039
+Audio.peak_meter	32767 2	32767
+Audio.peak_meter	32768 0	32767
+Audio.peak_meter	32768 32766	32767
+Audio.peak_meter	45525 20272	32767
+Audio.peak_meter	47556 17002	32767
+Audio.peak_meter	49600 62310	32767
+Audio.peak_meter	59910 39845	32767
+Audio.peak_meter	64176 32383	32767
+Audio.peak_meter	65534 2	32767
+Audio.peak_meter	65534 65535	32767
+Audio.peak_meter	65535 32766	32767
+Audio.ring_wrap	1 1	0
+Audio.ring_wrap	1 47999	1
+Audio.ring_wrap	2 2	0
+Audio.ring_wrap	17271 13569	3702
+Audio.ring_wrap	21480 14416	7064
+Audio.ring_wrap	43344 17738	7868
+Audio.ring_wrap	50000 1	0
+Audio.ring_wrap	50000 2	0
+Audio.ring_wrap	50000 47999	2001
+Audio.ring_wrap	66776 31748	3280
+Audio.ring_wrap	66889 29251	8387
+Audio.ring_wrap	67499 36920	30579
+Audio.ring_wrap	73188 16832	5860
+Audio.ring_wrap	74614 27847	18920
+Audio.ring_wrap	77499 26401	24697
+Audio.ring_wrap	89172 29167	1671
+Audio.ring_wrap	89980 2824	2436
+Audio.ring_wrap	93179 7945	5784
+Audio.ring_wrap	99999 1	0
+Audio.ring_wrap	99999 2	1
+Audio.ring_wrap	99999 24000	3999
+Audio.ring_delay_idx	1 0 2	1
+Audio.ring_delay_idx	2 0 47999	2
+Audio.ring_delay_idx	5875 43869 4591	3325
+Audio.ring_delay_idx	10347 29203 35338	16482
+Audio.ring_delay_idx	13655 6201 6723	731
+Audio.ring_delay_idx	14257 24749 33082	22590
+Audio.ring_delay_idx	17049 38622 5005	3452
+Audio.ring_delay_idx	18756 19744 41132	40144
+Audio.ring_delay_idx	20621 37059 9934	3430
+Audio.ring_delay_idx	24000 0 24000	0
+Audio.ring_delay_idx	24000 2 47999	23998
+Audio.ring_delay_idx	29119 6610 33261	22509
+Audio.ring_delay_idx	32985 44094 27106	15997
+Audio.ring_delay_idx	33525 32466 41575	1059
+Audio.ring_delay_idx	33823 26029 46546	7794
+Audio.ring_delay_idx	41840 34624 31166	7216
+Audio.ring_delay_idx	47999 2 47999	47997
+Audio.ring_delay_idx	47999 47999 24000	0
+Audio.ring_delay_idx	48000 1 24000	23999
+Audio.ring_delay_idx	48000 2 48000	47998
+RenderSafety.frame_range_count	0 9999	10000
+RenderSafety.frame_range_count	1 5000	5000
+RenderSafety.frame_range_count	2 0	1
+RenderSafety.frame_range_count	40 9347	9308
+RenderSafety.frame_range_count	2026 5180	3155
+RenderSafety.frame_range_count	2331 661	1
+RenderSafety.frame_range_count	4249 1626	1
+RenderSafety.frame_range_count	4270 2067	1
+RenderSafety.frame_range_count	5000 9999	5000
+RenderSafety.frame_range_count	5000 10000	5001
+RenderSafety.frame_range_count	5290 6271	982
+RenderSafety.frame_range_count	5567 9307	3741
+RenderSafety.frame_range_count	5798 4278	1
+RenderSafety.frame_range_count	5934 8747	2814
+RenderSafety.frame_range_count	6802 6583	1
+RenderSafety.frame_range_count	7100 6829	1
+RenderSafety.frame_range_count	9392 660	1
+RenderSafety.frame_range_count	9458 7369	1
+RenderSafety.frame_range_count	9999 0	1
+RenderSafety.frame_range_count	9999 1	1
+RenderSafety.frame_range_count	9999 5000	1
+RenderSafety.frame_range_count	9999 9999	1
+RenderSafety.frame_range_count	9999 10000	2
+RenderSafety.frame_range_count	10000 2	1
+RenderSafety.queue_progress_pct	99 1	100
+RenderSafety.queue_progress_pct	99 999	9
+RenderSafety.queue_progress_pct	99 1000	9
+RenderSafety.queue_progress_pct	100 101	99
+RenderSafety.queue_progress_pct	101 999	10
+RenderSafety.queue_progress_pct	130 728	17
+RenderSafety.queue_progress_pct	210 962	21
+RenderSafety.queue_progress_pct	236 880	26
+RenderSafety.queue_progress_pct	277 312	88
+RenderSafety.queue_progress_pct	352 928	37
+RenderSafety.queue_progress_pct	442 14	100
+RenderSafety.queue_progress_pct	500 1000	50
+RenderSafety.queue_progress_pct	701 76	100
+RenderSafety.queue_progress_pct	814 297	100
+RenderSafety.queue_progress_pct	817 69	100
+RenderSafety.queue_progress_pct	871 82	100
+RenderSafety.queue_progress_pct	942 202	100
+RenderSafety.queue_progress_pct	955 612	100
+RenderSafety.queue_progress_pct	957 437	100
+RenderSafety.queue_progress_pct	1000 2	100
+RenderSafety.queue_progress_pct	1000 100	100
+RenderSafety.queue_progress_pct	1000 101	100
+RenderSafety.queue_progress_pct	1000 500	100
+RenderSafety.pad4	0	0
+RenderSafety.pad4	1	4
+RenderSafety.pad4	2	4
+RenderSafety.pad4	3	4
+RenderSafety.pad4	5	8
+RenderSafety.pad4	14	16
+RenderSafety.pad4	46	48
+RenderSafety.pad4	73	76
+RenderSafety.pad4	76	76
+RenderSafety.pad4	78	80
+RenderSafety.pad4	161	164
+RenderSafety.pad4	341	344
+RenderSafety.pad4	446	448
+RenderSafety.pad4	512	512
+RenderSafety.pad4	517	520
+RenderSafety.pad4	552	552
+RenderSafety.pad4	581	584
+RenderSafety.pad4	703	704
+RenderSafety.pad4	814	816
+RenderSafety.pad4	888	888
+RenderSafety.pad4	919	920
+RenderSafety.pad4	1006	1008
+RenderSafety.pad4	1023	1024
+RenderSafety.pad4	1024	1024
+RenderSafety.pad4	table 1024/4	257	6003874070913199071
+RenderSafety.exr_scanline_bytes	0 1	0
+RenderSafety.exr_scanline_bytes	0 5	0
+RenderSafety.exr_scanline_bytes	0 7	0
+RenderSafety.exr_scanline_bytes	1 4	16
+RenderSafety.exr_scanline_bytes	2 1	8
+RenderSafety.exr_scanline_bytes	3 4	48
+RenderSafety.exr_scanline_bytes	5 3	60
+RenderSafety.exr_scanline_bytes	675 3	8100
+RenderSafety.exr_scanline_bytes	828 0	0
+RenderSafety.exr_scanline_bytes	1002 1	4008
+RenderSafety.exr_scanline_bytes	2994 4	47904
+RenderSafety.exr_scanline_bytes	3248 8	103936
+RenderSafety.exr_scanline_bytes	3723 8	119136
+RenderSafety.exr_scanline_bytes	3840 0	0
+RenderSafety.exr_scanline_bytes	3840 4	61440
+RenderSafety.exr_scanline_bytes	3840 7	107520
+RenderSafety.exr_scanline_bytes	4254 5	85080
+RenderSafety.exr_scanline_bytes	4334 5	86680
+RenderSafety.exr_scanline_bytes	5321 4	85136
+RenderSafety.exr_scanline_bytes	6429 2	51432
+RenderSafety.exr_scanline_bytes	6580 5	131600
+RenderSafety.exr_scanline_bytes	7183 2	57464
+RenderSafety.exr_scanline_bytes	7679 8	245728
+RenderSafety.exr_scanline_bytes	7680 5	153600
+RenderSafety.prores_slice_count	0	0
+RenderSafety.prores_slice_count	1	1
+RenderSafety.prores_slice_count	2	1
+RenderSafety.prores_slice_count	6	1
+RenderSafety.prores_slice_count	7	1
+RenderSafety.prores_slice_count	8	1
+RenderSafety.prores_slice_count	9	2
+RenderSafety.prores_slice_count	38	5
+RenderSafety.prores_slice_count	76	10
+RenderSafety.prores_slice_count	140	18
+RenderSafety.prores_slice_count	197	25
+RenderSafety.prores_slice_count	226	29
+RenderSafety.prores_slice_count	256	32
+RenderSafety.prores_slice_count	264	33
+RenderSafety.prores_slice_count	269	34
+RenderSafety.prores_slice_count	281	36
+RenderSafety.prores_slice_count	307	39
+RenderSafety.prores_slice_count	325	41
+RenderSafety.prores_slice_count	394	50
+RenderSafety.prores_slice_count	395	50
+RenderSafety.prores_slice_count	451	57
+RenderSafety.prores_slice_count	479	60
+RenderSafety.prores_slice_count	508	64
+RenderSafety.prores_slice_count	512	64
+RenderSafety.prores_slice_count	table 512/4	129	9578265275530481119
+RenderSafety.frame_bytes_f32	0 4319	0
+RenderSafety.frame_bytes_f32	1 0	0
+RenderSafety.frame_bytes_f32	1 1	16
+RenderSafety.frame_bytes_f32	15 0	0
+RenderSafety.frame_bytes_f32	16 16	4096
+RenderSafety.frame_bytes_f32	16 4320	1105920
+RenderSafety.frame_bytes_f32	17 15	4080
+RenderSafety.frame_bytes_f32	17 2160	587520
+RenderSafety.frame_bytes_f32	484 3279	25392576
+RenderSafety.frame_bytes_f32	872 2404	33540608
+RenderSafety.frame_bytes_f32	931 2143	31922128
+RenderSafety.frame_bytes_f32	3162 1650	83476800
+RenderSafety.frame_bytes_f32	3840 0	0
+RenderSafety.frame_bytes_f32	3840 1	61440
+RenderSafety.frame_bytes_f32	3962 2313	146625696
+RenderSafety.frame_bytes_f32	4701 1666	125309856
+RenderSafety.frame_bytes_f32	4719 1078	81393312
+RenderSafety.frame_bytes_f32	5255 4278	359694240
+RenderSafety.frame_bytes_f32	5503 491	43231568
+RenderSafety.frame_bytes_f32	5699 1665	151821360
+RenderSafety.frame_bytes_f32	7564 1931	233697344
+RenderSafety.frame_bytes_f32	7668 598	73367424
+RenderSafety.frame_bytes_f32	7679 4320	530772480
+RenderSafety.frame_bytes_f32	7680 16	1966080
+RenderSafety.undo_push_len	0 0	0
+RenderSafety.undo_push_len	0 2	1
+RenderSafety.undo_push_len	1 2	2
+RenderSafety.undo_push_len	2 0	0
+RenderSafety.undo_push_len	2 2	2
+RenderSafety.undo_push_len	2 499	3
+RenderSafety.undo_push_len	6 230	7
+RenderSafety.undo_push_len	43 359	44
+RenderSafety.undo_push_len	94 271	95
+RenderSafety.undo_push_len	182 458	183
+RenderSafety.undo_push_len	183 94	94
+RenderSafety.undo_push_len	206 236	207
+RenderSafety.undo_push_len	250 250	250
+RenderSafety.undo_push_len	292 304	293
+RenderSafety.undo_push_len	307 383	308
+RenderSafety.undo_push_len	318 427	319
+RenderSafety.undo_push_len	324 110	110
+RenderSafety.undo_push_len	377 200	200
+RenderSafety.undo_push_len	462 253	253
+RenderSafety.undo_push_len	473 190	190
+RenderSafety.undo_push_len	499 0	0
+RenderSafety.undo_push_len	499 2	2
+RenderSafety.undo_push_len	499 499	499
+RenderSafety.undo_push_len	500 1	1

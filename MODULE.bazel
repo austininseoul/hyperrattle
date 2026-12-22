@@ -1,0 +1,10 @@
+module(
+    name = "rattlefx",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rules_rattle", version = "0.1.0")
+local_path_override(
+    module_name = "rules_rattle",
+    path = "../rattle-upstream/rattle",
+)

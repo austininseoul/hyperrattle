@@ -1,0 +1,80 @@
+name: RattleFX CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Rattle Crates, Transpiler & AnTT Proofs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify crate graph (crates.txt, BUILD.bazel, rattle_to_rust.py)
+        run: python3 tools/check_crates.py
+      - name: Verify 1:1 Rattle -> Rust transpilation (rt_core)
+        run: python3 tools/rattle_to_rust.py --check
+      - name: Verify 383 AnTT theorems, numerical vectors & engine links
+        run: python3 tools/check_proofs.py --strict-engine
+      - name: Check shell scripts syntax
+        run: for f in tools/*.sh; do bash -n "$f"; done
+
+  engine:
+    name: Rust Engine, CLI & MCP (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Preserve line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            rust-engine/target
+          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-engine/Cargo.lock') }}
+      - name: Run engine, CLI & MCP test suite
+        run: cargo test --manifest-path rust-engine/Cargo.toml
+      - name: Build release CLI binary
+        run: cargo build --release --manifest-path rust-engine/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rattlefx-cli-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            rust-engine/target/release/rattlefx-cli
+            rust-engine/target/release/rattlefx-cli.exe
+          if-no-files-found: error
+
+  ui-harness:
+    name: Rune Desktop UI Headless Harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            tools/ui-harness/target
+          key: ui-harness-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ui-harness/Cargo.lock', 'rust-engine/Cargo.lock') }}
+      - name: Run headless Rune UI workspace tests
+        run: cargo test --workspace --manifest-path tools/ui-harness/Cargo.toml

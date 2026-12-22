@@ -1,0 +1,221 @@
+-- Suite 5: Pixel Buffer Safety, Track Mattes (Alpha/AlphaInv/Luma/LumaInv), 7 Mask Modes & Box Blur
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use max, min, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use mul-div_cancel_left, mul-le-mul, mul-le-mul_right, mul_comm, suc-mul
+from std.Path use ap, sym, ◌≡◌
+from rattlefx.Color38 use luma_u8, luma_u8_fits, multiply_fits_u8, premul_le_color, premul_u8
+from rattlefx.Time use div_exact, div_mono
+
+abbrev pub MAX_SURF_DIM : ℕ
+MAX_SURF_DIM = 16384
+
+abbrev pub U32_LIMIT : ℕ
+U32_LIMIT = 4294967295
+
+abbrev pub pixel_idx : ℕ → ℕ → ℕ → ℕ
+pixel_idx w x y = y * w + x
+
+abbrev pub rgba_byte_offset : ℕ → ℕ → ℕ → ℕ
+rgba_byte_offset w x y = 4 * (y * w + x)
+
+abbrev pub rgba_buf_size : ℕ → ℕ → ℕ
+rgba_buf_size w h = 4 * (w * h)
+
+-- Track matte modes: Alpha, AlphaInverted, Luma, LumaInverted
+
+abbrev pub matte_alpha : ℕ → ℕ → ℕ
+matte_alpha la ma = premul_u8 la ma
+
+abbrev pub matte_alpha_inv : ℕ → ℕ → ℕ
+matte_alpha_inv la ma = premul_u8 la (255 - ma)
+
+abbrev pub matte_luma : ℕ → ℕ → ℕ → ℕ → ℕ
+matte_luma la mr mg mb = premul_u8 la (luma_u8 mr mg mb)
+
+abbrev pub matte_luma_inv : ℕ → ℕ → ℕ → ℕ → ℕ
+matte_luma_inv la mr mg mb = premul_u8 la (255 - luma_u8 mr mg mb)
+
+-- 7 Mask combination modes: None, Add, Subtract, Intersect, Lighten, Darken, Difference
+
+abbrev pub mask_none : ℕ → ℕ → ℕ
+mask_none d m = min d 255
+
+abbrev pub mask_add : ℕ → ℕ → ℕ
+mask_add d m = min (d + m) 255
+
+abbrev pub mask_subtract : ℕ → ℕ → ℕ
+mask_subtract d m = d - m
+
+abbrev pub mask_intersect : ℕ → ℕ → ℕ
+mask_intersect d m = premul_u8 d m
+
+abbrev pub mask_lighten : ℕ → ℕ → ℕ
+mask_lighten d m = max d m
+
+abbrev pub mask_darken : ℕ → ℕ → ℕ
+mask_darken d m = min d m
+
+abbrev pub mask_difference : ℕ → ℕ → ℕ
+mask_difference d m = (d - m) + (m - d)
+
+-- Box blur 1D & 2D kernel definitions
+
+abbrev pub blur_diameter : ℕ → ℕ
+blur_diameter r = 2 * r + 1
+
+abbrev pub blur_avg_1d : ℕ → ℕ → ℕ
+blur_avg_1d acc r = acc / blur_diameter r
+
+abbrev pub blur_area_2d : ℕ → ℕ
+blur_area_2d r = blur_diameter r * blur_diameter r
+
+-- Pixel buffer indexing & byte offset safety (4 * (y * w + x) + 3 < 4 * w * h)
+
+pub linear_idx_lt_area : (w h x y : ℕ) → x < w → y < h → pixel_idx w x y < w * h
+linear_idx_lt_area w h x y hx hy =
+  let hle : suc y * w ≤ h * w = mul-le-mul_right w hy in
+  let hstep : suc y * w ≡ y * w + w = suc-mul y w in
+  let hc : h * w ≡ w * h = mul_comm h w in
+  omega (hx, hle, hstep, hc)
+
+pub rgba_offset_in_bounds : (w h x y : ℕ) → x < w → y < h →
+  (rgba_byte_offset w x y + 3 < rgba_buf_size w h) × (rgba_byte_offset w x y + 4 ≤ rgba_buf_size w h)
+rgba_offset_in_bounds w h x y hx hy =
+  let hlin : pixel_idx w x y < w * h = linear_idx_lt_area w h x y hx hy in
+  (omega hlin, omega hlin)
+
+pub rgba_size_no_overflow_16k : (w h : ℕ) → w ≤ MAX_SURF_DIM → h ≤ MAX_SURF_DIM →
+  (rgba_buf_size w h ≤ 1073741824) × (rgba_buf_size w h < U32_LIMIT)
+rgba_size_no_overflow_16k w h hw hh =
+  let hwh : w * h ≤ MAX_SURF_DIM * MAX_SURF_DIM = mul-le-mul hw hh in
+  (omega hwh, omega hwh)
+
+pub row_stride_4_aligned : (w : ℕ) → (4 * w) % 4 ≡ 0
+row_stride_4_aligned w = omega
+
+pub pixel_coord_y_round_trip : (w x y : ℕ) → x < w → pixel_idx w x y / w ≡ y
+pixel_coord_y_round_trip w x y hx = div_exact y w x hx
+
+pub pixel_coord_x_recover : (w x y : ℕ) → x < w →
+  pixel_idx w x y - (pixel_idx w x y / w) * w ≡ x
+pixel_coord_x_recover w x y hx =
+  let hy : pixel_idx w x y / w ≡ y = div_exact y w x hx in
+  let hm : (pixel_idx w x y / w) * w ≡ y * w = ap (λ k. k * w) hy in
+  omega hm
+
+pub pixel_flip_h_involution : (w x : ℕ) → x < w → (w - 1) - ((w - 1) - x) ≡ x
+pixel_flip_h_involution w x hx = omega hx
+
+pub pixel_flip_v_involution : (h y : ℕ) → y < h → (h - 1) - ((h - 1) - y) ≡ y
+pixel_flip_v_involution h y hy = omega hy
+
+-- Track matte alpha clamping (Alpha, AlphaInv, Luma, LumaInv)
+
+pub matte_alpha_fits_u8 : (la ma : ℕ) → la ≤ 255 → ma ≤ 255 → matte_alpha la ma ≤ 255
+matte_alpha_fits_u8 la ma hl hm = multiply_fits_u8 la ma hl hm
+
+pub matte_alpha_le_layer : (la ma : ℕ) → la ≤ 255 → ma ≤ 255 → matte_alpha la ma ≤ la
+matte_alpha_le_layer la ma hl hm = premul_le_color la ma hl hm
+
+pub matte_alpha_zero_clears : (la : ℕ) → matte_alpha la 0 ≡ 0
+matte_alpha_zero_clears la = omega
+
+pub matte_alpha_full_preserves : (la : ℕ) → la ≤ 255 → matte_alpha la 255 ≡ la
+matte_alpha_full_preserves la hl = omega hl
+
+pub matte_alpha_inv_fits_u8 : (la ma : ℕ) → la ≤ 255 → matte_alpha_inv la ma ≤ 255
+matte_alpha_inv_fits_u8 la ma hl = multiply_fits_u8 la (255 - ma) hl omega
+
+pub matte_alpha_inv_le_layer : (la ma : ℕ) → la ≤ 255 → matte_alpha_inv la ma ≤ la
+matte_alpha_inv_le_layer la ma hl = premul_le_color la (255 - ma) hl omega
+
+pub matte_alpha_inv_full_clears : (la : ℕ) → matte_alpha_inv la 255 ≡ 0
+matte_alpha_inv_full_clears la = omega
+
+pub matte_alpha_inv_zero_preserves : (la : ℕ) → la ≤ 255 → matte_alpha_inv la 0 ≡ la
+matte_alpha_inv_zero_preserves la hl = omega hl
+
+pub matte_luma_fits_u8 : (la r g b : ℕ) → la ≤ 255 → r ≤ 255 → g ≤ 255 → b ≤ 255 →
+  matte_luma la r g b ≤ 255
+matte_luma_fits_u8 la r g b hl hr hg hb =
+  let hlu : luma_u8 r g b ≤ 255 = luma_u8_fits r g b hr hg hb in
+  multiply_fits_u8 la (luma_u8 r g b) hl hlu
+
+pub matte_luma_le_layer : (la r g b : ℕ) → la ≤ 255 → r ≤ 255 → g ≤ 255 → b ≤ 255 →
+  matte_luma la r g b ≤ la
+matte_luma_le_layer la r g b hl hr hg hb =
+  let hlu : luma_u8 r g b ≤ 255 = luma_u8_fits r g b hr hg hb in
+  premul_le_color la (luma_u8 r g b) hl hlu
+
+pub matte_luma_inv_fits_u8 : (la r g b : ℕ) → la ≤ 255 → matte_luma_inv la r g b ≤ 255
+matte_luma_inv_fits_u8 la r g b hl = multiply_fits_u8 la (255 - luma_u8 r g b) hl omega
+
+pub matte_luma_inv_le_layer : (la r g b : ℕ) → la ≤ 255 → matte_luma_inv la r g b ≤ la
+matte_luma_inv_le_layer la r g b hl = premul_le_color la (255 - luma_u8 r g b) hl omega
+
+-- 7 Mask mode combination bounds
+
+pub mask_none_fits_u8 : (d m : ℕ) → mask_none d m ≤ 255
+mask_none_fits_u8 d m = omega
+
+pub mask_add_fits_u8 : (d m : ℕ) → mask_add d m ≤ 255
+mask_add_fits_u8 d m = omega
+
+pub mask_add_comm : (d m : ℕ) → mask_add d m ≡ mask_add m d
+mask_add_comm d m = omega
+
+pub mask_subtract_fits_u8 : (d m : ℕ) → d ≤ 255 → mask_subtract d m ≤ 255
+mask_subtract_fits_u8 d m hd = omega hd
+
+pub mask_subtract_le_dst : (d m : ℕ) → mask_subtract d m ≤ d
+mask_subtract_le_dst d m = omega
+
+pub mask_intersect_fits_u8 : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_intersect d m ≤ 255
+mask_intersect_fits_u8 d m hd hm = multiply_fits_u8 d m hd hm
+
+pub mask_intersect_le_dst : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_intersect d m ≤ d
+mask_intersect_le_dst d m hd hm = premul_le_color d m hd hm
+
+pub mask_lighten_fits_u8 : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_lighten d m ≤ 255
+mask_lighten_fits_u8 d m hd hm = omega (hd, hm)
+
+pub mask_darken_fits_u8 : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_darken d m ≤ 255
+mask_darken_fits_u8 d m hd hm = omega (hd, hm)
+
+pub mask_difference_fits_u8 : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_difference d m ≤ 255
+mask_difference_fits_u8 d m hd hm = omega (hd, hm)
+
+pub mask_difference_self_zero : (d : ℕ) → mask_difference d d ≡ 0
+mask_difference_self_zero d = omega
+
+-- Box blur kernel weight conservation & constant preservation
+
+pub box_blur_diameter_pos : (r : ℕ) → 0 < blur_diameter r
+box_blur_diameter_pos r = omega
+
+pub box_blur_constant_preserved : (r c : ℕ) → blur_avg_1d (blur_diameter r * c) r ≡ c
+box_blur_constant_preserved r c = mul-div_cancel_left c omega
+
+pub box_blur_avg_fits_u8 : (acc r : ℕ) → acc ≤ blur_diameter r * 255 → blur_avg_1d acc r ≤ 255
+box_blur_avg_fits_u8 acc r h =
+  let h1 : blur_avg_1d acc r ≤ (blur_diameter r * 255) / blur_diameter r =
+    div_mono acc (blur_diameter r * 255) (blur_diameter r) omega h in
+  let h2 : (blur_diameter r * 255) / blur_diameter r ≡ 255 = mul-div_cancel_left 255 omega in
+  omega (h1, h2)
+
+pub box_blur_2d_area_pos : (r : ℕ) → 0 < blur_area_2d r
+box_blur_2d_area_pos r =
+  let h1 : 1 ≤ blur_diameter r = omega in
+  let h2 : 1 * 1 ≤ blur_diameter r * blur_diameter r = mul-le-mul h1 h1 in
+  omega h2
+
+pub box_blur_2d_constant_preserved : (r c : ℕ) → (blur_area_2d r * c) / blur_area_2d r ≡ c
+box_blur_2d_constant_preserved r c =
+  let hpos : 0 < blur_area_2d r = box_blur_2d_area_pos r in
+  mul-div_cancel_left c hpos
+
+pub box_blur_kernel_sym : (r : ℕ) → blur_diameter r ≡ r + 1 + r
+box_blur_kernel_sym r =
+  let h : r + 1 + r ≡ 2 * r + 1 = omega in
+  sym h

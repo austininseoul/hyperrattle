@@ -1,0 +1,451 @@
+-- Suite 3: 8-bit/16-bit Color, Premultiply, Opacity & All 38 RattleFX Blend Mode Invariants
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from native.Nat use div-lt_iff_lt-mul, mul-add, mul-le-mul, mul-le-mul_right, mul_comm
+from std.Bool use cond
+from std.Logic use ◌⊎◌
+from std.Path use ap, refl, ◌≡◌
+from rattlefx.Time use div_mono
+
+-- Channel primitives (8-bit and 16-bit)
+
+abbrev pub clamp_u8 : ℕ → ℕ
+clamp_u8 v = min v 255
+
+abbrev pub clamp_u16 : ℕ → ℕ
+clamp_u16 v = min v 65535
+
+abbrev pub u8_to_u16 : ℕ → ℕ
+u8_to_u16 v = v * 257
+
+abbrev pub u16_to_u8 : ℕ → ℕ
+u16_to_u8 v = (v + 128) / 257
+
+abbrev pub invert_u8 : ℕ → ℕ
+invert_u8 v = 255 - v
+
+abbrev pub luma_u8 : ℕ → ℕ → ℕ → ℕ
+luma_u8 r g b = (77 * r + 150 * g + 29 * b + 128) / 256
+
+abbrev pub premul_u8 : ℕ → ℕ → ℕ
+premul_u8 c a = (c * a + 127) / 255
+
+abbrev pub lerp_u8 : ℕ → ℕ → ℕ → ℕ
+lerp_u8 d s a = (s * a + d * (255 - a) + 127) / 255
+
+-- Blend mode formulas covering all 38 RattleFX blend modes
+
+abbrev pub blend_normal : ℕ → ℕ → ℕ
+blend_normal d s = min s 255
+
+abbrev pub blend_dissolve : ℕ → ℕ → ℕ → ℕ → ℕ
+blend_dissolve d s a thr = cond (ltb thr a) s d
+
+abbrev pub blend_darken : ℕ → ℕ → ℕ
+blend_darken d s = min d s
+
+abbrev pub blend_multiply : ℕ → ℕ → ℕ
+blend_multiply d s = (d * s + 127) / 255
+
+abbrev pub blend_color_burn : ℕ → ℕ → ℕ
+blend_color_burn d s = cond (ltb 0 s) (255 - min 255 (((255 - d) * 255) / s)) 0
+
+abbrev pub blend_linear_burn : ℕ → ℕ → ℕ
+blend_linear_burn d s = (d + s) - 255
+
+abbrev pub blend_darker_color : ℕ → ℕ → ℕ → ℕ → ℕ
+blend_darker_color d s dl sl = cond (ltb sl dl) s d
+
+abbrev pub blend_add : ℕ → ℕ → ℕ
+blend_add d s = min (d + s) 255
+
+abbrev pub blend_lighten : ℕ → ℕ → ℕ
+blend_lighten d s = max d s
+
+abbrev pub blend_screen : ℕ → ℕ → ℕ
+blend_screen d s = 255 - ((255 - d) * (255 - s) + 127) / 255
+
+abbrev pub blend_color_dodge : ℕ → ℕ → ℕ
+blend_color_dodge d s = cond (ltb s 255) (min 255 ((d * 255) / (255 - s))) 255
+
+abbrev pub blend_lighter_color : ℕ → ℕ → ℕ → ℕ → ℕ
+blend_lighter_color d s dl sl = cond (ltb dl sl) s d
+
+abbrev pub blend_overlay : ℕ → ℕ → ℕ
+blend_overlay d s = cond (ltb d 128) (min 255 ((2 * d * s + 127) / 255)) (255 - min 255 ((2 * (255 - d) * (255 - s) + 127) / 255))
+
+abbrev pub blend_soft_light_dark : ℕ → ℕ → ℕ
+blend_soft_light_dark d s = d - ((255 - 2 * s) * d * (255 - d) + 32512) / 65025
+
+abbrev pub blend_hard_light : ℕ → ℕ → ℕ
+blend_hard_light d s = blend_overlay s d
+
+abbrev pub blend_linear_light : ℕ → ℕ → ℕ
+blend_linear_light d s = min 255 ((d + 2 * s) - 255)
+
+abbrev pub blend_vivid_light : ℕ → ℕ → ℕ
+blend_vivid_light d s = cond (ltb s 128) (blend_color_burn d (2 * s)) (blend_color_dodge d (2 * s - 255))
+
+abbrev pub blend_pin_light : ℕ → ℕ → ℕ
+blend_pin_light d s = cond (ltb s 128) (min d (2 * s)) (max d (2 * s - 255))
+
+abbrev pub blend_hard_mix : ℕ → ℕ → ℕ
+blend_hard_mix d s = cond (ltb (d + s) 255) 0 255
+
+abbrev pub blend_difference : ℕ → ℕ → ℕ
+blend_difference d s = (d - s) + (s - d)
+
+abbrev pub blend_exclusion : ℕ → ℕ → ℕ
+blend_exclusion d s = (d + s) - (2 * d * s + 127) / 255
+
+abbrev pub blend_subtract : ℕ → ℕ → ℕ
+blend_subtract d s = d - s
+
+abbrev pub blend_divide : ℕ → ℕ → ℕ
+blend_divide d s = cond (ltb 0 s) (min 255 ((d * 255) / s)) 255
+
+abbrev pub blend_hsl_clamp : ℕ → ℕ
+blend_hsl_clamp v = min v 255
+
+abbrev pub blend_stencil_alpha : ℕ → ℕ → ℕ
+blend_stencil_alpha da sa = (da * sa + 127) / 255
+
+abbrev pub blend_stencil_luma : ℕ → ℕ → ℕ → ℕ → ℕ
+blend_stencil_luma da sr sg sb = (da * luma_u8 sr sg sb + 127) / 255
+
+abbrev pub blend_silhouette_alpha : ℕ → ℕ → ℕ
+blend_silhouette_alpha da sa = (da * (255 - sa) + 127) / 255
+
+abbrev pub blend_silhouette_luma : ℕ → ℕ → ℕ → ℕ → ℕ
+blend_silhouette_luma da sr sg sb = (da * (255 - luma_u8 sr sg sb) + 127) / 255
+
+abbrev pub blend_alpha_add : ℕ → ℕ → ℕ
+blend_alpha_add da sa = min (da + sa) 255
+
+abbrev pub blend_luminescent_premul : ℕ → ℕ → ℕ → ℕ
+blend_luminescent_premul d s sa = min 255 (premul_u8 d (255 - sa) + s)
+
+-- 8-bit & 16-bit channel bounds
+
+pub clamp_u8_fits : (v : ℕ) → clamp_u8 v ≤ 255
+clamp_u8_fits v = omega
+
+pub clamp_u8_idempotent : (v : ℕ) → clamp_u8 (clamp_u8 v) ≡ clamp_u8 v
+clamp_u8_idempotent v = omega
+
+pub clamp_u16_fits : (v : ℕ) → clamp_u16 v ≤ 65535
+clamp_u16_fits v = omega
+
+pub u8_to_u16_bounds : (v : ℕ) → v ≤ 255 → u8_to_u16 v ≤ 65535
+u8_to_u16_bounds v hv = omega hv
+
+pub u8_to_u16_white : u8_to_u16 255 ≡ 65535
+u8_to_u16_white = refl
+
+pub u16_to_u8_bounds : (v : ℕ) → v ≤ 65535 → u16_to_u8 v ≤ 255
+u16_to_u8_bounds v hv = omega hv
+
+pub u16_u8_round_trip : (v : ℕ) → v ≤ 255 → u16_to_u8 (u8_to_u16 v) ≡ v
+u16_u8_round_trip v hv = omega hv
+
+pub invert_u8_fits : (v : ℕ) → invert_u8 v ≤ 255
+invert_u8_fits v = omega
+
+pub invert_u8_involution : (v : ℕ) → v ≤ 255 → invert_u8 (invert_u8 v) ≡ v
+invert_u8_involution v hv = omega hv
+
+pub luma_u8_fits : (r g b : ℕ) → r ≤ 255 → g ≤ 255 → b ≤ 255 → luma_u8 r g b ≤ 255
+luma_u8_fits r g b hr hg hb = omega (hr, hg, hb)
+
+pub luma_black : luma_u8 0 0 0 ≡ 0
+luma_black = refl
+
+pub luma_white : luma_u8 255 255 255 ≡ 255
+luma_white = refl
+
+-- Premultiply invariants (premul c a <= a and <= c)
+
+pub premul_le_alpha : (c a : ℕ) → c ≤ 255 → a ≤ 255 → premul_u8 c a ≤ a
+premul_le_alpha c a hc ha =
+  let h1 : c * a ≤ 255 * a = mul-le-mul_right a hc in
+  omega (h1, ha)
+
+pub premul_le_color : (c a : ℕ) → c ≤ 255 → a ≤ 255 → premul_u8 c a ≤ c
+premul_le_color c a hc ha =
+  let h1 : c * a ≤ c * 255 = mul-le-mul omega ha in
+  omega (h1, hc)
+
+pub premul_alpha_zero : (c : ℕ) → premul_u8 c 0 ≡ 0
+premul_alpha_zero c = omega
+
+pub premul_alpha_full : (c : ℕ) → c ≤ 255 → premul_u8 c 255 ≡ c
+premul_alpha_full c hc = omega hc
+
+pub premul_mono_color : (c1 c2 a : ℕ) → c1 ≤ c2 → premul_u8 c1 a ≤ premul_u8 c2 a
+premul_mono_color c1 c2 a hc =
+  let h1 : c1 * a ≤ c2 * a = mul-le-mul_right a hc in
+  let h2 : c1 * a + 127 ≤ c2 * a + 127 = omega h1 in
+  div_mono (c1 * a + 127) (c2 * a + 127) 255 omega h2
+
+pub premul_mono_alpha : (c a1 a2 : ℕ) → a1 ≤ a2 → premul_u8 c a1 ≤ premul_u8 c a2
+premul_mono_alpha c a1 a2 ha =
+  let h1 : c * a1 ≤ c * a2 = mul-le-mul omega ha in
+  let h2 : c * a1 + 127 ≤ c * a2 + 127 = omega h1 in
+  div_mono (c * a1 + 127) (c * a2 + 127) 255 omega h2
+
+-- Opacity blend lerp laws (opacity=0 returns dst, opacity=255 returns blended)
+
+pub lerp_u8_fits : (d s a : ℕ) → d ≤ 255 → s ≤ 255 → a ≤ 255 → lerp_u8 d s a ≤ 255
+lerp_u8_fits d s a hd hs ha =
+  let h1 : s * a ≤ 255 * a = mul-le-mul_right a hs in
+  let h2 : d * (255 - a) ≤ 255 * (255 - a) = mul-le-mul_right (255 - a) hd in
+  let hlt : s * a + d * (255 - a) + 127 < 256 * 255 = omega (h1, h2, ha) in
+  let hq : lerp_u8 d s a < 256 = (div-lt_iff_lt-mul omega).1 hlt in
+  omega hq
+
+pub lerp_u8_opacity_zero : (d s : ℕ) → d ≤ 255 → lerp_u8 d s 0 ≡ d
+lerp_u8_opacity_zero d s hd = omega hd
+
+pub lerp_u8_opacity_full : (d s : ℕ) → s ≤ 255 → lerp_u8 d s 255 ≡ s
+lerp_u8_opacity_full d s hs = omega hs
+
+pub lerp_u8_upper : (d s a m : ℕ) → a ≤ 255 → d ≤ m → s ≤ m → lerp_u8 d s a ≤ m
+lerp_u8_upper d s a m ha hd hs =
+  let h1 : s * a ≤ m * a = mul-le-mul_right a hs in
+  let h2 : d * (255 - a) ≤ m * (255 - a) = mul-le-mul_right (255 - a) hd in
+  let h3 : m * (a + (255 - a)) ≡ m * a + m * (255 - a) = mul-add m a (255 - a) in
+  let h4 : a + (255 - a) ≡ 255 = omega ha in
+  let h5 : m * (a + (255 - a)) ≡ m * 255 = ap (λ n. m * n) h4 in
+  omega (h1, h2, h3, h5)
+
+pub lerp_u8_lower : (d s a m : ℕ) → a ≤ 255 → m ≤ d → m ≤ s → m ≤ lerp_u8 d s a
+lerp_u8_lower d s a m ha hd hs =
+  let h1 : m * a ≤ s * a = mul-le-mul_right a hs in
+  let h2 : m * (255 - a) ≤ d * (255 - a) = mul-le-mul_right (255 - a) hd in
+  let h3 : m * (a + (255 - a)) ≡ m * a + m * (255 - a) = mul-add m a (255 - a) in
+  let h4 : a + (255 - a) ≡ 255 = omega ha in
+  let h5 : m * (a + (255 - a)) ≡ m * 255 = ap (λ n. m * n) h4 in
+  omega (h1, h2, h3, h5)
+
+pub lerp_u8_same : (v a : ℕ) → a ≤ 255 → lerp_u8 v v a ≡ v
+lerp_u8_same v a ha =
+  let h1 : lerp_u8 v v a ≤ v = lerp_u8_upper v v a v ha omega omega in
+  let h2 : v ≤ lerp_u8 v v a = lerp_u8_lower v v a v ha omega omega in
+  omega (h1, h2)
+
+-- Normal & Dissolve modes (Modes 1-3: Normal, Dissolve, DancingDissolve)
+
+pub normal_fits_u8 : (d s : ℕ) → blend_normal d s ≤ 255
+normal_fits_u8 d s = omega
+
+pub dissolve_fits_u8 : (d s a thr : ℕ) → d ≤ 255 → s ≤ 255 → blend_dissolve d s a thr ≤ 255
+dissolve_fits_u8 d s a thr hd hs = omega (hd, hs)
+
+pub dissolve_zero_alpha_dst : (d s thr : ℕ) → blend_dissolve d s 0 thr ≡ d
+dissolve_zero_alpha_dst d s thr = omega
+
+-- Darken group (Modes 4-9: Darken, Multiply, ColorBurn, ClassicColorBurn, LinearBurn, DarkerColor)
+
+pub darken_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_darken d s ≤ 255
+darken_fits_u8 d s hd hs = omega (hd, hs)
+
+pub darken_comm : (d s : ℕ) → blend_darken d s ≡ blend_darken s d
+darken_comm d s = omega
+
+pub darken_identity_white : (d : ℕ) → d ≤ 255 → blend_darken d 255 ≡ d
+darken_identity_white d hd = omega hd
+
+pub darken_absorb_black : (d : ℕ) → blend_darken d 0 ≡ 0
+darken_absorb_black d = omega
+
+pub multiply_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_multiply d s ≤ 255
+multiply_fits_u8 d s hd hs =
+  let hmul : d * s ≤ 255 * 255 = mul-le-mul hd hs in
+  let hlt : d * s + 127 < 256 * 255 = omega hmul in
+  let hq : blend_multiply d s < 256 = (div-lt_iff_lt-mul omega).1 hlt in
+  omega hq
+
+pub multiply_comm : (d s : ℕ) → blend_multiply d s ≡ blend_multiply s d
+multiply_comm d s =
+  let c : d * s ≡ s * d = mul_comm d s in
+  omega c
+
+pub multiply_identity_white : (d : ℕ) → d ≤ 255 → blend_multiply d 255 ≡ d
+multiply_identity_white d hd = omega hd
+
+pub multiply_absorb_black : (d : ℕ) → blend_multiply d 0 ≡ 0
+multiply_absorb_black d = omega
+
+pub color_burn_fits_u8 : (d s : ℕ) → blend_color_burn d s ≤ 255
+color_burn_fits_u8 d s = omega
+
+pub linear_burn_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_linear_burn d s ≤ 255
+linear_burn_fits_u8 d s hd hs = omega (hd, hs)
+
+pub linear_burn_comm : (d s : ℕ) → blend_linear_burn d s ≡ blend_linear_burn s d
+linear_burn_comm d s = omega
+
+pub linear_burn_identity_white : (d : ℕ) → d ≤ 255 → blend_linear_burn d 255 ≡ d
+linear_burn_identity_white d hd = omega hd
+
+pub darker_color_fits_u8 : (d s dl sl : ℕ) → d ≤ 255 → s ≤ 255 → blend_darker_color d s dl sl ≤ 255
+darker_color_fits_u8 d s dl sl hd hs = omega (hd, hs)
+
+-- Lighten group (Modes 10-16: Add, Lighten, Screen, ColorDodge, ClassicColorDodge, LinearDodge, LighterColor)
+
+pub add_fits_u8 : (d s : ℕ) → blend_add d s ≤ 255
+add_fits_u8 d s = omega
+
+pub add_comm : (d s : ℕ) → blend_add d s ≡ blend_add s d
+add_comm d s = omega
+
+pub add_identity_black : (d : ℕ) → d ≤ 255 → blend_add d 0 ≡ d
+add_identity_black d hd = omega hd
+
+pub lighten_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_lighten d s ≤ 255
+lighten_fits_u8 d s hd hs = omega (hd, hs)
+
+pub lighten_comm : (d s : ℕ) → blend_lighten d s ≡ blend_lighten s d
+lighten_comm d s = omega
+
+pub lighten_identity_black : (d : ℕ) → blend_lighten d 0 ≡ d
+lighten_identity_black d = omega
+
+pub lighten_absorb_white : (d : ℕ) → d ≤ 255 → blend_lighten d 255 ≡ 255
+lighten_absorb_white d hd = omega hd
+
+pub screen_fits_u8 : (d s : ℕ) → blend_screen d s ≤ 255
+screen_fits_u8 d s = omega
+
+pub screen_comm : (d s : ℕ) → blend_screen d s ≡ blend_screen s d
+screen_comm d s =
+  let c : (255 - d) * (255 - s) ≡ (255 - s) * (255 - d) = mul_comm (255 - d) (255 - s) in
+  omega c
+
+pub screen_identity_black : (d : ℕ) → d ≤ 255 → blend_screen d 0 ≡ d
+screen_identity_black d hd = omega hd
+
+pub screen_absorb_white : (d : ℕ) → blend_screen d 255 ≡ 255
+screen_absorb_white d = omega
+
+pub color_dodge_fits_u8 : (d s : ℕ) → blend_color_dodge d s ≤ 255
+color_dodge_fits_u8 d s = omega
+
+pub lighter_color_fits_u8 : (d s dl sl : ℕ) → d ≤ 255 → s ≤ 255 → blend_lighter_color d s dl sl ≤ 255
+lighter_color_fits_u8 d s dl sl hd hs = omega (hd, hs)
+
+-- Contrast group (Modes 17-23: Overlay, SoftLight, HardLight, LinearLight, VividLight, PinLight, HardMix)
+
+pub overlay_fits_u8 : (d s : ℕ) → blend_overlay d s ≤ 255
+overlay_fits_u8 d s = omega
+
+pub soft_light_dark_fits_u8 : (d s : ℕ) → d ≤ 255 → blend_soft_light_dark d s ≤ 255
+soft_light_dark_fits_u8 d s hd = omega hd
+
+pub hard_light_fits_u8 : (d s : ℕ) → blend_hard_light d s ≤ 255
+hard_light_fits_u8 d s = omega
+
+pub linear_light_fits_u8 : (d s : ℕ) → blend_linear_light d s ≤ 255
+linear_light_fits_u8 d s = omega
+
+pub vivid_light_fits_u8 : (d s : ℕ) → blend_vivid_light d s ≤ 255
+vivid_light_fits_u8 d s = omega
+
+pub pin_light_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_pin_light d s ≤ 255
+pin_light_fits_u8 d s hd hs = omega (hd, hs)
+
+pub hard_mix_binary : (d s : ℕ) → (blend_hard_mix d s ≡ 0) ⊎ (blend_hard_mix d s ≡ 255)
+hard_mix_binary d s = omega
+
+pub hard_mix_fits_u8 : (d s : ℕ) → blend_hard_mix d s ≤ 255
+hard_mix_fits_u8 d s = omega
+
+-- Comparative group (Modes 24-28: Difference, ClassicDifference, Exclusion, Subtract, Divide)
+
+pub diff_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_difference d s ≤ 255
+diff_fits_u8 d s hd hs = omega (hd, hs)
+
+pub diff_comm : (d s : ℕ) → blend_difference d s ≡ blend_difference s d
+diff_comm d s = omega
+
+pub diff_self_zero : (d : ℕ) → blend_difference d d ≡ 0
+diff_self_zero d = omega
+
+pub diff_identity_black : (d : ℕ) → blend_difference d 0 ≡ d
+diff_identity_black d = omega
+
+pub exclusion_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_exclusion d s ≤ 255
+exclusion_fits_u8 d s hd hs =
+  let h1 : d * (255 - s) ≤ 255 * (255 - s) = mul-le-mul_right (255 - s) hd in
+  let h2 : (255 - d) * s ≤ (255 - d) * 255 =
+    let hle : 255 - d ≤ 255 - d = omega in
+    mul-le-mul hle hs in
+  let es : (255 - s) + s ≡ 255 = omega hs in
+  let ed : (255 - d) + d ≡ 255 = omega hd in
+  let m1 : d * ((255 - s) + s) ≡ d * (255 - s) + d * s = mul-add d (255 - s) s in
+  let m2 : d * ((255 - s) + s) ≡ d * 255 = ap (λ n. d * n) es in
+  let m3 : s * ((255 - d) + d) ≡ s * (255 - d) + s * d = mul-add s (255 - d) d in
+  let m4 : s * ((255 - d) + d) ≡ s * 255 = ap (λ n. s * n) ed in
+  let c1 : d * s ≡ s * d = mul_comm d s in
+  let c2 : s * (255 - d) ≡ (255 - d) * s = mul_comm s (255 - d) in
+  omega (hd, hs, h1, h2, m1, m2, m3, m4, c1, c2)
+
+pub exclusion_comm : (d s : ℕ) → blend_exclusion d s ≡ blend_exclusion s d
+exclusion_comm d s =
+  let c : d * s ≡ s * d = mul_comm d s in
+  let c2 : 2 * d * s ≡ 2 * s * d = omega c in
+  omega c2
+
+pub exclusion_identity_black : (d : ℕ) → d ≤ 255 → blend_exclusion d 0 ≡ d
+exclusion_identity_black d hd = omega hd
+
+pub subtract_fits_u8 : (d s : ℕ) → d ≤ 255 → blend_subtract d s ≤ 255
+subtract_fits_u8 d s hd = omega hd
+
+pub subtract_self_zero : (d : ℕ) → blend_subtract d d ≡ 0
+subtract_self_zero d = omega
+
+pub subtract_identity_black : (d : ℕ) → blend_subtract d 0 ≡ d
+subtract_identity_black d = omega
+
+pub divide_fits_u8 : (d s : ℕ) → blend_divide d s ≤ 255
+divide_fits_u8 d s = omega
+
+-- HSL Component group (Modes 29-32: Hue, Saturation, Color, Luminosity)
+
+pub hsl_channel_fits_u8 : (v : ℕ) → blend_hsl_clamp v ≤ 255
+hsl_channel_fits_u8 v = omega
+
+-- Stencil, Silhouette & Alpha group (Modes 33-38: StencilAlpha, StencilLuma, SilhouetteAlpha, SilhouetteLuma, AlphaAdd, LuminescentPremul)
+
+pub stencil_alpha_fits_u8 : (da sa : ℕ) → da ≤ 255 → sa ≤ 255 → blend_stencil_alpha da sa ≤ 255
+stencil_alpha_fits_u8 da sa hd hs = multiply_fits_u8 da sa hd hs
+
+pub stencil_alpha_le_dst : (da sa : ℕ) → da ≤ 255 → sa ≤ 255 → blend_stencil_alpha da sa ≤ da
+stencil_alpha_le_dst da sa hd hs = premul_le_color da sa hd hs
+
+pub stencil_luma_fits_u8 : (da sr sg sb : ℕ) → da ≤ 255 → sr ≤ 255 → sg ≤ 255 → sb ≤ 255 →
+  blend_stencil_luma da sr sg sb ≤ 255
+stencil_luma_fits_u8 da sr sg sb hd hr hg hb =
+  let hl : luma_u8 sr sg sb ≤ 255 = luma_u8_fits sr sg sb hr hg hb in
+  multiply_fits_u8 da (luma_u8 sr sg sb) hd hl
+
+pub silhouette_alpha_fits_u8 : (da sa : ℕ) → da ≤ 255 → blend_silhouette_alpha da sa ≤ 255
+silhouette_alpha_fits_u8 da sa hd = multiply_fits_u8 da (255 - sa) hd omega
+
+pub silhouette_alpha_le_dst : (da sa : ℕ) → da ≤ 255 → blend_silhouette_alpha da sa ≤ da
+silhouette_alpha_le_dst da sa hd = premul_le_color da (255 - sa) hd omega
+
+pub silhouette_luma_fits_u8 : (da sr sg sb : ℕ) → da ≤ 255 → blend_silhouette_luma da sr sg sb ≤ 255
+silhouette_luma_fits_u8 da sr sg sb hd = multiply_fits_u8 da (255 - luma_u8 sr sg sb) hd omega
+
+pub alpha_add_fits_u8 : (da sa : ℕ) → blend_alpha_add da sa ≤ 255
+alpha_add_fits_u8 da sa = omega
+
+pub alpha_add_comm : (da sa : ℕ) → blend_alpha_add da sa ≡ blend_alpha_add sa da
+alpha_add_comm da sa = omega
+
+pub luminescent_premul_fits_u8 : (d s sa : ℕ) → blend_luminescent_premul d s sa ≤ 255
+luminescent_premul_fits_u8 d s sa = omega

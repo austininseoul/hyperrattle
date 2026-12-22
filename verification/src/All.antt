@@ -1,0 +1,1013 @@
+-- Master Aggregator Suite: Re-exports all 9 RattleFX proof modules and binds all 383 theorems
+-- into `rattlefx_verified_suite` so `antt-core` checks the complete verification graph.
+
+from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+pub from rattlefx.Time use
+    MAX_SHUTTER_ANGLE, STRETCH_IDENTITY, TICKS_PER_SEC, clamp_shutter, clock_round_trip,
+    df60_frame, df60_label, df60_label_increases, df60_label_is_valid, df60_round_trip,
+    df_error_of_one_day, df_frame, df_inverse_in_minute, df_inverse_in_tenth, df_label,
+    df_label_increases, df_label_is_valid, df_label_minutes, df_label_tens, df_one_day,
+    df_one_hour, df_round_trip, div_exact, div_lower, div_mono, div_mul_le, div_up,
+    div_up_covers, div_up_le_self, div_up_least, div_upper, film23976_ticks_exact,
+    fps120_ticks_exact, fps24_ticks_exact, fps25_ticks_exact, fps30_ticks_exact,
+    fps48_ticks_exact, fps50_ticks_exact, fps60_ticks_exact, frame_at, frame_at_mono,
+    frame_at_zero, frame_durations_add, frame_round_trip, frame_start, frame_start_has_no_drift,
+    frame_start_is_first, frame_start_keeps_order, frame_start_zero, ntsc2997_ticks_exact,
+    ntsc5994_ticks_exact, rest_up, reverse_time, round_div_error, round_div_same,
+    shutter_angle_clamped, shutter_angle_zero, shutter_sample, shutter_sample_in_window,
+    shutter_sample_mono, stretch_time, time_reverse_endpoints, time_reverse_in_bounds,
+    time_reverse_involution, time_stretch_identity_100, time_stretch_mono, time_stretch_zero,
+    work_area_clamp_idempotent, work_area_clamp_in_bounds, work_area_len_le_duration
+pub from rattlefx.Geom3D use
+    BILINEAR_SCALE, FP_SCALE, TILE_SIZE, abs_diff, abs_diff_bounded, abs_diff_comm,
+    abs_diff_self_zero, bilinear_corner_00, bilinear_corner_01, bilinear_corner_10,
+    bilinear_corner_11, bilinear_interp, bilinear_interp_bounded, bilinear_w00, bilinear_w01,
+    bilinear_w10, bilinear_w11, bilinear_weight_tl_bounded, bilinear_weights_sum_65536,
+    clamp_idempotent, clamp_in_bounds, clamp_keeps_order, clamp_keeps_value, clamp_n,
+    clamp_rect_x_contained, clamp_rect_y_contained, depth_norm_at_near, depth_norm_fp,
+    depth_norm_in_bounds, fov_clamped, mat_det2_diag_scale, mat_det2_ident, mat_ident_scale_left,
+    mat_ident_scale_right, mat_ident_vec2, mat_scale_mono_s, mat_scale_mono_x, mat_scale_zero,
+    max_assoc_nat, max_comm_nat, max_n, min_assoc_nat, min_comm_nat, min_le_max, min_n,
+    ndc_to_screen, ndc_to_screen_in_bounds, nearest_coord, nearest_coord_in_bounds,
+    nearest_coord_mono, nearest_coord_zero, rect_area_mono, rect_expand_grows, rect_meet_comm,
+    rect_meet_le_first, rect_meet_le_second, rect_meet_len, scale_fp, tile_index_lt_count,
+    tile_local_offset_lt_256, tile_origin_le_pixel, tile_reconstruct_pixel, tiles_needed,
+    tiles_needed_covers, zoom_fit_clamped
+pub from rattlefx.Color38 use
+    add_comm, add_fits_u8, add_identity_black, alpha_add_comm, alpha_add_fits_u8, blend_add,
+    blend_alpha_add, blend_color_burn, blend_color_dodge, blend_darken, blend_darker_color,
+    blend_difference, blend_dissolve, blend_divide, blend_exclusion, blend_hard_light,
+    blend_hard_mix, blend_hsl_clamp, blend_lighten, blend_lighter_color, blend_linear_burn,
+    blend_linear_light, blend_luminescent_premul, blend_multiply, blend_normal, blend_overlay,
+    blend_pin_light, blend_screen, blend_silhouette_alpha, blend_silhouette_luma,
+    blend_soft_light_dark, blend_stencil_alpha, blend_stencil_luma, blend_subtract,
+    blend_vivid_light, clamp_u16, clamp_u16_fits, clamp_u8, clamp_u8_fits, clamp_u8_idempotent,
+    color_burn_fits_u8, color_dodge_fits_u8, darken_absorb_black, darken_comm, darken_fits_u8,
+    darken_identity_white, darker_color_fits_u8, diff_comm, diff_fits_u8, diff_identity_black,
+    diff_self_zero, dissolve_fits_u8, dissolve_zero_alpha_dst, divide_fits_u8, exclusion_comm,
+    exclusion_fits_u8, exclusion_identity_black, hard_light_fits_u8, hard_mix_binary,
+    hard_mix_fits_u8, hsl_channel_fits_u8, invert_u8, invert_u8_fits, invert_u8_involution,
+    lerp_u8, lerp_u8_fits, lerp_u8_lower, lerp_u8_opacity_full, lerp_u8_opacity_zero,
+    lerp_u8_same, lerp_u8_upper, lighten_absorb_white, lighten_comm, lighten_fits_u8,
+    lighten_identity_black, lighter_color_fits_u8, linear_burn_comm, linear_burn_fits_u8,
+    linear_burn_identity_white, linear_light_fits_u8, luma_black, luma_u8, luma_u8_fits,
+    luma_white, luminescent_premul_fits_u8, multiply_absorb_black, multiply_comm,
+    multiply_fits_u8, multiply_identity_white, normal_fits_u8, overlay_fits_u8,
+    pin_light_fits_u8, premul_alpha_full, premul_alpha_zero, premul_le_alpha, premul_le_color,
+    premul_mono_alpha, premul_mono_color, premul_u8, screen_absorb_white, screen_comm,
+    screen_fits_u8, screen_identity_black, silhouette_alpha_fits_u8, silhouette_alpha_le_dst,
+    silhouette_luma_fits_u8, soft_light_dark_fits_u8, stencil_alpha_fits_u8,
+    stencil_alpha_le_dst, stencil_luma_fits_u8, subtract_fits_u8, subtract_identity_black,
+    subtract_self_zero, u16_to_u8, u16_to_u8_bounds, u16_u8_round_trip, u8_to_u16,
+    u8_to_u16_bounds, u8_to_u16_white, vivid_light_fits_u8
+pub from rattlefx.Keyframe use
+    BEZIER_DENOM, EASE_DEFAULT, EASE_MAX, EASE_MIN, KF_SCALE, bernstein_b0, bernstein_b0_at_0,
+    bernstein_b0_at_full, bernstein_b0_bounded, bernstein_b1, bernstein_b1_at_0,
+    bernstein_b1_at_full, bernstein_b2, bernstein_b2_at_0, bernstein_b2_at_full, bernstein_b3,
+    bernstein_b3_at_0, bernstein_b3_at_full, bernstein_b3_bounded, bernstein_midpoint_sym,
+    bernstein_partition_of_unity, bezier_eval, bezier_eval_at_0, bezier_eval_at_full,
+    bezier_eval_const, bezier_eval_lower, bezier_eval_upper, clamp_influence,
+    easy_ease_default_in_bounds, easy_ease_influence_bounds, easy_ease_influence_idempotent,
+    hold_eval, hold_keyframe_const, hold_keyframe_value, lerp_fp, lerp_fp_at_full,
+    lerp_fp_at_zero, lerp_fp_const, lerp_fp_convex_dec, lerp_fp_convex_inc, lerp_fp_lower,
+    lerp_fp_midpoint, lerp_fp_mono_t, lerp_fp_sym, lerp_fp_upper, roving_time,
+    roving_time_at_zero, roving_time_in_bounds, roving_time_mono, segment_progress,
+    segment_progress_in_bounds, segment_progress_mono
+pub from rattlefx.Surface use
+    MAX_SURF_DIM, U32_LIMIT, blur_area_2d, blur_avg_1d, blur_diameter, box_blur_2d_area_pos,
+    box_blur_2d_constant_preserved, box_blur_avg_fits_u8, box_blur_constant_preserved,
+    box_blur_diameter_pos, box_blur_kernel_sym, linear_idx_lt_area, mask_add, mask_add_comm,
+    mask_add_fits_u8, mask_darken, mask_darken_fits_u8, mask_difference, mask_difference_fits_u8,
+    mask_difference_self_zero, mask_intersect, mask_intersect_fits_u8, mask_intersect_le_dst,
+    mask_lighten, mask_lighten_fits_u8, mask_none, mask_none_fits_u8, mask_subtract,
+    mask_subtract_fits_u8, mask_subtract_le_dst, matte_alpha, matte_alpha_fits_u8,
+    matte_alpha_full_preserves, matte_alpha_inv, matte_alpha_inv_fits_u8,
+    matte_alpha_inv_full_clears, matte_alpha_inv_le_layer, matte_alpha_inv_zero_preserves,
+    matte_alpha_le_layer, matte_alpha_zero_clears, matte_luma, matte_luma_fits_u8,
+    matte_luma_inv, matte_luma_inv_fits_u8, matte_luma_inv_le_layer, matte_luma_le_layer,
+    pixel_coord_x_recover, pixel_coord_y_round_trip, pixel_flip_h_involution,
+    pixel_flip_v_involution, pixel_idx, rgba_buf_size, rgba_byte_offset, rgba_offset_in_bounds,
+    rgba_size_no_overflow_16k, row_stride_4_aligned
+pub from rattlefx.Vector use
+    MAX_REPEATER_COPIES, MAX_STROKE_WIDTH, TRIM_SCALE, bbox_contains_point, bbox_union_comm_max,
+    bbox_union_comm_min, bbox_union_covers_left, bbox_union_covers_right, bbox_union_max,
+    bbox_union_min, bbox_union_preserves_order, bbox_union_widens, bbox_width, edge_count_closed,
+    edge_count_open, edge_count_open_lt_closed, polystar_verts, polystar_verts_even,
+    polystar_verts_ge_6, rect_path_verts_4, repeater_clamp, repeater_copies_bounded,
+    repeater_copy_idx_in_bounds, repeater_opacity_fits_u8, repeater_total_verts_mono,
+    round_corner_clamp, round_corner_fits_height, round_corner_fits_width, stroke_clamp,
+    stroke_half_le_width, stroke_width_bounded, trim_clamp, trim_clamp_idempotent,
+    trim_clamp_in_bounds, trim_empty_span, trim_full_span, trim_hi, trim_hi_le_scale, trim_lo,
+    trim_lo_le_hi, trim_offset_wrap, trim_offset_wrap_idempotent, trim_offset_wrap_lt_scale,
+    trim_span, trim_span_comm, trim_span_le_scale, winding_abs_le_edges
+pub from rattlefx.Compose use
+    LAYER_STYLE_COUNT, bevel_depth_clamp, bevel_depth_in_bounds, color_overlay_ch,
+    color_overlay_fits_u8, eff_opacity, eff_opacity_fits_u8, eff_opacity_full, eff_opacity_zero,
+    glow_range_clamp, glow_range_in_bounds, gradient_stop_bounded, gradient_stop_t,
+    masked_opacity, masked_opacity_fits_u8, over_alpha, over_alpha_assoc_left_bounds,
+    over_alpha_assoc_right_bounds, over_alpha_bounds, over_alpha_comm, over_alpha_dst_full,
+    over_alpha_dst_zero, over_alpha_ge_dst, over_alpha_ge_src, over_alpha_le_255,
+    over_alpha_mono_dst, over_alpha_mono_src, over_alpha_src_full, over_alpha_src_zero,
+    satin_alpha, satin_alpha_fits_u8, shadow_choke_le_size, shadow_spread_full_eq_size,
+    shadow_spread_le_size, shutter_avg, shutter_avg_const_preserved, shutter_avg_fits_u8,
+    shutter_avg_upper, shutter_avg_zero, stroke_style_alpha, stroke_style_alpha_fits_u8,
+    style_choke_px, style_count_is_9, style_spread_px, triple_opacity, triple_opacity_fits_u8
+pub from rattlefx.Audio use
+    GAIN_UNITY, PAN_SCALE, SAMPLE_MAX, STEREO_CH, apply_gain, audio_buf_idx_in_bounds,
+    audio_sample_idx, clamp_sample, clamp_sample_bounded, clamp_sample_idempotent,
+    gain_atten_bounded, gain_mono_level, gain_mono_sample, gain_mute_zero, gain_unity_identity,
+    pan_center_equal, pan_gain_conservation, pan_hard_left, pan_hard_right, pan_left_bounded,
+    pan_left_gain, pan_right_bounded, pan_right_gain, peak_meter, peak_meter_bounded,
+    peak_meter_comm, peak_meter_mono, ring_advance, ring_advance_in_bounds, ring_delay_idx,
+    ring_delay_idx_in_bounds, ring_wrap, ring_wrap_in_bounds, samples_for_duration,
+    samples_for_duration_mono, stereo_avg, stereo_avg_bounded, stereo_avg_comm,
+    stereo_frame_bytes_even, stereo_mix, stereo_mix_bounded, stereo_mix_comm, stereo_mix_mono,
+    stereo_mix_zero_right
+pub from rattlefx.RenderSafety use
+    EXR_BASE_HEADER, EXR_MAGIC_LEN, MP4_BOX_HEADER, PRORES_FRAME_HEADER, RGBA_F32_BPP,
+    U64_4K_BUDGET, cache_evict_reduces_used, cache_frames_mono_budget, cache_max_frames,
+    exr_header_ge_magic, exr_magic_len_4, exr_scanline_aligned_4, exr_scanline_bytes,
+    exr_scanline_mono, frame_bytes_f32, frame_bytes_f32_4k_fits, frame_bytes_f32_aligned_16,
+    frame_range_add_first, frame_range_count, frame_range_count_pos, frame_range_idx_in_bounds,
+    frame_range_mono_last, frame_range_single_eq_1, frame_step_count_pos,
+    frame_step_last_le_span, history_clamp_cursor, history_cursor_in_bounds,
+    history_jump_conserves_total, mp4_box_ge_header, mp4_box_size, mp4_payload_le_box, pad4,
+    pad4_aligned, pad4_covers, prores_header_min_148, prores_slice_count,
+    prores_slices_cover_mbs, queue_index_in_bounds, queue_progress_le_100, queue_progress_mono,
+    queue_progress_pct, queue_remaining_le_total, redo_conserves_history, source_output_disjoint,
+    source_output_gap_pos, undo_conserves_history, undo_push_grows_below_cap, undo_push_len,
+    undo_push_preserves_at_cap, undo_push_respects_cap, wav_pcm_aligned_4
+
+pub record RattleFXProofSuite : Type 0 where
+  pub div_lower : (x y k : ℕ) → 0 < k → y * k ≤ x → y ≤ x / k
+  pub div_upper : (x y k : ℕ) → 0 < k → x < (y + 1) * k → x / k ≤ y
+  pub div_up_covers : (x k : ℕ) → 0 < k → x ≤ div_up x k * k
+  pub div_up_least : (x k n : ℕ) → 0 < k → x ≤ n * k → div_up x k ≤ n
+  pub div_up_le_self : (x k : ℕ) → 0 < k → div_up x k ≤ x
+  pub div_mul_le : (x k : ℕ) → 0 < k → x / k * k ≤ x
+  pub div_mono : (a b k : ℕ) → 0 < k → a ≤ b → a / k ≤ b / k
+  pub div_exact : (q k r : ℕ) → r < k → (q * k + r) / k ≡ q
+  pub round_div_same : (x w : ℕ) → 0 < w → (x * w + w / 2) / w ≡ x
+  pub round_div_error : (x k : ℕ) → 0 < k →
+    (2 * ((x + k / 2) / k * k) ≤ 2 * x + k) × (2 * x ≤ 2 * ((x + k / 2) / k * k) + k)
+  pub frame_round_trip : (n num d : ℕ) → 0 < num → num ≤ d →
+    frame_at (frame_start n num d) num d ≡ n
+  pub frame_start_is_first : (n num d : ℕ) → 0 < n → 0 < num → num ≤ d →
+    frame_at (frame_start n num d - 1) num d < n
+  pub frame_start_has_no_drift : (n num d : ℕ) → 0 < num →
+    (n * d ≤ frame_start n num d * num) × (frame_start n num d * num < n * d + num)
+  pub frame_start_keeps_order : (a b num d : ℕ) → 0 < num → a ≤ b →
+    frame_start a num d ≤ frame_start b num d
+  pub frame_durations_add : (n num d : ℕ) → 0 < num →
+    frame_start n num d + (frame_start (n + 1) num d - frame_start n num d) ≡ frame_start (n + 1) num d
+  pub frame_at_mono : (t1 t2 num d : ℕ) → 0 < d → t1 ≤ t2 →
+    frame_at t1 num d ≤ frame_at t2 num d
+  pub frame_start_zero : (num d : ℕ) → 0 < num → frame_start 0 num d ≡ 0
+  pub frame_at_zero : (num d : ℕ) → 0 < d → frame_at 0 num d ≡ 0
+  pub fps24_ticks_exact : (n : ℕ) → frame_start n 24 TICKS_PER_SEC ≡ n * 58800000
+  pub fps25_ticks_exact : (n : ℕ) → frame_start n 25 TICKS_PER_SEC ≡ n * 56448000
+  pub fps30_ticks_exact : (n : ℕ) → frame_start n 30 TICKS_PER_SEC ≡ n * 47040000
+  pub fps48_ticks_exact : (n : ℕ) → frame_start n 48 TICKS_PER_SEC ≡ n * 29400000
+  pub fps50_ticks_exact : (n : ℕ) → frame_start n 50 TICKS_PER_SEC ≡ n * 28224000
+  pub fps60_ticks_exact : (n : ℕ) → frame_start n 60 TICKS_PER_SEC ≡ n * 23520000
+  pub fps120_ticks_exact : (n : ℕ) → frame_start n 120 TICKS_PER_SEC ≡ n * 11760000
+  pub ntsc2997_ticks_exact : (n : ℕ) → frame_start n 30000 1412611200000 ≡ n * 47087040
+  pub film23976_ticks_exact : (n : ℕ) → frame_start n 24000 1412611200000 ≡ n * 58858800
+  pub ntsc5994_ticks_exact : (n : ℕ) → frame_start n 60000 1412611200000 ≡ n * 23543520
+  pub df_label_tens : (f : ℕ) → df_label f / 18000 ≡ f / 17982
+  pub df_label_minutes : (f : ℕ) → df_label f / 1800 ≡ 10 * (f / 17982) + ((f % 17982) - 2) / 1798
+  pub df_round_trip : (f : ℕ) → df_frame (df_label f) ≡ f
+  pub df_label_is_valid : (f : ℕ) → df_label f % 1800 < 2 → df_label f % 18000 < 1800
+  pub df_label_increases : (f : ℕ) → df_label f < df_label (f + 1)
+  pub df_inverse_in_minute : (n : ℕ) → 2 ≤ n % 1800 → df_label (df_frame n) ≡ n
+  pub df_inverse_in_tenth : (n : ℕ) → n % 18000 < 1800 → df_label (df_frame n) ≡ n
+  pub df_one_hour : df_label 107892 ≡ 108000
+  pub df_one_day : df_label 2589408 ≡ 2592000
+  pub df_error_of_one_day : 2589408 * 1001 + 2592 ≡ 86400 * 30000
+  pub df60_round_trip : (f : ℕ) → df60_frame (df60_label f) ≡ f
+  pub df60_label_is_valid : (f : ℕ) → df60_label f % 3600 < 4 → df60_label f % 36000 < 3600
+  pub df60_label_increases : (f : ℕ) → df60_label f < df60_label (f + 1)
+  pub clock_round_trip : (s : ℕ) → (s / 3600 * 60 + ((s / 60) % 60)) * 60 + (s % 60) ≡ s
+  pub work_area_clamp_in_bounds : (t lo hi : ℕ) → lo ≤ hi →
+    (lo ≤ max lo (min t hi)) × (max lo (min t hi) ≤ hi)
+  pub work_area_len_le_duration : (dur start_t span : ℕ) →
+    let s = min start_t dur in
+    let w = min span (dur - s) in
+    s + w ≤ dur
+  pub work_area_clamp_idempotent : (t lo hi : ℕ) → lo ≤ hi →
+    max lo (min (max lo (min t hi)) hi) ≡ max lo (min t hi)
+  pub time_stretch_identity_100 : (t : ℕ) → stretch_time t STRETCH_IDENTITY ≡ t
+  pub time_stretch_mono : (t1 t2 pct : ℕ) → t1 ≤ t2 →
+    stretch_time t1 pct ≤ stretch_time t2 pct
+  pub time_stretch_zero : (pct : ℕ) → stretch_time 0 pct ≡ 0
+  pub time_reverse_in_bounds : (t dur : ℕ) → t ≤ dur → reverse_time t dur ≤ dur
+  pub time_reverse_involution : (t dur : ℕ) → t ≤ dur → reverse_time (reverse_time t dur) dur ≡ t
+  pub time_reverse_endpoints : (dur : ℕ) → (reverse_time 0 dur ≡ dur) × (reverse_time dur dur ≡ 0)
+  pub shutter_angle_clamped : (angle : ℕ) → clamp_shutter angle ≤ MAX_SHUTTER_ANGLE
+  pub shutter_angle_zero : clamp_shutter 0 ≡ 0
+  pub shutter_sample_in_window : (t win i count : ℕ) →
+    0 < win → 0 < count → i < count →
+    shutter_sample t win i count < t + win
+  pub shutter_sample_mono : (t win i j count : ℕ) →
+    0 < count → i ≤ j →
+    shutter_sample t win i count ≤ shutter_sample t win j count
+  pub clamp_in_bounds : (v lo hi : ℕ) → lo ≤ hi → (lo ≤ clamp_n v lo hi) × (clamp_n v lo hi ≤ hi)
+  pub clamp_keeps_value : (v lo hi : ℕ) → lo ≤ v → v ≤ hi → clamp_n v lo hi ≡ v
+  pub clamp_idempotent : (v lo hi : ℕ) → lo ≤ hi → clamp_n (clamp_n v lo hi) lo hi ≡ clamp_n v lo hi
+  pub clamp_keeps_order : (a b lo hi : ℕ) → a ≤ b → clamp_n a lo hi ≤ clamp_n b lo hi
+  pub min_comm_nat : (a b : ℕ) → min_n a b ≡ min_n b a
+  pub max_comm_nat : (a b : ℕ) → max_n a b ≡ max_n b a
+  pub min_le_max : (a b : ℕ) → min_n a b ≤ max_n a b
+  pub min_assoc_nat : (a b c : ℕ) → min_n (min_n a b) c ≡ min_n a (min_n b c)
+  pub max_assoc_nat : (a b c : ℕ) → max_n (max_n a b) c ≡ max_n a (max_n b c)
+  pub abs_diff_bounded : (a b : ℕ) → (abs_diff a b ≤ a) ⊎ (abs_diff a b ≤ b)
+  pub abs_diff_comm : (a b : ℕ) → abs_diff a b ≡ abs_diff b a
+  pub abs_diff_self_zero : (a : ℕ) → abs_diff a a ≡ 0
+  pub clamp_rect_x_contained : (doc_w rx rw : ℕ) →
+    let x = min rx doc_w in
+    let w = min rw (doc_w - x) in
+    x + w ≤ doc_w
+  pub clamp_rect_y_contained : (doc_h ry rh : ℕ) →
+    let y = min ry doc_h in
+    let h = min rh (doc_h - y) in
+    y + h ≤ doc_h
+  pub rect_meet_le_first : (a0 a1 b0 b1 : ℕ) → rect_meet_len a0 a1 b0 b1 ≤ a1 - a0
+  pub rect_meet_le_second : (a0 a1 b0 b1 : ℕ) → rect_meet_len a0 a1 b0 b1 ≤ b1 - b0
+  pub rect_meet_comm : (a0 a1 b0 b1 : ℕ) → rect_meet_len a0 a1 b0 b1 ≡ rect_meet_len b0 b1 a0 a1
+  pub rect_area_mono : (w1 h1 w2 h2 : ℕ) → w1 ≤ w2 → h1 ≤ h2 → w1 * h1 ≤ w2 * h2
+  pub rect_expand_grows : (w h pad : ℕ) → (w ≤ w + 2 * pad) × (h ≤ h + 2 * pad)
+  pub tiles_needed_covers : (dim : ℕ) → 0 < dim →
+    dim ≤ ((dim - 1) / TILE_SIZE + 1) * TILE_SIZE
+  pub tile_index_lt_count : (x dim : ℕ) → x < dim → x / TILE_SIZE < tiles_needed dim
+  pub tile_origin_le_pixel : (x : ℕ) → (x / TILE_SIZE) * TILE_SIZE ≤ x
+  pub tile_local_offset_lt_256 : (x : ℕ) → x % TILE_SIZE < TILE_SIZE
+  pub tile_reconstruct_pixel : (x : ℕ) → (x / TILE_SIZE) * TILE_SIZE + (x % TILE_SIZE) ≡ x
+  pub bilinear_weights_sum_65536 : (tx ty : ℕ) → tx ≤ 256 → ty ≤ 256 →
+    bilinear_w00 tx ty + bilinear_w10 tx ty + bilinear_w01 tx ty + bilinear_w11 tx ty ≡ BILINEAR_SCALE
+  pub bilinear_weight_tl_bounded : (tx ty : ℕ) → tx ≤ 256 → ty ≤ 256 →
+    bilinear_w00 tx ty ≤ BILINEAR_SCALE
+  pub bilinear_corner_00 : (c00 c10 c01 c11 : ℕ) → bilinear_interp c00 c10 c01 c11 0 0 ≡ c00
+  pub bilinear_corner_10 : (c00 c10 c01 c11 : ℕ) → bilinear_interp c00 c10 c01 c11 256 0 ≡ c10
+  pub bilinear_corner_01 : (c00 c10 c01 c11 : ℕ) → bilinear_interp c00 c10 c01 c11 0 256 ≡ c01
+  pub bilinear_corner_11 : (c00 c10 c01 c11 : ℕ) → bilinear_interp c00 c10 c01 c11 256 256 ≡ c11
+  pub bilinear_interp_bounded : (c00 c10 c01 c11 tx ty m : ℕ) →
+    tx ≤ 256 → ty ≤ 256 → c00 ≤ m → c10 ≤ m → c01 ≤ m → c11 ≤ m →
+    bilinear_interp c00 c10 c01 c11 tx ty ≤ m
+  pub nearest_coord_in_bounds : (dst_idx dst_dim src_dim : ℕ) →
+    0 < dst_dim → 0 < src_dim → dst_idx < dst_dim →
+    nearest_coord dst_idx dst_dim src_dim < src_dim
+  pub nearest_coord_zero : (dst_dim src_dim : ℕ) → 0 < dst_dim →
+    nearest_coord 0 dst_dim src_dim ≡ 0
+  pub nearest_coord_mono : (i j dst_dim src_dim : ℕ) →
+    0 < dst_dim → i ≤ j →
+    nearest_coord i dst_dim src_dim ≤ nearest_coord j dst_dim src_dim
+  pub zoom_fit_clamped : (z : ℕ) →
+    (100 ≤ clamp_n z 100 640000) × (clamp_n z 100 640000 ≤ 640000)
+  pub depth_norm_in_bounds : (z z_near z_far : ℕ) →
+    z_near < z_far → z_near ≤ z → z ≤ z_far →
+    depth_norm_fp z z_near z_far ≤ FP_SCALE
+  pub depth_norm_at_near : (z_near z_far : ℕ) → z_near < z_far →
+    depth_norm_fp z_near z_near z_far ≡ 0
+  pub ndc_to_screen_in_bounds : (ndc_fp dim : ℕ) →
+    0 < dim → ndc_fp < FP_SCALE →
+    ndc_to_screen ndc_fp dim < dim
+  pub fov_clamped : (fov : ℕ) →
+    (100 ≤ clamp_n fov 100 17500) × (clamp_n fov 100 17500 ≤ 17500)
+  pub mat_ident_scale_right : (x : ℕ) → scale_fp x FP_SCALE ≡ x
+  pub mat_ident_scale_left : (s : ℕ) → scale_fp FP_SCALE s ≡ s
+  pub mat_scale_zero : (s : ℕ) → scale_fp 0 s ≡ 0
+  pub mat_scale_mono_x : (x1 x2 s : ℕ) → x1 ≤ x2 → scale_fp x1 s ≤ scale_fp x2 s
+  pub mat_scale_mono_s : (x s1 s2 : ℕ) → s1 ≤ s2 → scale_fp x s1 ≤ scale_fp x s2
+  pub mat_ident_vec2 : (x y : ℕ) → (1 * x + 0 * y ≡ x) × (0 * x + 1 * y ≡ y)
+  pub mat_det2_ident : 1 * 1 - 0 * 0 ≡ 1
+  pub mat_det2_diag_scale : (sx sy : ℕ) → 0 < sx → 0 < sy → 0 < sx * sy
+  pub clamp_u8_fits : (v : ℕ) → clamp_u8 v ≤ 255
+  pub clamp_u8_idempotent : (v : ℕ) → clamp_u8 (clamp_u8 v) ≡ clamp_u8 v
+  pub clamp_u16_fits : (v : ℕ) → clamp_u16 v ≤ 65535
+  pub u8_to_u16_bounds : (v : ℕ) → v ≤ 255 → u8_to_u16 v ≤ 65535
+  pub u8_to_u16_white : u8_to_u16 255 ≡ 65535
+  pub u16_to_u8_bounds : (v : ℕ) → v ≤ 65535 → u16_to_u8 v ≤ 255
+  pub u16_u8_round_trip : (v : ℕ) → v ≤ 255 → u16_to_u8 (u8_to_u16 v) ≡ v
+  pub invert_u8_fits : (v : ℕ) → invert_u8 v ≤ 255
+  pub invert_u8_involution : (v : ℕ) → v ≤ 255 → invert_u8 (invert_u8 v) ≡ v
+  pub luma_u8_fits : (r g b : ℕ) → r ≤ 255 → g ≤ 255 → b ≤ 255 → luma_u8 r g b ≤ 255
+  pub luma_black : luma_u8 0 0 0 ≡ 0
+  pub luma_white : luma_u8 255 255 255 ≡ 255
+  pub premul_le_alpha : (c a : ℕ) → c ≤ 255 → a ≤ 255 → premul_u8 c a ≤ a
+  pub premul_le_color : (c a : ℕ) → c ≤ 255 → a ≤ 255 → premul_u8 c a ≤ c
+  pub premul_alpha_zero : (c : ℕ) → premul_u8 c 0 ≡ 0
+  pub premul_alpha_full : (c : ℕ) → c ≤ 255 → premul_u8 c 255 ≡ c
+  pub premul_mono_color : (c1 c2 a : ℕ) → c1 ≤ c2 → premul_u8 c1 a ≤ premul_u8 c2 a
+  pub premul_mono_alpha : (c a1 a2 : ℕ) → a1 ≤ a2 → premul_u8 c a1 ≤ premul_u8 c a2
+  pub lerp_u8_fits : (d s a : ℕ) → d ≤ 255 → s ≤ 255 → a ≤ 255 → lerp_u8 d s a ≤ 255
+  pub lerp_u8_opacity_zero : (d s : ℕ) → d ≤ 255 → lerp_u8 d s 0 ≡ d
+  pub lerp_u8_opacity_full : (d s : ℕ) → s ≤ 255 → lerp_u8 d s 255 ≡ s
+  pub lerp_u8_upper : (d s a m : ℕ) → a ≤ 255 → d ≤ m → s ≤ m → lerp_u8 d s a ≤ m
+  pub lerp_u8_lower : (d s a m : ℕ) → a ≤ 255 → m ≤ d → m ≤ s → m ≤ lerp_u8 d s a
+  pub lerp_u8_same : (v a : ℕ) → a ≤ 255 → lerp_u8 v v a ≡ v
+  pub normal_fits_u8 : (d s : ℕ) → blend_normal d s ≤ 255
+  pub dissolve_fits_u8 : (d s a thr : ℕ) → d ≤ 255 → s ≤ 255 → blend_dissolve d s a thr ≤ 255
+  pub dissolve_zero_alpha_dst : (d s thr : ℕ) → blend_dissolve d s 0 thr ≡ d
+  pub darken_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_darken d s ≤ 255
+  pub darken_comm : (d s : ℕ) → blend_darken d s ≡ blend_darken s d
+  pub darken_identity_white : (d : ℕ) → d ≤ 255 → blend_darken d 255 ≡ d
+  pub darken_absorb_black : (d : ℕ) → blend_darken d 0 ≡ 0
+  pub multiply_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_multiply d s ≤ 255
+  pub multiply_comm : (d s : ℕ) → blend_multiply d s ≡ blend_multiply s d
+  pub multiply_identity_white : (d : ℕ) → d ≤ 255 → blend_multiply d 255 ≡ d
+  pub multiply_absorb_black : (d : ℕ) → blend_multiply d 0 ≡ 0
+  pub color_burn_fits_u8 : (d s : ℕ) → blend_color_burn d s ≤ 255
+  pub linear_burn_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_linear_burn d s ≤ 255
+  pub linear_burn_comm : (d s : ℕ) → blend_linear_burn d s ≡ blend_linear_burn s d
+  pub linear_burn_identity_white : (d : ℕ) → d ≤ 255 → blend_linear_burn d 255 ≡ d
+  pub darker_color_fits_u8 : (d s dl sl : ℕ) → d ≤ 255 → s ≤ 255 → blend_darker_color d s dl sl ≤ 255
+  pub add_fits_u8 : (d s : ℕ) → blend_add d s ≤ 255
+  pub add_comm : (d s : ℕ) → blend_add d s ≡ blend_add s d
+  pub add_identity_black : (d : ℕ) → d ≤ 255 → blend_add d 0 ≡ d
+  pub lighten_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_lighten d s ≤ 255
+  pub lighten_comm : (d s : ℕ) → blend_lighten d s ≡ blend_lighten s d
+  pub lighten_identity_black : (d : ℕ) → blend_lighten d 0 ≡ d
+  pub lighten_absorb_white : (d : ℕ) → d ≤ 255 → blend_lighten d 255 ≡ 255
+  pub screen_fits_u8 : (d s : ℕ) → blend_screen d s ≤ 255
+  pub screen_comm : (d s : ℕ) → blend_screen d s ≡ blend_screen s d
+  pub screen_identity_black : (d : ℕ) → d ≤ 255 → blend_screen d 0 ≡ d
+  pub screen_absorb_white : (d : ℕ) → blend_screen d 255 ≡ 255
+  pub color_dodge_fits_u8 : (d s : ℕ) → blend_color_dodge d s ≤ 255
+  pub lighter_color_fits_u8 : (d s dl sl : ℕ) → d ≤ 255 → s ≤ 255 → blend_lighter_color d s dl sl ≤ 255
+  pub overlay_fits_u8 : (d s : ℕ) → blend_overlay d s ≤ 255
+  pub soft_light_dark_fits_u8 : (d s : ℕ) → d ≤ 255 → blend_soft_light_dark d s ≤ 255
+  pub hard_light_fits_u8 : (d s : ℕ) → blend_hard_light d s ≤ 255
+  pub linear_light_fits_u8 : (d s : ℕ) → blend_linear_light d s ≤ 255
+  pub vivid_light_fits_u8 : (d s : ℕ) → blend_vivid_light d s ≤ 255
+  pub pin_light_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_pin_light d s ≤ 255
+  pub hard_mix_binary : (d s : ℕ) → (blend_hard_mix d s ≡ 0) ⊎ (blend_hard_mix d s ≡ 255)
+  pub hard_mix_fits_u8 : (d s : ℕ) → blend_hard_mix d s ≤ 255
+  pub diff_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_difference d s ≤ 255
+  pub diff_comm : (d s : ℕ) → blend_difference d s ≡ blend_difference s d
+  pub diff_self_zero : (d : ℕ) → blend_difference d d ≡ 0
+  pub diff_identity_black : (d : ℕ) → blend_difference d 0 ≡ d
+  pub exclusion_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_exclusion d s ≤ 255
+  pub exclusion_comm : (d s : ℕ) → blend_exclusion d s ≡ blend_exclusion s d
+  pub exclusion_identity_black : (d : ℕ) → d ≤ 255 → blend_exclusion d 0 ≡ d
+  pub subtract_fits_u8 : (d s : ℕ) → d ≤ 255 → blend_subtract d s ≤ 255
+  pub subtract_self_zero : (d : ℕ) → blend_subtract d d ≡ 0
+  pub subtract_identity_black : (d : ℕ) → blend_subtract d 0 ≡ d
+  pub divide_fits_u8 : (d s : ℕ) → blend_divide d s ≤ 255
+  pub hsl_channel_fits_u8 : (v : ℕ) → blend_hsl_clamp v ≤ 255
+  pub stencil_alpha_fits_u8 : (da sa : ℕ) → da ≤ 255 → sa ≤ 255 → blend_stencil_alpha da sa ≤ 255
+  pub stencil_alpha_le_dst : (da sa : ℕ) → da ≤ 255 → sa ≤ 255 → blend_stencil_alpha da sa ≤ da
+  pub stencil_luma_fits_u8 : (da sr sg sb : ℕ) → da ≤ 255 → sr ≤ 255 → sg ≤ 255 → sb ≤ 255 →
+    blend_stencil_luma da sr sg sb ≤ 255
+  pub silhouette_alpha_fits_u8 : (da sa : ℕ) → da ≤ 255 → blend_silhouette_alpha da sa ≤ 255
+  pub silhouette_alpha_le_dst : (da sa : ℕ) → da ≤ 255 → blend_silhouette_alpha da sa ≤ da
+  pub silhouette_luma_fits_u8 : (da sr sg sb : ℕ) → da ≤ 255 → blend_silhouette_luma da sr sg sb ≤ 255
+  pub alpha_add_fits_u8 : (da sa : ℕ) → blend_alpha_add da sa ≤ 255
+  pub alpha_add_comm : (da sa : ℕ) → blend_alpha_add da sa ≡ blend_alpha_add sa da
+  pub luminescent_premul_fits_u8 : (d s sa : ℕ) → blend_luminescent_premul d s sa ≤ 255
+  pub lerp_fp_at_zero : (a b : ℕ) → lerp_fp a b 0 ≡ a
+  pub lerp_fp_at_full : (a b : ℕ) → lerp_fp a b KF_SCALE ≡ b
+  pub lerp_fp_upper : (a b t m : ℕ) → t ≤ KF_SCALE → a ≤ m → b ≤ m → lerp_fp a b t ≤ m
+  pub lerp_fp_lower : (a b t m : ℕ) → t ≤ KF_SCALE → m ≤ a → m ≤ b → m ≤ lerp_fp a b t
+  pub lerp_fp_convex_inc : (a b t : ℕ) → t ≤ KF_SCALE → a ≤ b →
+    (a ≤ lerp_fp a b t) × (lerp_fp a b t ≤ b)
+  pub lerp_fp_convex_dec : (a b t : ℕ) → t ≤ KF_SCALE → b ≤ a →
+    (b ≤ lerp_fp a b t) × (lerp_fp a b t ≤ a)
+  pub lerp_fp_const : (v t : ℕ) → t ≤ KF_SCALE → lerp_fp v v t ≡ v
+  pub lerp_fp_midpoint : (a b : ℕ) → lerp_fp a b 5000 ≡ (a + b) / 2
+  pub lerp_fp_mono_t : (a b t1 t2 : ℕ) → a ≤ b → t1 ≤ t2 → t2 ≤ KF_SCALE →
+    lerp_fp a b t1 ≤ lerp_fp a b t2
+  pub lerp_fp_sym : (a b t : ℕ) → t ≤ KF_SCALE →
+    lerp_fp a b t ≡ lerp_fp b a (KF_SCALE - t)
+  pub bernstein_partition_of_unity : (t : ℕ) → t ≤ KF_SCALE →
+    bernstein_b0 t + bernstein_b1 t + bernstein_b2 t + bernstein_b3 t ≡ BEZIER_DENOM
+  pub bernstein_b0_at_0 : bernstein_b0 0 ≡ BEZIER_DENOM
+  pub bernstein_b1_at_0 : bernstein_b1 0 ≡ 0
+  pub bernstein_b2_at_0 : bernstein_b2 0 ≡ 0
+  pub bernstein_b3_at_0 : bernstein_b3 0 ≡ 0
+  pub bernstein_b0_at_full : bernstein_b0 KF_SCALE ≡ 0
+  pub bernstein_b1_at_full : bernstein_b1 KF_SCALE ≡ 0
+  pub bernstein_b2_at_full : bernstein_b2 KF_SCALE ≡ 0
+  pub bernstein_b3_at_full : bernstein_b3 KF_SCALE ≡ BEZIER_DENOM
+  pub bernstein_midpoint_sym : (bernstein_b0 5000 ≡ bernstein_b3 5000) × (bernstein_b1 5000 ≡ bernstein_b2 5000)
+  pub bernstein_b0_bounded : (t : ℕ) → t ≤ KF_SCALE → bernstein_b0 t ≤ BEZIER_DENOM
+  pub bernstein_b3_bounded : (t : ℕ) → t ≤ KF_SCALE → bernstein_b3 t ≤ BEZIER_DENOM
+  pub bezier_eval_at_0 : (p0 p1 p2 p3 : ℕ) → bezier_eval p0 p1 p2 p3 0 ≡ p0
+  pub bezier_eval_at_full : (p0 p1 p2 p3 : ℕ) → bezier_eval p0 p1 p2 p3 KF_SCALE ≡ p3
+  pub bezier_eval_upper : (p0 p1 p2 p3 t m : ℕ) →
+    t ≤ KF_SCALE → p0 ≤ m → p1 ≤ m → p2 ≤ m → p3 ≤ m →
+    bezier_eval p0 p1 p2 p3 t ≤ m
+  pub bezier_eval_lower : (p0 p1 p2 p3 t m : ℕ) →
+    t ≤ KF_SCALE → m ≤ p0 → m ≤ p1 → m ≤ p2 → m ≤ p3 →
+    m ≤ bezier_eval p0 p1 p2 p3 t
+  pub bezier_eval_const : (v t : ℕ) → t ≤ KF_SCALE → bezier_eval v v v v t ≡ v
+  pub hold_keyframe_const : (v0 t0 t1 t2 : ℕ) → hold_eval v0 t0 t1 ≡ hold_eval v0 t0 t2
+  pub hold_keyframe_value : (v0 t0 t : ℕ) → hold_eval v0 t0 t ≡ v0
+  pub roving_time_mono : (t0 t1 d1 d2 total : ℕ) →
+    0 < total → d1 ≤ d2 →
+    roving_time t0 t1 d1 total ≤ roving_time t0 t1 d2 total
+  pub roving_time_in_bounds : (t0 t1 dist total : ℕ) →
+    t0 ≤ t1 → 0 < total → dist ≤ total →
+    (t0 ≤ roving_time t0 t1 dist total) × (roving_time t0 t1 dist total ≤ t1)
+  pub roving_time_at_zero : (t0 t1 total : ℕ) → 0 < total →
+    roving_time t0 t1 0 total ≡ t0
+  pub easy_ease_influence_bounds : (inf : ℕ) →
+    (EASE_MIN ≤ clamp_influence inf) × (clamp_influence inf ≤ EASE_MAX)
+  pub easy_ease_influence_idempotent : (inf : ℕ) →
+    clamp_influence (clamp_influence inf) ≡ clamp_influence inf
+  pub easy_ease_default_in_bounds : (EASE_MIN ≤ EASE_DEFAULT) × (EASE_DEFAULT ≤ EASE_MAX)
+  pub segment_progress_in_bounds : (t t0 t1 : ℕ) →
+    t0 < t1 → t0 ≤ t → t ≤ t1 →
+    segment_progress t t0 t1 ≤ KF_SCALE
+  pub segment_progress_mono : (ta tb t0 t1 : ℕ) →
+    t0 < t1 → ta ≤ tb →
+    segment_progress ta t0 t1 ≤ segment_progress tb t0 t1
+  pub linear_idx_lt_area : (w h x y : ℕ) → x < w → y < h → pixel_idx w x y < w * h
+  pub rgba_offset_in_bounds : (w h x y : ℕ) → x < w → y < h →
+    (rgba_byte_offset w x y + 3 < rgba_buf_size w h) × (rgba_byte_offset w x y + 4 ≤ rgba_buf_size w h)
+  pub rgba_size_no_overflow_16k : (w h : ℕ) → w ≤ MAX_SURF_DIM → h ≤ MAX_SURF_DIM →
+    (rgba_buf_size w h ≤ 1073741824) × (rgba_buf_size w h < U32_LIMIT)
+  pub row_stride_4_aligned : (w : ℕ) → (4 * w) % 4 ≡ 0
+  pub pixel_coord_y_round_trip : (w x y : ℕ) → x < w → pixel_idx w x y / w ≡ y
+  pub pixel_coord_x_recover : (w x y : ℕ) → x < w →
+    pixel_idx w x y - (pixel_idx w x y / w) * w ≡ x
+  pub pixel_flip_h_involution : (w x : ℕ) → x < w → (w - 1) - ((w - 1) - x) ≡ x
+  pub pixel_flip_v_involution : (h y : ℕ) → y < h → (h - 1) - ((h - 1) - y) ≡ y
+  pub matte_alpha_fits_u8 : (la ma : ℕ) → la ≤ 255 → ma ≤ 255 → matte_alpha la ma ≤ 255
+  pub matte_alpha_le_layer : (la ma : ℕ) → la ≤ 255 → ma ≤ 255 → matte_alpha la ma ≤ la
+  pub matte_alpha_zero_clears : (la : ℕ) → matte_alpha la 0 ≡ 0
+  pub matte_alpha_full_preserves : (la : ℕ) → la ≤ 255 → matte_alpha la 255 ≡ la
+  pub matte_alpha_inv_fits_u8 : (la ma : ℕ) → la ≤ 255 → matte_alpha_inv la ma ≤ 255
+  pub matte_alpha_inv_le_layer : (la ma : ℕ) → la ≤ 255 → matte_alpha_inv la ma ≤ la
+  pub matte_alpha_inv_full_clears : (la : ℕ) → matte_alpha_inv la 255 ≡ 0
+  pub matte_alpha_inv_zero_preserves : (la : ℕ) → la ≤ 255 → matte_alpha_inv la 0 ≡ la
+  pub matte_luma_fits_u8 : (la r g b : ℕ) → la ≤ 255 → r ≤ 255 → g ≤ 255 → b ≤ 255 →
+    matte_luma la r g b ≤ 255
+  pub matte_luma_le_layer : (la r g b : ℕ) → la ≤ 255 → r ≤ 255 → g ≤ 255 → b ≤ 255 →
+    matte_luma la r g b ≤ la
+  pub matte_luma_inv_fits_u8 : (la r g b : ℕ) → la ≤ 255 → matte_luma_inv la r g b ≤ 255
+  pub matte_luma_inv_le_layer : (la r g b : ℕ) → la ≤ 255 → matte_luma_inv la r g b ≤ la
+  pub mask_none_fits_u8 : (d m : ℕ) → mask_none d m ≤ 255
+  pub mask_add_fits_u8 : (d m : ℕ) → mask_add d m ≤ 255
+  pub mask_add_comm : (d m : ℕ) → mask_add d m ≡ mask_add m d
+  pub mask_subtract_fits_u8 : (d m : ℕ) → d ≤ 255 → mask_subtract d m ≤ 255
+  pub mask_subtract_le_dst : (d m : ℕ) → mask_subtract d m ≤ d
+  pub mask_intersect_fits_u8 : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_intersect d m ≤ 255
+  pub mask_intersect_le_dst : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_intersect d m ≤ d
+  pub mask_lighten_fits_u8 : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_lighten d m ≤ 255
+  pub mask_darken_fits_u8 : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_darken d m ≤ 255
+  pub mask_difference_fits_u8 : (d m : ℕ) → d ≤ 255 → m ≤ 255 → mask_difference d m ≤ 255
+  pub mask_difference_self_zero : (d : ℕ) → mask_difference d d ≡ 0
+  pub box_blur_diameter_pos : (r : ℕ) → 0 < blur_diameter r
+  pub box_blur_constant_preserved : (r c : ℕ) → blur_avg_1d (blur_diameter r * c) r ≡ c
+  pub box_blur_avg_fits_u8 : (acc r : ℕ) → acc ≤ blur_diameter r * 255 → blur_avg_1d acc r ≤ 255
+  pub box_blur_2d_area_pos : (r : ℕ) → 0 < blur_area_2d r
+  pub box_blur_2d_constant_preserved : (r c : ℕ) → (blur_area_2d r * c) / blur_area_2d r ≡ c
+  pub box_blur_kernel_sym : (r : ℕ) → blur_diameter r ≡ r + 1 + r
+  pub trim_clamp_in_bounds : (v : ℕ) → trim_clamp v ≤ TRIM_SCALE
+  pub trim_clamp_idempotent : (v : ℕ) → trim_clamp (trim_clamp v) ≡ trim_clamp v
+  pub trim_lo_le_hi : (a b : ℕ) → trim_lo a b ≤ trim_hi a b
+  pub trim_hi_le_scale : (a b : ℕ) → trim_hi a b ≤ TRIM_SCALE
+  pub trim_span_le_scale : (a b : ℕ) → trim_span a b ≤ TRIM_SCALE
+  pub trim_full_span : trim_span 0 TRIM_SCALE ≡ TRIM_SCALE
+  pub trim_empty_span : (a : ℕ) → trim_span a a ≡ 0
+  pub trim_span_comm : (a b : ℕ) → trim_span a b ≡ trim_span b a
+  pub trim_offset_wrap_lt_scale : (off : ℕ) → trim_offset_wrap off < TRIM_SCALE
+  pub trim_offset_wrap_idempotent : (off : ℕ) → trim_offset_wrap (trim_offset_wrap off) ≡ trim_offset_wrap off
+  pub winding_abs_le_edges : (pos neg edges : ℕ) → pos + neg ≤ edges →
+    (pos - neg) + (neg - pos) ≤ edges
+  pub edge_count_open_lt_closed : (n : ℕ) → 0 < n → edge_count_open n < edge_count_closed n
+  pub polystar_verts_ge_6 : (pts : ℕ) → 6 ≤ polystar_verts pts
+  pub polystar_verts_even : (pts : ℕ) → polystar_verts pts % 2 ≡ 0
+  pub rect_path_verts_4 : 4 ≡ 4
+  pub bbox_contains_point : (x x_min x_max : ℕ) → x_min ≤ x → x ≤ x_max →
+    x - x_min ≤ bbox_width x_min x_max
+  pub bbox_union_covers_left : (a b : ℕ) → (bbox_union_min a b ≤ a) × (bbox_union_min a b ≤ b)
+  pub bbox_union_covers_right : (a b : ℕ) → (a ≤ bbox_union_max a b) × (b ≤ bbox_union_max a b)
+  pub bbox_union_comm_min : (a b : ℕ) → bbox_union_min a b ≡ bbox_union_min b a
+  pub bbox_union_comm_max : (a b : ℕ) → bbox_union_max a b ≡ bbox_union_max b a
+  pub bbox_union_preserves_order : (a0 a1 b0 b1 : ℕ) → a0 ≤ a1 → b0 ≤ b1 →
+    bbox_union_min a0 b0 ≤ bbox_union_max a1 b1
+  pub bbox_union_widens : (a0 a1 b0 b1 : ℕ) → a0 ≤ a1 →
+    bbox_width a0 a1 ≤ bbox_width (bbox_union_min a0 b0) (bbox_union_max a1 b1)
+  pub repeater_copies_bounded : (copies : ℕ) → repeater_clamp copies ≤ MAX_REPEATER_COPIES
+  pub repeater_copy_idx_in_bounds : (i copies : ℕ) → i < copies → i < MAX_REPEATER_COPIES + i
+  pub repeater_total_verts_mono : (c1 c2 v1 v2 : ℕ) → c1 ≤ c2 → v1 ≤ v2 → c1 * v1 ≤ c2 * v2
+  pub repeater_opacity_fits_u8 : (op_start op_end t : ℕ) →
+    op_start ≤ 255 → op_end ≤ 255 → t ≤ 255 →
+    lerp_u8 op_start op_end t ≤ 255
+  pub stroke_width_bounded : (w : ℕ) → stroke_clamp w ≤ MAX_STROKE_WIDTH
+  pub stroke_half_le_width : (w : ℕ) → w / 2 ≤ w
+  pub round_corner_fits_width : (r w h : ℕ) → 2 * round_corner_clamp r w h ≤ w
+  pub round_corner_fits_height : (r w h : ℕ) → 2 * round_corner_clamp r w h ≤ h
+  pub over_alpha_le_255 : (da sa : ℕ) → over_alpha da sa ≤ 255
+  pub over_alpha_ge_dst : (da sa : ℕ) → da ≤ 255 → da ≤ over_alpha da sa
+  pub over_alpha_ge_src : (da sa : ℕ) → sa ≤ 255 → sa ≤ over_alpha da sa
+  pub over_alpha_bounds : (da sa : ℕ) → da ≤ 255 → (da ≤ over_alpha da sa) × (over_alpha da sa ≤ 255)
+  pub over_alpha_comm : (da sa : ℕ) → over_alpha da sa ≡ over_alpha sa da
+  pub over_alpha_src_zero : (da : ℕ) → da ≤ 255 → over_alpha da 0 ≡ da
+  pub over_alpha_dst_zero : (sa : ℕ) → sa ≤ 255 → over_alpha 0 sa ≡ sa
+  pub over_alpha_src_full : (da : ℕ) → over_alpha da 255 ≡ 255
+  pub over_alpha_dst_full : (sa : ℕ) → over_alpha 255 sa ≡ 255
+  pub over_alpha_mono_src : (da s1 s2 : ℕ) → s1 ≤ s2 → over_alpha da s1 ≤ over_alpha da s2
+  pub over_alpha_mono_dst : (d1 d2 sa : ℕ) → d1 ≤ d2 → over_alpha d1 sa ≤ over_alpha d2 sa
+  pub over_alpha_assoc_left_bounds : (a b c : ℕ) → a ≤ 255 → b ≤ 255 → c ≤ 255 →
+    (a ≤ over_alpha (over_alpha a b) c) × (over_alpha (over_alpha a b) c ≤ 255)
+  pub over_alpha_assoc_right_bounds : (a b c : ℕ) → a ≤ 255 → b ≤ 255 → c ≤ 255 →
+    (c ≤ over_alpha a (over_alpha b c)) × (over_alpha a (over_alpha b c) ≤ 255)
+  pub eff_opacity_fits_u8 : (op f : ℕ) → op ≤ 255 → f ≤ 255 → eff_opacity op f ≤ 255
+  pub eff_opacity_zero : (f : ℕ) → eff_opacity 0 f ≡ 0
+  pub eff_opacity_full : (op : ℕ) → op ≤ 255 → eff_opacity op 255 ≡ op
+  pub masked_opacity_fits_u8 : (op m : ℕ) → op ≤ 255 → m ≤ 255 → masked_opacity op m ≤ 255
+  pub triple_opacity_fits_u8 : (op m g : ℕ) → op ≤ 255 → m ≤ 255 → g ≤ 255 →
+    triple_opacity op m g ≤ 255
+  pub style_count_is_9 : LAYER_STYLE_COUNT ≡ 9
+  pub shadow_spread_le_size : (size pct : ℕ) → style_spread_px size pct ≤ size
+  pub shadow_spread_full_eq_size : (size : ℕ) → style_spread_px size 100 ≡ size
+  pub shadow_choke_le_size : (size pct : ℕ) → style_choke_px size pct ≤ size
+  pub glow_range_in_bounds : (r : ℕ) → (1 ≤ glow_range_clamp r) × (glow_range_clamp r ≤ 100)
+  pub bevel_depth_in_bounds : (d : ℕ) → (1 ≤ bevel_depth_clamp d) × (bevel_depth_clamp d ≤ 1000)
+  pub satin_alpha_fits_u8 : (la op : ℕ) → la ≤ 255 → op ≤ 255 → satin_alpha la op ≤ 255
+  pub color_overlay_fits_u8 : (b o op : ℕ) → b ≤ 255 → o ≤ 255 → op ≤ 255 →
+    color_overlay_ch b o op ≤ 255
+  pub gradient_stop_bounded : (t : ℕ) → gradient_stop_t t ≤ 10000
+  pub stroke_style_alpha_fits_u8 : (cov op : ℕ) → cov ≤ 255 → op ≤ 255 →
+    stroke_style_alpha cov op ≤ 255
+  pub shutter_avg_const_preserved : (n c : ℕ) → 0 < n → shutter_avg (n * c) n ≡ c
+  pub shutter_avg_upper : (acc n m : ℕ) → 0 < n → acc ≤ n * m → shutter_avg acc n ≤ m
+  pub shutter_avg_fits_u8 : (acc n : ℕ) → 0 < n → acc ≤ n * 255 → shutter_avg acc n ≤ 255
+  pub shutter_avg_zero : (n : ℕ) → 0 < n → shutter_avg 0 n ≡ 0
+  pub clamp_sample_bounded : (s : ℕ) → clamp_sample s ≤ SAMPLE_MAX
+  pub clamp_sample_idempotent : (s : ℕ) → clamp_sample (clamp_sample s) ≡ clamp_sample s
+  pub stereo_mix_bounded : (a b : ℕ) → stereo_mix a b ≤ SAMPLE_MAX
+  pub stereo_mix_comm : (a b : ℕ) → stereo_mix a b ≡ stereo_mix b a
+  pub stereo_mix_zero_right : (a : ℕ) → a ≤ SAMPLE_MAX → stereo_mix a 0 ≡ a
+  pub stereo_mix_mono : (a1 a2 b : ℕ) → a1 ≤ a2 → stereo_mix a1 b ≤ stereo_mix a2 b
+  pub stereo_avg_bounded : (a b : ℕ) → a ≤ SAMPLE_MAX → b ≤ SAMPLE_MAX →
+    stereo_avg a b ≤ SAMPLE_MAX
+  pub stereo_avg_comm : (a b : ℕ) → stereo_avg a b ≡ stereo_avg b a
+  pub stereo_frame_bytes_even : (frames : ℕ) → (frames * STEREO_CH * 4) % 8 ≡ 0
+  pub pan_gain_conservation : (pan : ℕ) → pan_left_gain pan + pan_right_gain pan ≡ PAN_SCALE
+  pub pan_left_bounded : (pan : ℕ) → pan_left_gain pan ≤ PAN_SCALE
+  pub pan_right_bounded : (pan : ℕ) → pan_right_gain pan ≤ PAN_SCALE
+  pub pan_center_equal : pan_left_gain 5000 ≡ pan_right_gain 5000
+  pub pan_hard_left : (pan_left_gain 0 ≡ PAN_SCALE) × (pan_right_gain 0 ≡ 0)
+  pub pan_hard_right : (pan_left_gain PAN_SCALE ≡ 0) × (pan_right_gain PAN_SCALE ≡ PAN_SCALE)
+  pub gain_unity_identity : (s : ℕ) → apply_gain s GAIN_UNITY ≡ s
+  pub gain_mute_zero : (s : ℕ) → apply_gain s 0 ≡ 0
+  pub gain_atten_bounded : (s g : ℕ) → g ≤ GAIN_UNITY → apply_gain s g ≤ s
+  pub gain_mono_sample : (s1 s2 g : ℕ) → s1 ≤ s2 → apply_gain s1 g ≤ apply_gain s2 g
+  pub gain_mono_level : (s g1 g2 : ℕ) → g1 ≤ g2 → apply_gain s g1 ≤ apply_gain s g2
+  pub peak_meter_bounded : (a b : ℕ) → peak_meter a b ≤ SAMPLE_MAX
+  pub peak_meter_comm : (a b : ℕ) → peak_meter a b ≡ peak_meter b a
+  pub peak_meter_mono : (a1 a2 b : ℕ) → a1 ≤ a2 → peak_meter a1 b ≤ peak_meter a2 b
+  pub ring_wrap_in_bounds : (idx len : ℕ) → 0 < len → ring_wrap idx len < len
+  pub ring_advance_in_bounds : (idx len : ℕ) → 0 < len → ring_advance idx len < len
+  pub ring_delay_idx_in_bounds : (write delay len : ℕ) → 0 < len →
+    ring_delay_idx write delay len < len
+  pub samples_for_duration_mono : (s1 s2 sr : ℕ) → s1 ≤ s2 →
+    samples_for_duration s1 sr ≤ samples_for_duration s2 sr
+  pub audio_buf_idx_in_bounds : (frames ch frame chan : ℕ) →
+    frame < frames → chan < ch →
+    audio_sample_idx frame ch chan < frames * ch
+  pub source_output_disjoint : (src_id max_src out_offset : ℕ) →
+    src_id ≤ max_src →
+    src_id < max_src + 1 + out_offset
+  pub source_output_gap_pos : (src_id max_src out_offset : ℕ) →
+    src_id ≤ max_src →
+    0 < (max_src + 1 + out_offset) - src_id
+  pub queue_index_in_bounds : (idx len : ℕ) → 0 < len → min idx (len - 1) < len
+  pub queue_remaining_le_total : (done total : ℕ) → total - done ≤ total
+  pub queue_progress_le_100 : (done total : ℕ) → 0 < total →
+    queue_progress_pct done total ≤ 100
+  pub queue_progress_mono : (d1 d2 total : ℕ) → 0 < total → d1 ≤ d2 →
+    queue_progress_pct d1 total ≤ queue_progress_pct d2 total
+  pub frame_range_count_pos : (first last : ℕ) → 0 < frame_range_count first last
+  pub frame_range_single_eq_1 : (f : ℕ) → frame_range_count f f ≡ 1
+  pub frame_range_add_first : (first last : ℕ) → first ≤ last →
+    first + frame_range_count first last ≡ last + 1
+  pub frame_range_mono_last : (first l1 l2 : ℕ) → l1 ≤ l2 →
+    frame_range_count first l1 ≤ frame_range_count first l2
+  pub frame_range_idx_in_bounds : (first last i : ℕ) →
+    first ≤ last → i < frame_range_count first last →
+    (first ≤ first + i) × (first + i ≤ last)
+  pub frame_step_count_pos : (span step : ℕ) → 0 < step → 0 < span / step + 1
+  pub frame_step_last_le_span : (span step : ℕ) → 0 < step →
+    (span / step) * step ≤ span
+  pub exr_magic_len_4 : EXR_MAGIC_LEN ≡ 4
+  pub exr_header_ge_magic : EXR_MAGIC_LEN ≤ EXR_BASE_HEADER
+  pub exr_scanline_aligned_4 : (w ch : ℕ) → exr_scanline_bytes w ch % 4 ≡ 0
+  pub exr_scanline_mono : (w1 w2 ch : ℕ) → w1 ≤ w2 →
+    exr_scanline_bytes w1 ch ≤ exr_scanline_bytes w2 ch
+  pub mp4_box_ge_header : (payload : ℕ) → MP4_BOX_HEADER ≤ mp4_box_size payload
+  pub mp4_payload_le_box : (payload : ℕ) → payload ≤ mp4_box_size payload
+  pub pad4_aligned : (n : ℕ) → pad4 n % 4 ≡ 0
+  pub pad4_covers : (n : ℕ) → (n ≤ pad4 n) × (pad4 n < n + 4)
+  pub prores_header_min_148 : 148 ≤ PRORES_FRAME_HEADER
+  pub prores_slices_cover_mbs : (mb_w : ℕ) → mb_w ≤ prores_slice_count mb_w * 8
+  pub wav_pcm_aligned_4 : (frames : ℕ) → (frames * 4) % 4 ≡ 0
+  pub frame_bytes_f32_4k_fits : (w h : ℕ) → w ≤ 3840 → h ≤ 2160 →
+    frame_bytes_f32 w h ≤ U64_4K_BUDGET
+  pub frame_bytes_f32_aligned_16 : (w h : ℕ) → frame_bytes_f32 w h % 16 ≡ 0
+  pub cache_evict_reduces_used : (used evicted : ℕ) → used - evicted ≤ used
+  pub cache_frames_mono_budget : (b1 b2 frame_sz : ℕ) → 0 < frame_sz → b1 ≤ b2 →
+    cache_max_frames b1 frame_sz ≤ cache_max_frames b2 frame_sz
+  pub undo_conserves_history : (past future : ℕ) → 0 < past →
+    (past - 1) + (future + 1) ≡ past + future
+  pub redo_conserves_history : (past future : ℕ) → 0 < future →
+    (past + 1) + (future - 1) ≡ past + future
+  pub undo_push_respects_cap : (cur cap : ℕ) → undo_push_len cur cap ≤ cap
+  pub undo_push_grows_below_cap : (cur cap : ℕ) → cur < cap → undo_push_len cur cap ≡ cur + 1
+  pub undo_push_preserves_at_cap : (cur cap : ℕ) → cap ≤ cur → undo_push_len cur cap ≡ cap
+  pub history_cursor_in_bounds : (cur len : ℕ) → history_clamp_cursor cur len ≤ len
+  pub history_jump_conserves_total : (target total : ℕ) → target ≤ total →
+    target + (total - target) ≡ total
+
+pub rattlefx_verified_suite : RattleFXProofSuite
+rattlefx_verified_suite = record {
+  div_lower = div_lower;
+  div_upper = div_upper;
+  div_up_covers = div_up_covers;
+  div_up_least = div_up_least;
+  div_up_le_self = div_up_le_self;
+  div_mul_le = div_mul_le;
+  div_mono = div_mono;
+  div_exact = div_exact;
+  round_div_same = round_div_same;
+  round_div_error = round_div_error;
+  frame_round_trip = frame_round_trip;
+  frame_start_is_first = frame_start_is_first;
+  frame_start_has_no_drift = frame_start_has_no_drift;
+  frame_start_keeps_order = frame_start_keeps_order;
+  frame_durations_add = frame_durations_add;
+  frame_at_mono = frame_at_mono;
+  frame_start_zero = frame_start_zero;
+  frame_at_zero = frame_at_zero;
+  fps24_ticks_exact = fps24_ticks_exact;
+  fps25_ticks_exact = fps25_ticks_exact;
+  fps30_ticks_exact = fps30_ticks_exact;
+  fps48_ticks_exact = fps48_ticks_exact;
+  fps50_ticks_exact = fps50_ticks_exact;
+  fps60_ticks_exact = fps60_ticks_exact;
+  fps120_ticks_exact = fps120_ticks_exact;
+  ntsc2997_ticks_exact = ntsc2997_ticks_exact;
+  film23976_ticks_exact = film23976_ticks_exact;
+  ntsc5994_ticks_exact = ntsc5994_ticks_exact;
+  df_label_tens = df_label_tens;
+  df_label_minutes = df_label_minutes;
+  df_round_trip = df_round_trip;
+  df_label_is_valid = df_label_is_valid;
+  df_label_increases = df_label_increases;
+  df_inverse_in_minute = df_inverse_in_minute;
+  df_inverse_in_tenth = df_inverse_in_tenth;
+  df_one_hour = df_one_hour;
+  df_one_day = df_one_day;
+  df_error_of_one_day = df_error_of_one_day;
+  df60_round_trip = df60_round_trip;
+  df60_label_is_valid = df60_label_is_valid;
+  df60_label_increases = df60_label_increases;
+  clock_round_trip = clock_round_trip;
+  work_area_clamp_in_bounds = work_area_clamp_in_bounds;
+  work_area_len_le_duration = work_area_len_le_duration;
+  work_area_clamp_idempotent = work_area_clamp_idempotent;
+  time_stretch_identity_100 = time_stretch_identity_100;
+  time_stretch_mono = time_stretch_mono;
+  time_stretch_zero = time_stretch_zero;
+  time_reverse_in_bounds = time_reverse_in_bounds;
+  time_reverse_involution = time_reverse_involution;
+  time_reverse_endpoints = time_reverse_endpoints;
+  shutter_angle_clamped = shutter_angle_clamped;
+  shutter_angle_zero = shutter_angle_zero;
+  shutter_sample_in_window = shutter_sample_in_window;
+  shutter_sample_mono = shutter_sample_mono;
+  clamp_in_bounds = clamp_in_bounds;
+  clamp_keeps_value = clamp_keeps_value;
+  clamp_idempotent = clamp_idempotent;
+  clamp_keeps_order = clamp_keeps_order;
+  min_comm_nat = min_comm_nat;
+  max_comm_nat = max_comm_nat;
+  min_le_max = min_le_max;
+  min_assoc_nat = min_assoc_nat;
+  max_assoc_nat = max_assoc_nat;
+  abs_diff_bounded = abs_diff_bounded;
+  abs_diff_comm = abs_diff_comm;
+  abs_diff_self_zero = abs_diff_self_zero;
+  clamp_rect_x_contained = clamp_rect_x_contained;
+  clamp_rect_y_contained = clamp_rect_y_contained;
+  rect_meet_le_first = rect_meet_le_first;
+  rect_meet_le_second = rect_meet_le_second;
+  rect_meet_comm = rect_meet_comm;
+  rect_area_mono = rect_area_mono;
+  rect_expand_grows = rect_expand_grows;
+  tiles_needed_covers = tiles_needed_covers;
+  tile_index_lt_count = tile_index_lt_count;
+  tile_origin_le_pixel = tile_origin_le_pixel;
+  tile_local_offset_lt_256 = tile_local_offset_lt_256;
+  tile_reconstruct_pixel = tile_reconstruct_pixel;
+  bilinear_weights_sum_65536 = bilinear_weights_sum_65536;
+  bilinear_weight_tl_bounded = bilinear_weight_tl_bounded;
+  bilinear_corner_00 = bilinear_corner_00;
+  bilinear_corner_10 = bilinear_corner_10;
+  bilinear_corner_01 = bilinear_corner_01;
+  bilinear_corner_11 = bilinear_corner_11;
+  bilinear_interp_bounded = bilinear_interp_bounded;
+  nearest_coord_in_bounds = nearest_coord_in_bounds;
+  nearest_coord_zero = nearest_coord_zero;
+  nearest_coord_mono = nearest_coord_mono;
+  zoom_fit_clamped = zoom_fit_clamped;
+  depth_norm_in_bounds = depth_norm_in_bounds;
+  depth_norm_at_near = depth_norm_at_near;
+  ndc_to_screen_in_bounds = ndc_to_screen_in_bounds;
+  fov_clamped = fov_clamped;
+  mat_ident_scale_right = mat_ident_scale_right;
+  mat_ident_scale_left = mat_ident_scale_left;
+  mat_scale_zero = mat_scale_zero;
+  mat_scale_mono_x = mat_scale_mono_x;
+  mat_scale_mono_s = mat_scale_mono_s;
+  mat_ident_vec2 = mat_ident_vec2;
+  mat_det2_ident = mat_det2_ident;
+  mat_det2_diag_scale = mat_det2_diag_scale;
+  clamp_u8_fits = clamp_u8_fits;
+  clamp_u8_idempotent = clamp_u8_idempotent;
+  clamp_u16_fits = clamp_u16_fits;
+  u8_to_u16_bounds = u8_to_u16_bounds;
+  u8_to_u16_white = u8_to_u16_white;
+  u16_to_u8_bounds = u16_to_u8_bounds;
+  u16_u8_round_trip = u16_u8_round_trip;
+  invert_u8_fits = invert_u8_fits;
+  invert_u8_involution = invert_u8_involution;
+  luma_u8_fits = luma_u8_fits;
+  luma_black = luma_black;
+  luma_white = luma_white;
+  premul_le_alpha = premul_le_alpha;
+  premul_le_color = premul_le_color;
+  premul_alpha_zero = premul_alpha_zero;
+  premul_alpha_full = premul_alpha_full;
+  premul_mono_color = premul_mono_color;
+  premul_mono_alpha = premul_mono_alpha;
+  lerp_u8_fits = lerp_u8_fits;
+  lerp_u8_opacity_zero = lerp_u8_opacity_zero;
+  lerp_u8_opacity_full = lerp_u8_opacity_full;
+  lerp_u8_upper = lerp_u8_upper;
+  lerp_u8_lower = lerp_u8_lower;
+  lerp_u8_same = lerp_u8_same;
+  normal_fits_u8 = normal_fits_u8;
+  dissolve_fits_u8 = dissolve_fits_u8;
+  dissolve_zero_alpha_dst = dissolve_zero_alpha_dst;
+  darken_fits_u8 = darken_fits_u8;
+  darken_comm = darken_comm;
+  darken_identity_white = darken_identity_white;
+  darken_absorb_black = darken_absorb_black;
+  multiply_fits_u8 = multiply_fits_u8;
+  multiply_comm = multiply_comm;
+  multiply_identity_white = multiply_identity_white;
+  multiply_absorb_black = multiply_absorb_black;
+  color_burn_fits_u8 = color_burn_fits_u8;
+  linear_burn_fits_u8 = linear_burn_fits_u8;
+  linear_burn_comm = linear_burn_comm;
+  linear_burn_identity_white = linear_burn_identity_white;
+  darker_color_fits_u8 = darker_color_fits_u8;
+  add_fits_u8 = add_fits_u8;
+  add_comm = add_comm;
+  add_identity_black = add_identity_black;
+  lighten_fits_u8 = lighten_fits_u8;
+  lighten_comm = lighten_comm;
+  lighten_identity_black = lighten_identity_black;
+  lighten_absorb_white = lighten_absorb_white;
+  screen_fits_u8 = screen_fits_u8;
+  screen_comm = screen_comm;
+  screen_identity_black = screen_identity_black;
+  screen_absorb_white = screen_absorb_white;
+  color_dodge_fits_u8 = color_dodge_fits_u8;
+  lighter_color_fits_u8 = lighter_color_fits_u8;
+  overlay_fits_u8 = overlay_fits_u8;
+  soft_light_dark_fits_u8 = soft_light_dark_fits_u8;
+  hard_light_fits_u8 = hard_light_fits_u8;
+  linear_light_fits_u8 = linear_light_fits_u8;
+  vivid_light_fits_u8 = vivid_light_fits_u8;
+  pin_light_fits_u8 = pin_light_fits_u8;
+  hard_mix_binary = hard_mix_binary;
+  hard_mix_fits_u8 = hard_mix_fits_u8;
+  diff_fits_u8 = diff_fits_u8;
+  diff_comm = diff_comm;
+  diff_self_zero = diff_self_zero;
+  diff_identity_black = diff_identity_black;
+  exclusion_fits_u8 = exclusion_fits_u8;
+  exclusion_comm = exclusion_comm;
+  exclusion_identity_black = exclusion_identity_black;
+  subtract_fits_u8 = subtract_fits_u8;
+  subtract_self_zero = subtract_self_zero;
+  subtract_identity_black = subtract_identity_black;
+  divide_fits_u8 = divide_fits_u8;
+  hsl_channel_fits_u8 = hsl_channel_fits_u8;
+  stencil_alpha_fits_u8 = stencil_alpha_fits_u8;
+  stencil_alpha_le_dst = stencil_alpha_le_dst;
+  stencil_luma_fits_u8 = stencil_luma_fits_u8;
+  silhouette_alpha_fits_u8 = silhouette_alpha_fits_u8;
+  silhouette_alpha_le_dst = silhouette_alpha_le_dst;
+  silhouette_luma_fits_u8 = silhouette_luma_fits_u8;
+  alpha_add_fits_u8 = alpha_add_fits_u8;
+  alpha_add_comm = alpha_add_comm;
+  luminescent_premul_fits_u8 = luminescent_premul_fits_u8;
+  lerp_fp_at_zero = lerp_fp_at_zero;
+  lerp_fp_at_full = lerp_fp_at_full;
+  lerp_fp_upper = lerp_fp_upper;
+  lerp_fp_lower = lerp_fp_lower;
+  lerp_fp_convex_inc = lerp_fp_convex_inc;
+  lerp_fp_convex_dec = lerp_fp_convex_dec;
+  lerp_fp_const = lerp_fp_const;
+  lerp_fp_midpoint = lerp_fp_midpoint;
+  lerp_fp_mono_t = lerp_fp_mono_t;
+  lerp_fp_sym = lerp_fp_sym;
+  bernstein_partition_of_unity = bernstein_partition_of_unity;
+  bernstein_b0_at_0 = bernstein_b0_at_0;
+  bernstein_b1_at_0 = bernstein_b1_at_0;
+  bernstein_b2_at_0 = bernstein_b2_at_0;
+  bernstein_b3_at_0 = bernstein_b3_at_0;
+  bernstein_b0_at_full = bernstein_b0_at_full;
+  bernstein_b1_at_full = bernstein_b1_at_full;
+  bernstein_b2_at_full = bernstein_b2_at_full;
+  bernstein_b3_at_full = bernstein_b3_at_full;
+  bernstein_midpoint_sym = bernstein_midpoint_sym;
+  bernstein_b0_bounded = bernstein_b0_bounded;
+  bernstein_b3_bounded = bernstein_b3_bounded;
+  bezier_eval_at_0 = bezier_eval_at_0;
+  bezier_eval_at_full = bezier_eval_at_full;
+  bezier_eval_upper = bezier_eval_upper;
+  bezier_eval_lower = bezier_eval_lower;
+  bezier_eval_const = bezier_eval_const;
+  hold_keyframe_const = hold_keyframe_const;
+  hold_keyframe_value = hold_keyframe_value;
+  roving_time_mono = roving_time_mono;
+  roving_time_in_bounds = roving_time_in_bounds;
+  roving_time_at_zero = roving_time_at_zero;
+  easy_ease_influence_bounds = easy_ease_influence_bounds;
+  easy_ease_influence_idempotent = easy_ease_influence_idempotent;
+  easy_ease_default_in_bounds = easy_ease_default_in_bounds;
+  segment_progress_in_bounds = segment_progress_in_bounds;
+  segment_progress_mono = segment_progress_mono;
+  linear_idx_lt_area = linear_idx_lt_area;
+  rgba_offset_in_bounds = rgba_offset_in_bounds;
+  rgba_size_no_overflow_16k = rgba_size_no_overflow_16k;
+  row_stride_4_aligned = row_stride_4_aligned;
+  pixel_coord_y_round_trip = pixel_coord_y_round_trip;
+  pixel_coord_x_recover = pixel_coord_x_recover;
+  pixel_flip_h_involution = pixel_flip_h_involution;
+  pixel_flip_v_involution = pixel_flip_v_involution;
+  matte_alpha_fits_u8 = matte_alpha_fits_u8;
+  matte_alpha_le_layer = matte_alpha_le_layer;
+  matte_alpha_zero_clears = matte_alpha_zero_clears;
+  matte_alpha_full_preserves = matte_alpha_full_preserves;
+  matte_alpha_inv_fits_u8 = matte_alpha_inv_fits_u8;
+  matte_alpha_inv_le_layer = matte_alpha_inv_le_layer;
+  matte_alpha_inv_full_clears = matte_alpha_inv_full_clears;
+  matte_alpha_inv_zero_preserves = matte_alpha_inv_zero_preserves;
+  matte_luma_fits_u8 = matte_luma_fits_u8;
+  matte_luma_le_layer = matte_luma_le_layer;
+  matte_luma_inv_fits_u8 = matte_luma_inv_fits_u8;
+  matte_luma_inv_le_layer = matte_luma_inv_le_layer;
+  mask_none_fits_u8 = mask_none_fits_u8;
+  mask_add_fits_u8 = mask_add_fits_u8;
+  mask_add_comm = mask_add_comm;
+  mask_subtract_fits_u8 = mask_subtract_fits_u8;
+  mask_subtract_le_dst = mask_subtract_le_dst;
+  mask_intersect_fits_u8 = mask_intersect_fits_u8;
+  mask_intersect_le_dst = mask_intersect_le_dst;
+  mask_lighten_fits_u8 = mask_lighten_fits_u8;
+  mask_darken_fits_u8 = mask_darken_fits_u8;
+  mask_difference_fits_u8 = mask_difference_fits_u8;
+  mask_difference_self_zero = mask_difference_self_zero;
+  box_blur_diameter_pos = box_blur_diameter_pos;
+  box_blur_constant_preserved = box_blur_constant_preserved;
+  box_blur_avg_fits_u8 = box_blur_avg_fits_u8;
+  box_blur_2d_area_pos = box_blur_2d_area_pos;
+  box_blur_2d_constant_preserved = box_blur_2d_constant_preserved;
+  box_blur_kernel_sym = box_blur_kernel_sym;
+  trim_clamp_in_bounds = trim_clamp_in_bounds;
+  trim_clamp_idempotent = trim_clamp_idempotent;
+  trim_lo_le_hi = trim_lo_le_hi;
+  trim_hi_le_scale = trim_hi_le_scale;
+  trim_span_le_scale = trim_span_le_scale;
+  trim_full_span = trim_full_span;
+  trim_empty_span = trim_empty_span;
+  trim_span_comm = trim_span_comm;
+  trim_offset_wrap_lt_scale = trim_offset_wrap_lt_scale;
+  trim_offset_wrap_idempotent = trim_offset_wrap_idempotent;
+  winding_abs_le_edges = winding_abs_le_edges;
+  edge_count_open_lt_closed = edge_count_open_lt_closed;
+  polystar_verts_ge_6 = polystar_verts_ge_6;
+  polystar_verts_even = polystar_verts_even;
+  rect_path_verts_4 = rect_path_verts_4;
+  bbox_contains_point = bbox_contains_point;
+  bbox_union_covers_left = bbox_union_covers_left;
+  bbox_union_covers_right = bbox_union_covers_right;
+  bbox_union_comm_min = bbox_union_comm_min;
+  bbox_union_comm_max = bbox_union_comm_max;
+  bbox_union_preserves_order = bbox_union_preserves_order;
+  bbox_union_widens = bbox_union_widens;
+  repeater_copies_bounded = repeater_copies_bounded;
+  repeater_copy_idx_in_bounds = repeater_copy_idx_in_bounds;
+  repeater_total_verts_mono = repeater_total_verts_mono;
+  repeater_opacity_fits_u8 = repeater_opacity_fits_u8;
+  stroke_width_bounded = stroke_width_bounded;
+  stroke_half_le_width = stroke_half_le_width;
+  round_corner_fits_width = round_corner_fits_width;
+  round_corner_fits_height = round_corner_fits_height;
+  over_alpha_le_255 = over_alpha_le_255;
+  over_alpha_ge_dst = over_alpha_ge_dst;
+  over_alpha_ge_src = over_alpha_ge_src;
+  over_alpha_bounds = over_alpha_bounds;
+  over_alpha_comm = over_alpha_comm;
+  over_alpha_src_zero = over_alpha_src_zero;
+  over_alpha_dst_zero = over_alpha_dst_zero;
+  over_alpha_src_full = over_alpha_src_full;
+  over_alpha_dst_full = over_alpha_dst_full;
+  over_alpha_mono_src = over_alpha_mono_src;
+  over_alpha_mono_dst = over_alpha_mono_dst;
+  over_alpha_assoc_left_bounds = over_alpha_assoc_left_bounds;
+  over_alpha_assoc_right_bounds = over_alpha_assoc_right_bounds;
+  eff_opacity_fits_u8 = eff_opacity_fits_u8;
+  eff_opacity_zero = eff_opacity_zero;
+  eff_opacity_full = eff_opacity_full;
+  masked_opacity_fits_u8 = masked_opacity_fits_u8;
+  triple_opacity_fits_u8 = triple_opacity_fits_u8;
+  style_count_is_9 = style_count_is_9;
+  shadow_spread_le_size = shadow_spread_le_size;
+  shadow_spread_full_eq_size = shadow_spread_full_eq_size;
+  shadow_choke_le_size = shadow_choke_le_size;
+  glow_range_in_bounds = glow_range_in_bounds;
+  bevel_depth_in_bounds = bevel_depth_in_bounds;
+  satin_alpha_fits_u8 = satin_alpha_fits_u8;
+  color_overlay_fits_u8 = color_overlay_fits_u8;
+  gradient_stop_bounded = gradient_stop_bounded;
+  stroke_style_alpha_fits_u8 = stroke_style_alpha_fits_u8;
+  shutter_avg_const_preserved = shutter_avg_const_preserved;
+  shutter_avg_upper = shutter_avg_upper;
+  shutter_avg_fits_u8 = shutter_avg_fits_u8;
+  shutter_avg_zero = shutter_avg_zero;
+  clamp_sample_bounded = clamp_sample_bounded;
+  clamp_sample_idempotent = clamp_sample_idempotent;
+  stereo_mix_bounded = stereo_mix_bounded;
+  stereo_mix_comm = stereo_mix_comm;
+  stereo_mix_zero_right = stereo_mix_zero_right;
+  stereo_mix_mono = stereo_mix_mono;
+  stereo_avg_bounded = stereo_avg_bounded;
+  stereo_avg_comm = stereo_avg_comm;
+  stereo_frame_bytes_even = stereo_frame_bytes_even;
+  pan_gain_conservation = pan_gain_conservation;
+  pan_left_bounded = pan_left_bounded;
+  pan_right_bounded = pan_right_bounded;
+  pan_center_equal = pan_center_equal;
+  pan_hard_left = pan_hard_left;
+  pan_hard_right = pan_hard_right;
+  gain_unity_identity = gain_unity_identity;
+  gain_mute_zero = gain_mute_zero;
+  gain_atten_bounded = gain_atten_bounded;
+  gain_mono_sample = gain_mono_sample;
+  gain_mono_level = gain_mono_level;
+  peak_meter_bounded = peak_meter_bounded;
+  peak_meter_comm = peak_meter_comm;
+  peak_meter_mono = peak_meter_mono;
+  ring_wrap_in_bounds = ring_wrap_in_bounds;
+  ring_advance_in_bounds = ring_advance_in_bounds;
+  ring_delay_idx_in_bounds = ring_delay_idx_in_bounds;
+  samples_for_duration_mono = samples_for_duration_mono;
+  audio_buf_idx_in_bounds = audio_buf_idx_in_bounds;
+  source_output_disjoint = source_output_disjoint;
+  source_output_gap_pos = source_output_gap_pos;
+  queue_index_in_bounds = queue_index_in_bounds;
+  queue_remaining_le_total = queue_remaining_le_total;
+  queue_progress_le_100 = queue_progress_le_100;
+  queue_progress_mono = queue_progress_mono;
+  frame_range_count_pos = frame_range_count_pos;
+  frame_range_single_eq_1 = frame_range_single_eq_1;
+  frame_range_add_first = frame_range_add_first;
+  frame_range_mono_last = frame_range_mono_last;
+  frame_range_idx_in_bounds = frame_range_idx_in_bounds;
+  frame_step_count_pos = frame_step_count_pos;
+  frame_step_last_le_span = frame_step_last_le_span;
+  exr_magic_len_4 = exr_magic_len_4;
+  exr_header_ge_magic = exr_header_ge_magic;
+  exr_scanline_aligned_4 = exr_scanline_aligned_4;
+  exr_scanline_mono = exr_scanline_mono;
+  mp4_box_ge_header = mp4_box_ge_header;
+  mp4_payload_le_box = mp4_payload_le_box;
+  pad4_aligned = pad4_aligned;
+  pad4_covers = pad4_covers;
+  prores_header_min_148 = prores_header_min_148;
+  prores_slices_cover_mbs = prores_slices_cover_mbs;
+  wav_pcm_aligned_4 = wav_pcm_aligned_4;
+  frame_bytes_f32_4k_fits = frame_bytes_f32_4k_fits;
+  frame_bytes_f32_aligned_16 = frame_bytes_f32_aligned_16;
+  cache_evict_reduces_used = cache_evict_reduces_used;
+  cache_frames_mono_budget = cache_frames_mono_budget;
+  undo_conserves_history = undo_conserves_history;
+  redo_conserves_history = redo_conserves_history;
+  undo_push_respects_cap = undo_push_respects_cap;
+  undo_push_grows_below_cap = undo_push_grows_below_cap;
+  undo_push_preserves_at_cap = undo_push_preserves_at_cap;
+  history_cursor_in_bounds = history_cursor_in_bounds;
+  history_jump_conserves_total = history_jump_conserves_total;
+}

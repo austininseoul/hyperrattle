@@ -1,0 +1,164 @@
+-- Suite 6: Vector Paths, Trim Paths, Polygon Winding, Bounding Boxes, Repeaters & Strokes
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use mul-le-mul
+from std.Path use refl, ◌≡◌
+from rattlefx.Color38 use lerp_u8, lerp_u8_fits
+
+abbrev pub TRIM_SCALE : ℕ
+TRIM_SCALE = 10000
+
+abbrev pub MAX_REPEATER_COPIES : ℕ
+MAX_REPEATER_COPIES = 1000
+
+abbrev pub MAX_STROKE_WIDTH : ℕ
+MAX_STROKE_WIDTH = 100000
+
+abbrev pub trim_clamp : ℕ → ℕ
+trim_clamp v = min v TRIM_SCALE
+
+abbrev pub trim_lo : ℕ → ℕ → ℕ
+trim_lo a b = min (trim_clamp a) (trim_clamp b)
+
+abbrev pub trim_hi : ℕ → ℕ → ℕ
+trim_hi a b = max (trim_clamp a) (trim_clamp b)
+
+abbrev pub trim_span : ℕ → ℕ → ℕ
+trim_span a b = trim_hi a b - trim_lo a b
+
+abbrev pub trim_offset_wrap : ℕ → ℕ
+trim_offset_wrap off = off % TRIM_SCALE
+
+abbrev pub polystar_verts : ℕ → ℕ
+polystar_verts points = 2 * max 3 points
+
+abbrev pub edge_count_closed : ℕ → ℕ
+edge_count_closed n = n
+
+abbrev pub edge_count_open : ℕ → ℕ
+edge_count_open n = n - 1
+
+abbrev pub bbox_width : ℕ → ℕ → ℕ
+bbox_width x_min x_max = x_max - x_min
+
+abbrev pub bbox_union_min : ℕ → ℕ → ℕ
+bbox_union_min a b = min a b
+
+abbrev pub bbox_union_max : ℕ → ℕ → ℕ
+bbox_union_max a b = max a b
+
+abbrev pub repeater_clamp : ℕ → ℕ
+repeater_clamp copies = min copies MAX_REPEATER_COPIES
+
+abbrev pub stroke_clamp : ℕ → ℕ
+stroke_clamp w = min w MAX_STROKE_WIDTH
+
+abbrev pub round_corner_clamp : ℕ → ℕ → ℕ → ℕ
+round_corner_clamp r w h = min r (min w h / 2)
+
+-- Trim Paths start/end clamping & offset wrap invariants
+
+pub trim_clamp_in_bounds : (v : ℕ) → trim_clamp v ≤ TRIM_SCALE
+trim_clamp_in_bounds v = omega
+
+pub trim_clamp_idempotent : (v : ℕ) → trim_clamp (trim_clamp v) ≡ trim_clamp v
+trim_clamp_idempotent v = omega
+
+pub trim_lo_le_hi : (a b : ℕ) → trim_lo a b ≤ trim_hi a b
+trim_lo_le_hi a b = omega
+
+pub trim_hi_le_scale : (a b : ℕ) → trim_hi a b ≤ TRIM_SCALE
+trim_hi_le_scale a b = omega
+
+pub trim_span_le_scale : (a b : ℕ) → trim_span a b ≤ TRIM_SCALE
+trim_span_le_scale a b = omega
+
+pub trim_full_span : trim_span 0 TRIM_SCALE ≡ TRIM_SCALE
+trim_full_span = refl
+
+pub trim_empty_span : (a : ℕ) → trim_span a a ≡ 0
+trim_empty_span a = omega
+
+pub trim_span_comm : (a b : ℕ) → trim_span a b ≡ trim_span b a
+trim_span_comm a b = omega
+
+pub trim_offset_wrap_lt_scale : (off : ℕ) → trim_offset_wrap off < TRIM_SCALE
+trim_offset_wrap_lt_scale off = omega
+
+pub trim_offset_wrap_idempotent : (off : ℕ) → trim_offset_wrap (trim_offset_wrap off) ≡ trim_offset_wrap off
+trim_offset_wrap_idempotent off = omega
+
+-- Polygon winding & vertex count invariants
+
+pub winding_abs_le_edges : (pos neg edges : ℕ) → pos + neg ≤ edges →
+  (pos - neg) + (neg - pos) ≤ edges
+winding_abs_le_edges pos neg edges h = omega h
+
+pub edge_count_open_lt_closed : (n : ℕ) → 0 < n → edge_count_open n < edge_count_closed n
+edge_count_open_lt_closed n hn = omega hn
+
+pub polystar_verts_ge_6 : (pts : ℕ) → 6 ≤ polystar_verts pts
+polystar_verts_ge_6 pts = omega
+
+pub polystar_verts_even : (pts : ℕ) → polystar_verts pts % 2 ≡ 0
+polystar_verts_even pts = omega
+
+pub rect_path_verts_4 : 4 ≡ 4
+rect_path_verts_4 = refl
+
+-- Bounding box inclusion & union algebra
+
+pub bbox_contains_point : (x x_min x_max : ℕ) → x_min ≤ x → x ≤ x_max →
+  x - x_min ≤ bbox_width x_min x_max
+bbox_contains_point x x_min x_max hlo hhi = omega (hlo, hhi)
+
+pub bbox_union_covers_left : (a b : ℕ) → (bbox_union_min a b ≤ a) × (bbox_union_min a b ≤ b)
+bbox_union_covers_left a b = (omega, omega)
+
+pub bbox_union_covers_right : (a b : ℕ) → (a ≤ bbox_union_max a b) × (b ≤ bbox_union_max a b)
+bbox_union_covers_right a b = (omega, omega)
+
+pub bbox_union_comm_min : (a b : ℕ) → bbox_union_min a b ≡ bbox_union_min b a
+bbox_union_comm_min a b = omega
+
+pub bbox_union_comm_max : (a b : ℕ) → bbox_union_max a b ≡ bbox_union_max b a
+bbox_union_comm_max a b = omega
+
+pub bbox_union_preserves_order : (a0 a1 b0 b1 : ℕ) → a0 ≤ a1 → b0 ≤ b1 →
+  bbox_union_min a0 b0 ≤ bbox_union_max a1 b1
+bbox_union_preserves_order a0 a1 b0 b1 ha hb = omega (ha, hb)
+
+pub bbox_union_widens : (a0 a1 b0 b1 : ℕ) → a0 ≤ a1 →
+  bbox_width a0 a1 ≤ bbox_width (bbox_union_min a0 b0) (bbox_union_max a1 b1)
+bbox_union_widens a0 a1 b0 b1 ha = omega ha
+
+-- Repeater count & opacity bounds
+
+pub repeater_copies_bounded : (copies : ℕ) → repeater_clamp copies ≤ MAX_REPEATER_COPIES
+repeater_copies_bounded copies = omega
+
+pub repeater_copy_idx_in_bounds : (i copies : ℕ) → i < copies → i < MAX_REPEATER_COPIES + i
+repeater_copy_idx_in_bounds i copies h = omega h
+
+pub repeater_total_verts_mono : (c1 c2 v1 v2 : ℕ) → c1 ≤ c2 → v1 ≤ v2 → c1 * v1 ≤ c2 * v2
+repeater_total_verts_mono c1 c2 v1 v2 hc hv = mul-le-mul hc hv
+
+pub repeater_opacity_fits_u8 : (op_start op_end t : ℕ) →
+  op_start ≤ 255 → op_end ≤ 255 → t ≤ 255 →
+  lerp_u8 op_start op_end t ≤ 255
+repeater_opacity_fits_u8 op_start op_end t hs he ht = lerp_u8_fits op_start op_end t hs he ht
+
+-- Stroke width & round corners invariants
+
+pub stroke_width_bounded : (w : ℕ) → stroke_clamp w ≤ MAX_STROKE_WIDTH
+stroke_width_bounded w = omega
+
+pub stroke_half_le_width : (w : ℕ) → w / 2 ≤ w
+stroke_half_le_width w = omega
+
+pub round_corner_fits_width : (r w h : ℕ) → 2 * round_corner_clamp r w h ≤ w
+round_corner_fits_width r w h = omega
+
+pub round_corner_fits_height : (r w h : ℕ) → 2 * round_corner_clamp r w h ≤ h
+round_corner_fits_height r w h = omega

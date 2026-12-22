@@ -1,0 +1,15 @@
+core ../rattle-upstream/rattle/library/core/src/lib.rt
+global ../rattle-upstream/rattle/library/global/src/lib.rt
+alloc ../rattle-upstream/rattle/library/alloc/src/lib.rt global
+bump ../rattle-upstream/rattle/library/bump/src/lib.rt
+os crates/os/src/lib.rt global alloc
+time crates/time/src/lib.rt global alloc
+geom crates/geom/src/lib.rt global alloc
+color crates/color/src/lib.rt global alloc geom
+keyframe crates/keyframe/src/lib.rt global alloc time geom
+surface crates/surface/src/lib.rt global alloc geom color
+vector crates/vector/src/lib.rt global alloc geom color surface
+compose crates/compose/src/lib.rt global alloc time geom color keyframe surface vector
+audio crates/audio/src/lib.rt global alloc time
+project crates/project/src/lib.rt global alloc time geom color keyframe surface vector compose audio
+cli crates/cli/src/main.rt global alloc bump os time geom color keyframe surface vector compose audio project

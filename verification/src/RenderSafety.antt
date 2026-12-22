@@ -1,0 +1,200 @@
+-- Suite 9: Render Queue Source Protection, Frame Ranges, EXR/MP4/ProRes Headers, Memory Budget & Undo Stack
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use add-mul, div-lt_iff_lt-mul, mul-le-mul, mul-le-mul_right, mul_comm
+from std.Path use refl, ◌≡◌
+from rattlefx.Time use div_mono, div_mul_le, div_up, div_up_covers
+
+abbrev pub EXR_MAGIC_LEN : ℕ
+EXR_MAGIC_LEN = 4
+
+abbrev pub EXR_BASE_HEADER : ℕ
+EXR_BASE_HEADER = 128
+
+abbrev pub MP4_BOX_HEADER : ℕ
+MP4_BOX_HEADER = 8
+
+abbrev pub PRORES_FRAME_HEADER : ℕ
+PRORES_FRAME_HEADER = 148
+
+abbrev pub RGBA_F32_BPP : ℕ
+RGBA_F32_BPP = 16
+
+abbrev pub U64_4K_BUDGET : ℕ
+U64_4K_BUDGET = 268435456
+
+abbrev pub frame_range_count : ℕ → ℕ → ℕ
+frame_range_count first last = (last - first) + 1
+
+abbrev pub queue_progress_pct : ℕ → ℕ → ℕ
+queue_progress_pct done total = (min done total * 100) / total
+
+abbrev pub pad4 : ℕ → ℕ
+pad4 n = ((n + 3) / 4) * 4
+
+abbrev pub mp4_box_size : ℕ → ℕ
+mp4_box_size payload = MP4_BOX_HEADER + payload
+
+abbrev pub exr_scanline_bytes : ℕ → ℕ → ℕ
+exr_scanline_bytes width channels = width * channels * 4
+
+abbrev pub prores_slice_count : ℕ → ℕ
+prores_slice_count mb_w = div_up mb_w 8
+
+abbrev pub frame_bytes_f32 : ℕ → ℕ → ℕ
+frame_bytes_f32 w h = w * h * RGBA_F32_BPP
+
+abbrev pub cache_max_frames : ℕ → ℕ → ℕ
+cache_max_frames budget frame_sz = budget / frame_sz
+
+abbrev pub undo_push_len : ℕ → ℕ → ℕ
+undo_push_len cur cap = min (cur + 1) cap
+
+abbrev pub history_clamp_cursor : ℕ → ℕ → ℕ
+history_clamp_cursor cur len = min cur len
+
+-- Render queue source-protection disjointness & progress bounds
+
+pub source_output_disjoint : (src_id max_src out_offset : ℕ) →
+  src_id ≤ max_src →
+  src_id < max_src + 1 + out_offset
+source_output_disjoint src_id max_src out_offset h = omega h
+
+pub source_output_gap_pos : (src_id max_src out_offset : ℕ) →
+  src_id ≤ max_src →
+  0 < (max_src + 1 + out_offset) - src_id
+source_output_gap_pos src_id max_src out_offset h = omega h
+
+pub queue_index_in_bounds : (idx len : ℕ) → 0 < len → min idx (len - 1) < len
+queue_index_in_bounds idx len hl = omega hl
+
+pub queue_remaining_le_total : (done total : ℕ) → total - done ≤ total
+queue_remaining_le_total done total = omega
+
+pub queue_progress_le_100 : (done total : ℕ) → 0 < total →
+  queue_progress_pct done total ≤ 100
+queue_progress_le_100 done total ht =
+  let h1 : min done total * 100 ≤ total * 100 = mul-le-mul_right 100 omega in
+  let h2 : 101 * total ≡ 100 * total + 1 * total = add-mul 100 1 total in
+  let hc : total * 100 ≡ 100 * total = mul_comm total 100 in
+  let hlt : min done total * 100 < 101 * total = omega (ht, h1, h2, hc) in
+  let hq : queue_progress_pct done total < 101 = (div-lt_iff_lt-mul ht).1 hlt in
+  omega hq
+
+pub queue_progress_mono : (d1 d2 total : ℕ) → 0 < total → d1 ≤ d2 →
+  queue_progress_pct d1 total ≤ queue_progress_pct d2 total
+queue_progress_mono d1 d2 total ht hd =
+  let h1 : min d1 total ≤ min d2 total = omega hd in
+  let h2 : min d1 total * 100 ≤ min d2 total * 100 = mul-le-mul_right 100 h1 in
+  div_mono (min d1 total * 100) (min d2 total * 100) total ht h2
+
+-- Frame range count invariants (last >= first => count == last - first + 1)
+
+pub frame_range_count_pos : (first last : ℕ) → 0 < frame_range_count first last
+frame_range_count_pos first last = omega
+
+pub frame_range_single_eq_1 : (f : ℕ) → frame_range_count f f ≡ 1
+frame_range_single_eq_1 f = omega
+
+pub frame_range_add_first : (first last : ℕ) → first ≤ last →
+  first + frame_range_count first last ≡ last + 1
+frame_range_add_first first last h = omega h
+
+pub frame_range_mono_last : (first l1 l2 : ℕ) → l1 ≤ l2 →
+  frame_range_count first l1 ≤ frame_range_count first l2
+frame_range_mono_last first l1 l2 h = omega h
+
+pub frame_range_idx_in_bounds : (first last i : ℕ) →
+  first ≤ last → i < frame_range_count first last →
+  (first ≤ first + i) × (first + i ≤ last)
+frame_range_idx_in_bounds first last i hfl hi = (omega, omega (hfl, hi))
+
+pub frame_step_count_pos : (span step : ℕ) → 0 < step → 0 < span / step + 1
+frame_step_count_pos span step hs = omega
+
+pub frame_step_last_le_span : (span step : ℕ) → 0 < step →
+  (span / step) * step ≤ span
+frame_step_last_le_span span step hs = div_mul_le span step hs
+
+-- EXR, MP4, ProRes & WAV container header size & alignment bounds
+
+pub exr_magic_len_4 : EXR_MAGIC_LEN ≡ 4
+exr_magic_len_4 = refl
+
+pub exr_header_ge_magic : EXR_MAGIC_LEN ≤ EXR_BASE_HEADER
+exr_header_ge_magic = omega
+
+pub exr_scanline_aligned_4 : (w ch : ℕ) → exr_scanline_bytes w ch % 4 ≡ 0
+exr_scanline_aligned_4 w ch = omega
+
+pub exr_scanline_mono : (w1 w2 ch : ℕ) → w1 ≤ w2 →
+  exr_scanline_bytes w1 ch ≤ exr_scanline_bytes w2 ch
+exr_scanline_mono w1 w2 ch hw =
+  let h1 : w1 * ch ≤ w2 * ch = mul-le-mul_right ch hw in
+  omega h1
+
+pub mp4_box_ge_header : (payload : ℕ) → MP4_BOX_HEADER ≤ mp4_box_size payload
+mp4_box_ge_header payload = omega
+
+pub mp4_payload_le_box : (payload : ℕ) → payload ≤ mp4_box_size payload
+mp4_payload_le_box payload = omega
+
+pub pad4_aligned : (n : ℕ) → pad4 n % 4 ≡ 0
+pad4_aligned n = omega
+
+pub pad4_covers : (n : ℕ) → (n ≤ pad4 n) × (pad4 n < n + 4)
+pad4_covers n = (omega, omega)
+
+pub prores_header_min_148 : 148 ≤ PRORES_FRAME_HEADER
+prores_header_min_148 = omega
+
+pub prores_slices_cover_mbs : (mb_w : ℕ) → mb_w ≤ prores_slice_count mb_w * 8
+prores_slices_cover_mbs mb_w = div_up_covers mb_w 8 omega
+
+pub wav_pcm_aligned_4 : (frames : ℕ) → (frames * 4) % 4 ≡ 0
+wav_pcm_aligned_4 frames = omega
+
+-- Memory budget & RAM preview cache bounds
+
+pub frame_bytes_f32_4k_fits : (w h : ℕ) → w ≤ 3840 → h ≤ 2160 →
+  frame_bytes_f32 w h ≤ U64_4K_BUDGET
+frame_bytes_f32_4k_fits w h hw hh =
+  let h1 : w * h ≤ 3840 * 2160 = mul-le-mul hw hh in
+  omega h1
+
+pub frame_bytes_f32_aligned_16 : (w h : ℕ) → frame_bytes_f32 w h % 16 ≡ 0
+frame_bytes_f32_aligned_16 w h = omega
+
+pub cache_evict_reduces_used : (used evicted : ℕ) → used - evicted ≤ used
+cache_evict_reduces_used used evicted = omega
+
+pub cache_frames_mono_budget : (b1 b2 frame_sz : ℕ) → 0 < frame_sz → b1 ≤ b2 →
+  cache_max_frames b1 frame_sz ≤ cache_max_frames b2 frame_sz
+cache_frames_mono_budget b1 b2 frame_sz hf hb = div_mono b1 b2 frame_sz hf hb
+
+-- Undo / Redo history stack monotonicity & capacity invariants
+
+pub undo_conserves_history : (past future : ℕ) → 0 < past →
+  (past - 1) + (future + 1) ≡ past + future
+undo_conserves_history past future hp = omega hp
+
+pub redo_conserves_history : (past future : ℕ) → 0 < future →
+  (past + 1) + (future - 1) ≡ past + future
+redo_conserves_history past future hf = omega hf
+
+pub undo_push_respects_cap : (cur cap : ℕ) → undo_push_len cur cap ≤ cap
+undo_push_respects_cap cur cap = omega
+
+pub undo_push_grows_below_cap : (cur cap : ℕ) → cur < cap → undo_push_len cur cap ≡ cur + 1
+undo_push_grows_below_cap cur cap h = omega h
+
+pub undo_push_preserves_at_cap : (cur cap : ℕ) → cap ≤ cur → undo_push_len cur cap ≡ cap
+undo_push_preserves_at_cap cur cap h = omega h
+
+pub history_cursor_in_bounds : (cur len : ℕ) → history_clamp_cursor cur len ≤ len
+history_cursor_in_bounds cur len = omega
+
+pub history_jump_conserves_total : (target total : ℕ) → target ≤ total →
+  target + (total - target) ≡ total
+history_jump_conserves_total target total h = omega h

@@ -1,0 +1,168 @@
+-- Suite 8: Stereo Audio Mixing, Pan Gain Conservation, dBFS Monotonicity & Delay Ring-Buffer Safety
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use max, min, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use lt-div-mul-add, mul-le-mul, mul-le-mul_right, mul_comm, suc-mul
+from std.Path use refl, ◌≡◌
+from rattlefx.Time use div_mono, div_mul_le
+
+abbrev pub SAMPLE_MAX : ℕ
+SAMPLE_MAX = 32767
+
+abbrev pub PAN_SCALE : ℕ
+PAN_SCALE = 10000
+
+abbrev pub GAIN_UNITY : ℕ
+GAIN_UNITY = 10000
+
+abbrev pub STEREO_CH : ℕ
+STEREO_CH = 2
+
+abbrev pub clamp_sample : ℕ → ℕ
+clamp_sample s = min s SAMPLE_MAX
+
+abbrev pub stereo_mix : ℕ → ℕ → ℕ
+stereo_mix a b = clamp_sample (a + b)
+
+abbrev pub stereo_avg : ℕ → ℕ → ℕ
+stereo_avg a b = (a + b) / 2
+
+abbrev pub pan_left_gain : ℕ → ℕ
+pan_left_gain pan = PAN_SCALE - min pan PAN_SCALE
+
+abbrev pub pan_right_gain : ℕ → ℕ
+pan_right_gain pan = min pan PAN_SCALE
+
+abbrev pub apply_gain : ℕ → ℕ → ℕ
+apply_gain s gain_fp = (s * gain_fp) / GAIN_UNITY
+
+abbrev pub peak_meter : ℕ → ℕ → ℕ
+peak_meter a b = max (clamp_sample a) (clamp_sample b)
+
+abbrev pub ring_wrap : ℕ → ℕ → ℕ
+ring_wrap idx len = idx % len
+
+abbrev pub ring_advance : ℕ → ℕ → ℕ
+ring_advance idx len = (idx + 1) % len
+
+abbrev pub ring_delay_idx : ℕ → ℕ → ℕ → ℕ
+ring_delay_idx write delay len = (write + (len - (delay % len))) % len
+
+abbrev pub audio_sample_idx : ℕ → ℕ → ℕ → ℕ
+audio_sample_idx frame ch chan = frame * ch + chan
+
+abbrev pub samples_for_duration : ℕ → ℕ → ℕ
+samples_for_duration secs sample_rate = secs * sample_rate
+
+-- Stereo mix clamping & algebra
+
+pub clamp_sample_bounded : (s : ℕ) → clamp_sample s ≤ SAMPLE_MAX
+clamp_sample_bounded s = omega
+
+pub clamp_sample_idempotent : (s : ℕ) → clamp_sample (clamp_sample s) ≡ clamp_sample s
+clamp_sample_idempotent s = omega
+
+pub stereo_mix_bounded : (a b : ℕ) → stereo_mix a b ≤ SAMPLE_MAX
+stereo_mix_bounded a b = omega
+
+pub stereo_mix_comm : (a b : ℕ) → stereo_mix a b ≡ stereo_mix b a
+stereo_mix_comm a b = omega
+
+pub stereo_mix_zero_right : (a : ℕ) → a ≤ SAMPLE_MAX → stereo_mix a 0 ≡ a
+stereo_mix_zero_right a ha = omega ha
+
+pub stereo_mix_mono : (a1 a2 b : ℕ) → a1 ≤ a2 → stereo_mix a1 b ≤ stereo_mix a2 b
+stereo_mix_mono a1 a2 b ha = omega ha
+
+pub stereo_avg_bounded : (a b : ℕ) → a ≤ SAMPLE_MAX → b ≤ SAMPLE_MAX →
+  stereo_avg a b ≤ SAMPLE_MAX
+stereo_avg_bounded a b ha hb = omega (ha, hb)
+
+pub stereo_avg_comm : (a b : ℕ) → stereo_avg a b ≡ stereo_avg b a
+stereo_avg_comm a b = omega
+
+pub stereo_frame_bytes_even : (frames : ℕ) → (frames * STEREO_CH * 4) % 8 ≡ 0
+stereo_frame_bytes_even frames = omega
+
+-- Pan gain conservation (= 10000)
+
+pub pan_gain_conservation : (pan : ℕ) → pan_left_gain pan + pan_right_gain pan ≡ PAN_SCALE
+pan_gain_conservation pan = omega
+
+pub pan_left_bounded : (pan : ℕ) → pan_left_gain pan ≤ PAN_SCALE
+pan_left_bounded pan = omega
+
+pub pan_right_bounded : (pan : ℕ) → pan_right_gain pan ≤ PAN_SCALE
+pan_right_bounded pan = omega
+
+pub pan_center_equal : pan_left_gain 5000 ≡ pan_right_gain 5000
+pan_center_equal = refl
+
+pub pan_hard_left : (pan_left_gain 0 ≡ PAN_SCALE) × (pan_right_gain 0 ≡ 0)
+pan_hard_left = (refl, refl)
+
+pub pan_hard_right : (pan_left_gain PAN_SCALE ≡ 0) × (pan_right_gain PAN_SCALE ≡ PAN_SCALE)
+pan_hard_right = (refl, refl)
+
+-- Gain & dBFS monotonicity + peak meter bounds
+
+pub gain_unity_identity : (s : ℕ) → apply_gain s GAIN_UNITY ≡ s
+gain_unity_identity s = omega
+
+pub gain_mute_zero : (s : ℕ) → apply_gain s 0 ≡ 0
+gain_mute_zero s = omega
+
+pub gain_atten_bounded : (s g : ℕ) → g ≤ GAIN_UNITY → apply_gain s g ≤ s
+gain_atten_bounded s g hg =
+  let h1 : s * g ≤ s * GAIN_UNITY = mul-le-mul omega hg in
+  omega h1
+
+pub gain_mono_sample : (s1 s2 g : ℕ) → s1 ≤ s2 → apply_gain s1 g ≤ apply_gain s2 g
+gain_mono_sample s1 s2 g hs =
+  let h1 : s1 * g ≤ s2 * g = mul-le-mul_right g hs in
+  div_mono (s1 * g) (s2 * g) GAIN_UNITY omega h1
+
+pub gain_mono_level : (s g1 g2 : ℕ) → g1 ≤ g2 → apply_gain s g1 ≤ apply_gain s g2
+gain_mono_level s g1 g2 hg =
+  let h1 : s * g1 ≤ s * g2 = mul-le-mul omega hg in
+  div_mono (s * g1) (s * g2) GAIN_UNITY omega h1
+
+pub peak_meter_bounded : (a b : ℕ) → peak_meter a b ≤ SAMPLE_MAX
+peak_meter_bounded a b = omega
+
+pub peak_meter_comm : (a b : ℕ) → peak_meter a b ≡ peak_meter b a
+peak_meter_comm a b = omega
+
+pub peak_meter_mono : (a1 a2 b : ℕ) → a1 ≤ a2 → peak_meter a1 b ≤ peak_meter a2 b
+peak_meter_mono a1 a2 b ha = omega ha
+
+-- Delay ring-buffer index wrap bounds (idx % len < len)
+
+pub ring_wrap_in_bounds : (idx len : ℕ) → 0 < len → ring_wrap idx len < len
+ring_wrap_in_bounds idx len hl =
+  let h1 : idx / len * len ≤ idx = div_mul_le idx len hl in
+  let h2 : idx < idx / len * len + len = lt-div-mul-add hl in
+  omega (hl, h1, h2)
+
+pub ring_advance_in_bounds : (idx len : ℕ) → 0 < len → ring_advance idx len < len
+ring_advance_in_bounds idx len hl = ring_wrap_in_bounds (idx + 1) len hl
+
+pub ring_delay_idx_in_bounds : (write delay len : ℕ) → 0 < len →
+  ring_delay_idx write delay len < len
+ring_delay_idx_in_bounds write delay len hl =
+  ring_wrap_in_bounds (write + (len - (delay % len))) len hl
+
+-- Sample frame count & interleaved buffer indexing bounds
+
+pub samples_for_duration_mono : (s1 s2 sr : ℕ) → s1 ≤ s2 →
+  samples_for_duration s1 sr ≤ samples_for_duration s2 sr
+samples_for_duration_mono s1 s2 sr hs = mul-le-mul_right sr hs
+
+pub audio_buf_idx_in_bounds : (frames ch frame chan : ℕ) →
+  frame < frames → chan < ch →
+  audio_sample_idx frame ch chan < frames * ch
+audio_buf_idx_in_bounds frames ch frame chan hf hc =
+  let hle : suc frame * ch ≤ frames * ch = mul-le-mul_right ch hf in
+  let hstep : suc frame * ch ≡ frame * ch + ch = suc-mul frame ch in
+  let hc2 : ch * frames ≡ frames * ch = mul_comm ch frames in
+  omega (hc, hle, hstep, hc2)

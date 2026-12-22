@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rattlefx": {
+      "command": "rust-engine/target/release/rattlefx-cli",
+      "args": ["mcp"]
+    }
+  }
+}

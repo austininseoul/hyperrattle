@@ -1,0 +1,111 @@
+# RattleFX Formal Verification Links: AnTT definitions -> crates/*.rt & rust-engine/src/rt_core/
+# Format: Module.name  engine::function  limit | limit/step ...
+# Run `python3 tools/check_proofs.py --write-vectors` to regenerate verification/vectors.tsv.
+
+# Suite 1: Time (crates/time/src/lib.rt -> rt_core::time)
+Time.TICKS_PER_SEC rt_core::time::TICKS_PER_SEC
+Time.frame_start rt_core::time::frame_to_ticks 100000 120 1411200000
+Time.frame_at rt_core::time::ticks_to_frame 141120000000 120 1411200000
+Time.df_label rt_core::time::format_drop_frame_2997 5178816
+Time.df_frame rt_core::time::drop_frame_2997_to_frame 2591999
+Time.df60_label rt_core::time::frame_to_drop_frame_5994 5178816
+Time.df60_frame rt_core::time::timecode_to_frame 5183999
+Time.stretch_time rt_core::time::stretch_time_ticks 1000000000 100000
+Time.reverse_time rt_core::time::reverse_time_ticks 1000000 1000000
+Time.clamp_shutter rt_core::compose::shutter_sample_ticks 1440/10
+Time.shutter_sample rt_core::compose::shutter_sample_ticks 100000 10000 64 64
+
+# Suite 2: Geom3D (crates/geom/src/lib.rt -> rt_core::geom)
+Geom3D.FP_SCALE rt_core::geom::FP_SCALE
+Geom3D.TILE_SIZE rt_core::geom::TILE_SIZE
+Geom3D.min_n rt_core::geom::min_u32 4294967295 4294967295
+Geom3D.max_n rt_core::geom::max_u32 4294967295 4294967295
+Geom3D.clamp_n rt_core::geom::clamp_u32 4294967295 4294967295 4294967295
+Geom3D.rect_meet_len rt_core::geom::intersect_rect 16384 16384 16384 16384
+Geom3D.tiles_needed rt_core::geom::tiles_needed 16384/64
+Geom3D.bilinear_w00 rt_core::surface::sample_bilinear 256/16 256/16
+Geom3D.bilinear_w11 rt_core::surface::sample_bilinear 256/16 256/16
+Geom3D.bilinear_interp rt_core::surface::sample_bilinear 255 255 255 255 256 256
+Geom3D.nearest_coord rt_core::geom::clamp_rect 4096 4096 4096
+Geom3D.depth_norm_fp rt_core::geom::project_point_fp 100000 1000 100000
+Geom3D.scale_fp rt_core::geom::mat4_mul 100000 20000
+
+# Suite 3: Color38 (crates/color/src/lib.rt -> rt_core::color)
+Color38.clamp_u8 rt_core::color::clamp_u8_u32 1024/4
+Color38.u8_to_u16 rt_core::color::srgb_to_linear_u16 255/1
+Color38.u16_to_u8 rt_core::color::linear_to_srgb_u8 65535/257
+Color38.luma_u8 rt_core::color::luma_8 255/15 255/15 255/15
+Color38.premul_u8 rt_core::color::premultiply_8 255/5 255/5
+Color38.lerp_u8 rt_core::color::blend_pixel 255/15 255/15 255/15
+Color38.blend_darken rt_core::color::blend_channel 255/5 255/5
+Color38.blend_multiply rt_core::color::blend_channel 255/5 255/5
+Color38.blend_linear_burn rt_core::color::blend_channel 255/5 255/5
+Color38.blend_add rt_core::color::blend_channel 255/5 255/5
+Color38.blend_lighten rt_core::color::blend_channel 255/5 255/5
+Color38.blend_screen rt_core::color::blend_channel 255/5 255/5
+Color38.blend_overlay rt_core::color::blend_channel 255/5 255/5
+Color38.blend_hard_light rt_core::color::blend_channel 255/5 255/5
+Color38.blend_difference rt_core::color::blend_channel 255/5 255/5
+Color38.blend_exclusion rt_core::color::blend_channel 255/5 255/5
+Color38.blend_subtract rt_core::color::blend_channel 255/5 255/5
+Color38.blend_hard_mix rt_core::color::blend_channel 255/5 255/5
+Color38.blend_stencil_alpha rt_core::color::blend_pixel 255/5 255/5
+Color38.blend_silhouette_alpha rt_core::color::blend_pixel 255/5 255/5
+Color38.blend_alpha_add rt_core::color::blend_pixel 255/5 255/5
+
+# Suite 4: Keyframe (crates/keyframe/src/lib.rt -> rt_core::keyframe)
+Keyframe.KF_SCALE rt_core::keyframe::MAX_INFLUENCE_FP
+Keyframe.lerp_fp rt_core::keyframe::eval_track_1d 100000 100000 10000
+Keyframe.bernstein_b0 rt_core::keyframe::eval_cubic_bezier_1d_fp 10000/100
+Keyframe.bernstein_b1 rt_core::keyframe::eval_cubic_bezier_1d_fp 10000/100
+Keyframe.bernstein_b2 rt_core::keyframe::eval_cubic_bezier_1d_fp 10000/100
+Keyframe.bernstein_b3 rt_core::keyframe::eval_cubic_bezier_1d_fp 10000/100
+Keyframe.bezier_eval rt_core::keyframe::eval_cubic_bezier_fp 10000 10000 10000 10000 10000
+Keyframe.roving_time rt_core::keyframe::compute_roving_time 10000 20000 10000 10000
+Keyframe.clamp_influence rt_core::keyframe::easy_ease_handle 20000/200
+
+# Suite 5: Surface (crates/surface/src/lib.rt -> rt_core::surface)
+Surface.pixel_idx rt_core::surface::pixel_offset 16384 16383 16383
+Surface.rgba_byte_offset rt_core::surface::pixel_offset 16384 16383 16383
+Surface.matte_alpha rt_core::surface::apply_track_matte_alpha 255/5 255/5
+Surface.matte_alpha_inv rt_core::surface::apply_track_matte_alpha 255/5 255/5
+Surface.mask_add rt_core::surface::combine_mask_alpha 255/5 255/5
+Surface.mask_subtract rt_core::surface::combine_mask_alpha 255/5 255/5
+Surface.mask_intersect rt_core::surface::combine_mask_alpha 255/5 255/5
+Surface.blur_diameter rt_core::surface::box_blur_alpha_1d 500/5
+
+# Suite 6: Vector (crates/vector/src/lib.rt -> rt_core::vector)
+Vector.trim_clamp rt_core::vector::trim_path 20000/200
+Vector.trim_span rt_core::vector::trim_path 10000/500 10000/500
+Vector.trim_offset_wrap rt_core::vector::trim_path 50000/500
+Vector.polystar_verts rt_core::vector::polystar_path 64/1
+Vector.repeater_clamp rt_core::vector::rasterize_path_mask 2000/20
+Vector.round_corner_clamp rt_core::vector::round_corners 1000 2000 2000
+
+# Suite 7: Compose (crates/compose/src/lib.rt -> rt_core::compose)
+Compose.over_alpha rt_core::compose::composite_over 255/5 255/5
+Compose.eff_opacity rt_core::compose::composite_layer_with_mode 255/5 255/5
+Compose.style_spread_px rt_core::compose::apply_drop_shadow_8 250/10 100/5
+Compose.glow_range_clamp rt_core::compose::apply_drop_shadow_8 200/2
+Compose.color_overlay_ch rt_core::compose::apply_color_overlay_8 255/15 255/15 255/15
+Compose.stroke_style_alpha rt_core::compose::apply_stroke_outline_8 255/5 255/5
+Compose.shutter_avg rt_core::compose::shutter_sample_ticks 16320 64
+
+# Suite 8: Audio (crates/audio/src/lib.rt -> rt_core::audio)
+Audio.clamp_sample rt_core::audio::clamp_sample_i32 65535/255
+Audio.stereo_mix rt_core::audio::mix_stereo_i32 65535 65535
+Audio.pan_left_gain rt_core::audio::pan_gains_fp 15000/250
+Audio.pan_right_gain rt_core::audio::pan_gains_fp 15000/250
+Audio.apply_gain rt_core::audio::apply_gain_fp 32767 20000
+Audio.peak_meter rt_core::audio::peak_amplitude 65535 65535
+Audio.ring_wrap rt_core::audio::simple_delay_i32 100000 48000
+Audio.ring_delay_idx rt_core::audio::simple_delay_i32 48000 48000 48000
+
+# Suite 9: RenderSafety (crates/project/src/lib.rt -> rt_core::project)
+RenderSafety.frame_range_count rt_core::project::render_frame_count 10000 10000
+RenderSafety.queue_progress_pct rt_core::project::render_frame_count 1000 1000
+RenderSafety.pad4 rt_core::project::validate_comp_header 1024/4
+RenderSafety.exr_scanline_bytes rt_core::project::validate_comp_header 7680 8
+RenderSafety.prores_slice_count rt_core::project::validate_comp_header 512/4
+RenderSafety.frame_bytes_f32 rt_core::project::validate_comp_header 7680 4320
+RenderSafety.undo_push_len rt_core::project::count_active_layers 500 500

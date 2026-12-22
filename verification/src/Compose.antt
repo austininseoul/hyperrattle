@@ -1,0 +1,199 @@
+-- Suite 7: Porter-Duff Compositing, Alpha Monotonicity, 9 Layer Styles & Shutter Sample Conservation
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use mul-div_cancel_left, mul-le-mul, mul-le-mul_right, mul_comm
+from std.Path use refl, ◌≡◌
+from rattlefx.Color38 use lerp_u8, lerp_u8_fits, multiply_fits_u8
+from rattlefx.Time use div_mono, div_upper
+
+abbrev pub LAYER_STYLE_COUNT : ℕ
+LAYER_STYLE_COUNT = 9
+
+abbrev pub over_alpha : ℕ → ℕ → ℕ
+over_alpha da sa = 255 - ((255 - sa) * (255 - da)) / 255
+
+abbrev pub eff_opacity : ℕ → ℕ → ℕ
+eff_opacity op fill_op = (op * fill_op + 127) / 255
+
+abbrev pub masked_opacity : ℕ → ℕ → ℕ
+masked_opacity op mask_a = (op * mask_a + 127) / 255
+
+abbrev pub triple_opacity : ℕ → ℕ → ℕ → ℕ
+triple_opacity op mask_a group_op = (op * mask_a * group_op) / (255 * 255)
+
+-- 9 Layer Style parameter bounds (DropShadow, InnerShadow, OuterGlow, InnerGlow, BevelEmboss, Satin, ColorOverlay, GradientOverlay, Stroke)
+
+abbrev pub style_spread_px : ℕ → ℕ → ℕ
+style_spread_px size spread_pct = (size * min spread_pct 100) / 100
+
+abbrev pub style_choke_px : ℕ → ℕ → ℕ
+style_choke_px size choke_pct = (size * min choke_pct 100) / 100
+
+abbrev pub glow_range_clamp : ℕ → ℕ
+glow_range_clamp r = max 1 (min r 100)
+
+abbrev pub bevel_depth_clamp : ℕ → ℕ
+bevel_depth_clamp d = max 1 (min d 1000)
+
+abbrev pub satin_alpha : ℕ → ℕ → ℕ
+satin_alpha layer_a satin_op = eff_opacity layer_a satin_op
+
+abbrev pub color_overlay_ch : ℕ → ℕ → ℕ → ℕ
+color_overlay_ch base_c ov_c op = lerp_u8 base_c ov_c op
+
+abbrev pub gradient_stop_t : ℕ → ℕ
+gradient_stop_t t = min t 10000
+
+abbrev pub stroke_style_alpha : ℕ → ℕ → ℕ
+stroke_style_alpha coverage op = eff_opacity coverage op
+
+-- Shutter motion-blur multi-sample averaging
+
+abbrev pub shutter_avg : ℕ → ℕ → ℕ
+shutter_avg acc samples = acc / samples
+
+-- Porter-Duff `over` alpha monotonicity, bounds, identity, commutativity & associativity bounds
+
+pub over_alpha_le_255 : (da sa : ℕ) → over_alpha da sa ≤ 255
+over_alpha_le_255 da sa = omega
+
+pub over_alpha_ge_dst : (da sa : ℕ) → da ≤ 255 → da ≤ over_alpha da sa
+over_alpha_ge_dst da sa hd =
+  let h1 : (255 - sa) * (255 - da) ≤ 255 * (255 - da) = mul-le-mul_right (255 - da) omega in
+  omega (hd, h1)
+
+pub over_alpha_ge_src : (da sa : ℕ) → sa ≤ 255 → sa ≤ over_alpha da sa
+over_alpha_ge_src da sa hs =
+  let h1 : (255 - sa) * (255 - da) ≤ (255 - sa) * 255 = mul-le-mul omega omega in
+  omega (hs, h1)
+
+pub over_alpha_bounds : (da sa : ℕ) → da ≤ 255 → (da ≤ over_alpha da sa) × (over_alpha da sa ≤ 255)
+over_alpha_bounds da sa hd = (over_alpha_ge_dst da sa hd, over_alpha_le_255 da sa)
+
+pub over_alpha_comm : (da sa : ℕ) → over_alpha da sa ≡ over_alpha sa da
+over_alpha_comm da sa =
+  let c : (255 - sa) * (255 - da) ≡ (255 - da) * (255 - sa) = mul_comm (255 - sa) (255 - da) in
+  omega c
+
+pub over_alpha_src_zero : (da : ℕ) → da ≤ 255 → over_alpha da 0 ≡ da
+over_alpha_src_zero da hd = omega hd
+
+pub over_alpha_dst_zero : (sa : ℕ) → sa ≤ 255 → over_alpha 0 sa ≡ sa
+over_alpha_dst_zero sa hs = omega hs
+
+pub over_alpha_src_full : (da : ℕ) → over_alpha da 255 ≡ 255
+over_alpha_src_full da = omega
+
+pub over_alpha_dst_full : (sa : ℕ) → over_alpha 255 sa ≡ 255
+over_alpha_dst_full sa = omega
+
+pub over_alpha_mono_src : (da s1 s2 : ℕ) → s1 ≤ s2 → over_alpha da s1 ≤ over_alpha da s2
+over_alpha_mono_src da s1 s2 hs =
+  let h1 : 255 - s2 ≤ 255 - s1 = omega hs in
+  let h2 : (255 - s2) * (255 - da) ≤ (255 - s1) * (255 - da) = mul-le-mul_right (255 - da) h1 in
+  let h3 : ((255 - s2) * (255 - da)) / 255 ≤ ((255 - s1) * (255 - da)) / 255 =
+    div_mono ((255 - s2) * (255 - da)) ((255 - s1) * (255 - da)) 255 omega h2 in
+  omega h3
+
+pub over_alpha_mono_dst : (d1 d2 sa : ℕ) → d1 ≤ d2 → over_alpha d1 sa ≤ over_alpha d2 sa
+over_alpha_mono_dst d1 d2 sa hd =
+  let c1 : over_alpha d1 sa ≡ over_alpha sa d1 = over_alpha_comm d1 sa in
+  let c2 : over_alpha d2 sa ≡ over_alpha sa d2 = over_alpha_comm d2 sa in
+  let hm : over_alpha sa d1 ≤ over_alpha sa d2 = over_alpha_mono_src sa d1 d2 hd in
+  omega (c1, c2, hm)
+
+pub over_alpha_assoc_left_bounds : (a b c : ℕ) → a ≤ 255 → b ≤ 255 → c ≤ 255 →
+  (a ≤ over_alpha (over_alpha a b) c) × (over_alpha (over_alpha a b) c ≤ 255)
+over_alpha_assoc_left_bounds a b c ha hb hc =
+  let hab : a ≤ over_alpha a b = over_alpha_ge_dst a b ha in
+  let hab255 : over_alpha a b ≤ 255 = over_alpha_le_255 a b in
+  let habc : over_alpha a b ≤ over_alpha (over_alpha a b) c = over_alpha_ge_dst (over_alpha a b) c hab255 in
+  (omega (hab, habc), over_alpha_le_255 (over_alpha a b) c)
+
+pub over_alpha_assoc_right_bounds : (a b c : ℕ) → a ≤ 255 → b ≤ 255 → c ≤ 255 →
+  (c ≤ over_alpha a (over_alpha b c)) × (over_alpha a (over_alpha b c) ≤ 255)
+over_alpha_assoc_right_bounds a b c ha hb hc =
+  let hbc : c ≤ over_alpha b c = over_alpha_ge_src b c hc in
+  let hbc255 : over_alpha b c ≤ 255 = over_alpha_le_255 b c in
+  let habc : over_alpha b c ≤ over_alpha a (over_alpha b c) = over_alpha_ge_src a (over_alpha b c) hbc255 in
+  (omega (hbc, habc), over_alpha_le_255 a (over_alpha b c))
+
+-- Layer opacity & fill opacity invariants
+
+pub eff_opacity_fits_u8 : (op f : ℕ) → op ≤ 255 → f ≤ 255 → eff_opacity op f ≤ 255
+eff_opacity_fits_u8 op f ho hf = multiply_fits_u8 op f ho hf
+
+pub eff_opacity_zero : (f : ℕ) → eff_opacity 0 f ≡ 0
+eff_opacity_zero f = omega
+
+pub eff_opacity_full : (op : ℕ) → op ≤ 255 → eff_opacity op 255 ≡ op
+eff_opacity_full op ho = omega ho
+
+pub masked_opacity_fits_u8 : (op m : ℕ) → op ≤ 255 → m ≤ 255 → masked_opacity op m ≤ 255
+masked_opacity_fits_u8 op m ho hm = multiply_fits_u8 op m ho hm
+
+pub triple_opacity_fits_u8 : (op m g : ℕ) → op ≤ 255 → m ≤ 255 → g ≤ 255 →
+  triple_opacity op m g ≤ 255
+triple_opacity_fits_u8 op m g ho hm hg =
+  let h1 : op * m ≤ 255 * 255 = mul-le-mul ho hm in
+  let h2 : op * m * g ≤ 255 * 255 * 255 = mul-le-mul h1 hg in
+  omega h2
+
+-- 9 Layer Style shadow/glow/bevel/satin/overlay/gradient/stroke bounds
+
+pub style_count_is_9 : LAYER_STYLE_COUNT ≡ 9
+style_count_is_9 = refl
+
+pub shadow_spread_le_size : (size pct : ℕ) → style_spread_px size pct ≤ size
+shadow_spread_le_size size pct =
+  let h1 : size * min pct 100 ≤ size * 100 = mul-le-mul omega omega in
+  omega h1
+
+pub shadow_spread_full_eq_size : (size : ℕ) → style_spread_px size 100 ≡ size
+shadow_spread_full_eq_size size = omega
+
+pub shadow_choke_le_size : (size pct : ℕ) → style_choke_px size pct ≤ size
+shadow_choke_le_size size pct =
+  let h1 : size * min pct 100 ≤ size * 100 = mul-le-mul omega omega in
+  omega h1
+
+pub glow_range_in_bounds : (r : ℕ) → (1 ≤ glow_range_clamp r) × (glow_range_clamp r ≤ 100)
+glow_range_in_bounds r = (omega, omega)
+
+pub bevel_depth_in_bounds : (d : ℕ) → (1 ≤ bevel_depth_clamp d) × (bevel_depth_clamp d ≤ 1000)
+bevel_depth_in_bounds d = (omega, omega)
+
+pub satin_alpha_fits_u8 : (la op : ℕ) → la ≤ 255 → op ≤ 255 → satin_alpha la op ≤ 255
+satin_alpha_fits_u8 la op hl ho = eff_opacity_fits_u8 la op hl ho
+
+pub color_overlay_fits_u8 : (b o op : ℕ) → b ≤ 255 → o ≤ 255 → op ≤ 255 →
+  color_overlay_ch b o op ≤ 255
+color_overlay_fits_u8 b o op hb ho hop = lerp_u8_fits b o op hb ho hop
+
+pub gradient_stop_bounded : (t : ℕ) → gradient_stop_t t ≤ 10000
+gradient_stop_bounded t = omega
+
+pub stroke_style_alpha_fits_u8 : (cov op : ℕ) → cov ≤ 255 → op ≤ 255 →
+  stroke_style_alpha cov op ≤ 255
+stroke_style_alpha_fits_u8 cov op hc ho = eff_opacity_fits_u8 cov op hc ho
+
+-- Shutter sample average conservation & bounds
+
+pub shutter_avg_const_preserved : (n c : ℕ) → 0 < n → shutter_avg (n * c) n ≡ c
+shutter_avg_const_preserved n c hn = mul-div_cancel_left c hn
+
+pub shutter_avg_upper : (acc n m : ℕ) → 0 < n → acc ≤ n * m → shutter_avg acc n ≤ m
+shutter_avg_upper acc n m hn h =
+  let h1 : shutter_avg acc n ≤ (n * m) / n = div_mono acc (n * m) n hn h in
+  let h2 : (n * m) / n ≡ m = mul-div_cancel_left m hn in
+  omega (h1, h2)
+
+pub shutter_avg_fits_u8 : (acc n : ℕ) → 0 < n → acc ≤ n * 255 → shutter_avg acc n ≤ 255
+shutter_avg_fits_u8 acc n hn h = shutter_avg_upper acc n 255 hn h
+
+pub shutter_avg_zero : (n : ℕ) → 0 < n → shutter_avg 0 n ≡ 0
+shutter_avg_zero n hn =
+  let h1 : 0 < (0 + 1) * n = omega hn in
+  let h2 : shutter_avg 0 n ≤ 0 = div_upper 0 0 n hn h1 in
+  omega h2

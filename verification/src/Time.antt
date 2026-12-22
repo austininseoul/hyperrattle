@@ -1,0 +1,362 @@
+-- Suite 1: Rational Time, Frame Monotonicity, 29.97/59.94 Drop-Frame, Work Area, Stretch & Shutter
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use add-mul, div-lt_iff_lt-mul, lt-div-mul-add, mul-div_cancel_left, mul-le-mul, mul-le-mul_right, mul_comm
+from std.Path use ap, refl, ◌≡◌
+
+abbrev pub TICKS_PER_SEC : ℕ
+TICKS_PER_SEC = 1411200000
+
+abbrev pub STRETCH_IDENTITY : ℕ
+STRETCH_IDENTITY = 10000
+
+abbrev pub MAX_SHUTTER_ANGLE : ℕ
+MAX_SHUTTER_ANGLE = 720
+
+abbrev pub div_up : ℕ → ℕ → ℕ
+div_up x k = (x + (k - 1)) / k
+
+abbrev pub rest_up : ℕ → ℕ → ℕ
+rest_up x k = (x + 1) - x / k * k
+
+abbrev pub frame_start : ℕ → ℕ → ℕ → ℕ
+frame_start n num d = div_up (n * d) num
+
+abbrev pub frame_at : ℕ → ℕ → ℕ → ℕ
+frame_at t num d = t * num / d
+
+abbrev pub df_label : ℕ → ℕ
+df_label f = f + 18 * (f / 17982) + 2 * (((f % 17982) - 2) / 1798)
+
+abbrev pub df_frame : ℕ → ℕ
+df_frame n = n - 2 * (n / 1800 - n / 18000)
+
+abbrev pub df60_label : ℕ → ℕ
+df60_label f = f + 36 * (f / 35964) + 4 * (((f % 35964) - 4) / 3596)
+
+abbrev pub df60_frame : ℕ → ℕ
+df60_frame n = n - 4 * (n / 3600 - n / 36000)
+
+abbrev pub stretch_time : ℕ → ℕ → ℕ
+stretch_time t pct_fp = (t * pct_fp) / STRETCH_IDENTITY
+
+abbrev pub reverse_time : ℕ → ℕ → ℕ
+reverse_time t dur = dur - t
+
+abbrev pub clamp_shutter : ℕ → ℕ
+clamp_shutter angle = min angle MAX_SHUTTER_ANGLE
+
+abbrev pub shutter_sample : ℕ → ℕ → ℕ → ℕ → ℕ
+shutter_sample t win i count = t + (i * win) / count
+
+-- Core division lemmas reused across all RattleFX verification suites
+
+pub div_lower : (x y k : ℕ) → 0 < k → y * k ≤ x → y ≤ x / k
+div_lower x y k hk h =
+  let h1 : x < x / k * k + k = lt-div-mul-add hk in
+  let h2 : (x / k + 1) * k ≡ x / k * k + 1 * k = add-mul (x / k) 1 k in
+  let h3 : k * y ≡ y * k = mul_comm k y in
+  let h4 : k * y < (x / k + 1) * k = omega (h, h1, h2, h3) in
+  let h5 : (k * y) / k < x / k + 1 = (div-lt_iff_lt-mul hk).1 h4 in
+  let h6 : (k * y) / k ≡ y = mul-div_cancel_left y hk in
+  omega (h5, h6)
+
+pub div_upper : (x y k : ℕ) → 0 < k → x < (y + 1) * k → x / k ≤ y
+div_upper x y k hk h =
+  let h1 : x / k < y + 1 = (div-lt_iff_lt-mul hk).1 h in
+  omega h1
+
+pub div_up_covers : (x k : ℕ) → 0 < k → x ≤ div_up x k * k
+div_up_covers x k hk =
+  let h1 : x + (k - 1) < (x + (k - 1)) / k * k + k = lt-div-mul-add hk in
+  omega (hk, h1)
+
+pub div_up_least : (x k n : ℕ) → 0 < k → x ≤ n * k → div_up x k ≤ n
+div_up_least x k n hk h =
+  let h1 : (n + 1) * k ≡ n * k + 1 * k = add-mul n 1 k in
+  let h2 : x + (k - 1) < (n + 1) * k = omega (hk, h, h1) in
+  div_upper (x + (k - 1)) n k hk h2
+
+pub div_up_le_self : (x k : ℕ) → 0 < k → div_up x k ≤ x
+div_up_le_self x k hk =
+  let h1 : x ≤ x = omega in
+  let h2 : 1 ≤ k = omega hk in
+  let h3 : x * 1 ≤ x * k = mul-le-mul h1 h2 in
+  let h4 : x ≤ x * k = omega h3 in
+  div_up_least x k x hk h4
+
+pub div_mul_le : (x k : ℕ) → 0 < k → x / k * k ≤ x
+div_mul_le x k hk =
+  let h1 : rest_up x k ≤ div_up (rest_up x k) k * k = div_up_covers (rest_up x k) k hk in
+  let h2 : (x / k + div_up (rest_up x k) k) * k ≡ x / k * k + div_up (rest_up x k) k * k =
+    add-mul (x / k) (div_up (rest_up x k) k) k in
+  let h3 : x < (x / k + div_up (rest_up x k) k) * k = omega (h1, h2) in
+  let h4 : x / k < x / k + div_up (rest_up x k) k = (div-lt_iff_lt-mul hk).1 h3 in
+  let h5 : div_up (rest_up x k) k ≤ rest_up x k = div_up_le_self (rest_up x k) k hk in
+  omega (h4, h5)
+
+pub div_mono : (a b k : ℕ) → 0 < k → a ≤ b → a / k ≤ b / k
+div_mono a b k hk h =
+  let h1 : a / k * k ≤ a = div_mul_le a k hk in
+  let h2 : a / k * k ≤ b = omega (h, h1) in
+  div_lower b (a / k) k hk h2
+
+pub div_exact : (q k r : ℕ) → r < k → (q * k + r) / k ≡ q
+div_exact q k r hr =
+  let hk : 0 < k = omega hr in
+  let h1 : (q + 1) * k ≡ q * k + 1 * k = add-mul q 1 k in
+  let h2 : q * k + r < (q + 1) * k = omega (h1, hr) in
+  let h3 : (q * k + r) / k ≤ q = div_upper (q * k + r) q k hk h2 in
+  let h4 : q * k ≤ q * k + r = omega in
+  let h5 : q ≤ (q * k + r) / k = div_lower (q * k + r) q k hk h4 in
+  omega (h3, h5)
+
+pub round_div_same : (x w : ℕ) → 0 < w → (x * w + w / 2) / w ≡ x
+round_div_same x w hw =
+  let h1 : w / 2 < w = omega hw in
+  div_exact x w (w / 2) h1
+
+pub round_div_error : (x k : ℕ) → 0 < k →
+  (2 * ((x + k / 2) / k * k) ≤ 2 * x + k) × (2 * x ≤ 2 * ((x + k / 2) / k * k) + k)
+round_div_error x k hk =
+  let h1 : (x + k / 2) / k * k ≤ x + k / 2 = div_mul_le (x + k / 2) k hk in
+  let h2 : x + k / 2 < (x + k / 2) / k * k + k = lt-div-mul-add hk in
+  (omega h1, omega h2)
+
+-- Rational frame-tick conversions & monotonicity
+
+pub frame_round_trip : (n num d : ℕ) → 0 < num → num ≤ d →
+  frame_at (frame_start n num d) num d ≡ n
+frame_round_trip n num d hn hd =
+  let h1 : n * d ≤ frame_start n num d * num = div_up_covers (n * d) num hn in
+  let h2 : frame_start n num d * num ≤ n * d + (num - 1) = div_mul_le (n * d + (num - 1)) num hn in
+  let h3 : (n + 1) * d ≡ n * d + 1 * d = add-mul n 1 d in
+  let h4 : 0 < d = omega (hn, hd) in
+  let h5 : frame_start n num d * num < (n + 1) * d = omega (hn, hd, h2, h3) in
+  let h6 : n ≤ frame_start n num d * num / d = div_lower (frame_start n num d * num) n d h4 h1 in
+  let h7 : frame_start n num d * num / d ≤ n = div_upper (frame_start n num d * num) n d h4 h5 in
+  omega (h6, h7)
+
+pub frame_start_is_first : (n num d : ℕ) → 0 < n → 0 < num → num ≤ d →
+  frame_at (frame_start n num d - 1) num d < n
+frame_start_is_first n num d ha hn hd =
+  let a1 : 1 ≤ n = omega ha in
+  let a2 : 1 ≤ d = omega (hn, hd) in
+  let h1 : 1 * 1 ≤ n * d = mul-le-mul a1 a2 in
+  let h2 : 1 * num ≤ n * d + (num - 1) = omega (hn, h1) in
+  let h3 : 1 ≤ frame_start n num d = div_lower (n * d + (num - 1)) 1 num hn h2 in
+  let h4 : (frame_start n num d - 1) + 1 ≡ frame_start n num d = omega h3 in
+  let h5 : ((frame_start n num d - 1) + 1) * num ≡ frame_start n num d * num = ap (λ k. k * num) h4 in
+  let h6 : ((frame_start n num d - 1) + 1) * num ≡ (frame_start n num d - 1) * num + 1 * num =
+    add-mul (frame_start n num d - 1) 1 num in
+  let h7 : frame_start n num d * num ≤ n * d + (num - 1) = div_mul_le (n * d + (num - 1)) num hn in
+  let h8 : (frame_start n num d - 1) * num < n * d = omega (hn, h1, h5, h6, h7) in
+  let h9 : 0 < d = omega a2 in
+  (div-lt_iff_lt-mul h9).1 h8
+
+pub frame_start_has_no_drift : (n num d : ℕ) → 0 < num →
+  (n * d ≤ frame_start n num d * num) × (frame_start n num d * num < n * d + num)
+frame_start_has_no_drift n num d hn =
+  let h1 : n * d ≤ frame_start n num d * num = div_up_covers (n * d) num hn in
+  let h2 : frame_start n num d * num ≤ n * d + (num - 1) = div_mul_le (n * d + (num - 1)) num hn in
+  (h1, omega (hn, h2))
+
+pub frame_start_keeps_order : (a b num d : ℕ) → 0 < num → a ≤ b →
+  frame_start a num d ≤ frame_start b num d
+frame_start_keeps_order a b num d hn hab =
+  let h1 : a * d ≤ b * d = mul-le-mul_right d hab in
+  let h2 : a * d + (num - 1) ≤ b * d + (num - 1) = omega h1 in
+  div_mono (a * d + (num - 1)) (b * d + (num - 1)) num hn h2
+
+pub frame_durations_add : (n num d : ℕ) → 0 < num →
+  frame_start n num d + (frame_start (n + 1) num d - frame_start n num d) ≡ frame_start (n + 1) num d
+frame_durations_add n num d hn =
+  let h1 : n ≤ n + 1 = omega in
+  let h2 : frame_start n num d ≤ frame_start (n + 1) num d = frame_start_keeps_order n (n + 1) num d hn h1 in
+  omega h2
+
+pub frame_at_mono : (t1 t2 num d : ℕ) → 0 < d → t1 ≤ t2 →
+  frame_at t1 num d ≤ frame_at t2 num d
+frame_at_mono t1 t2 num d hd ht =
+  let h1 : t1 * num ≤ t2 * num = mul-le-mul_right num ht in
+  div_mono (t1 * num) (t2 * num) d hd h1
+
+pub frame_start_zero : (num d : ℕ) → 0 < num → frame_start 0 num d ≡ 0
+frame_start_zero num d hn =
+  let h1 : 0 * d + (num - 1) < (0 + 1) * num = omega hn in
+  let h2 : frame_start 0 num d ≤ 0 = div_upper (0 * d + (num - 1)) 0 num hn h1 in
+  omega h2
+
+pub frame_at_zero : (num d : ℕ) → 0 < d → frame_at 0 num d ≡ 0
+frame_at_zero num d hd =
+  let h1 : 0 * num < (0 + 1) * d = omega hd in
+  let h2 : frame_at 0 num d ≤ 0 = div_upper (0 * num) 0 d hd h1 in
+  omega h2
+
+-- Exact tick counts for all standard film/broadcast/web frame rates at TICKS_PER_SEC = 1,411,200,000
+
+pub fps24_ticks_exact : (n : ℕ) → frame_start n 24 TICKS_PER_SEC ≡ n * 58800000
+fps24_ticks_exact n = omega
+
+pub fps25_ticks_exact : (n : ℕ) → frame_start n 25 TICKS_PER_SEC ≡ n * 56448000
+fps25_ticks_exact n = omega
+
+pub fps30_ticks_exact : (n : ℕ) → frame_start n 30 TICKS_PER_SEC ≡ n * 47040000
+fps30_ticks_exact n = omega
+
+pub fps48_ticks_exact : (n : ℕ) → frame_start n 48 TICKS_PER_SEC ≡ n * 29400000
+fps48_ticks_exact n = omega
+
+pub fps50_ticks_exact : (n : ℕ) → frame_start n 50 TICKS_PER_SEC ≡ n * 28224000
+fps50_ticks_exact n = omega
+
+pub fps60_ticks_exact : (n : ℕ) → frame_start n 60 TICKS_PER_SEC ≡ n * 23520000
+fps60_ticks_exact n = omega
+
+pub fps120_ticks_exact : (n : ℕ) → frame_start n 120 TICKS_PER_SEC ≡ n * 11760000
+fps120_ticks_exact n = omega
+
+pub ntsc2997_ticks_exact : (n : ℕ) → frame_start n 30000 1412611200000 ≡ n * 47087040
+ntsc2997_ticks_exact n = omega
+
+pub film23976_ticks_exact : (n : ℕ) → frame_start n 24000 1412611200000 ≡ n * 58858800
+film23976_ticks_exact n = omega
+
+pub ntsc5994_ticks_exact : (n : ℕ) → frame_start n 60000 1412611200000 ≡ n * 23543520
+ntsc5994_ticks_exact n = omega
+
+-- 29.97 and 59.94 SMPTE Drop-Frame Timecode bijection and skip invariants
+
+pub df_label_tens : (f : ℕ) → df_label f / 18000 ≡ f / 17982
+df_label_tens f =
+  let h1 : ((f % 17982) - 2) / 1798 ≤ 9 = omega in
+  omega h1
+
+pub df_label_minutes : (f : ℕ) → df_label f / 1800 ≡ 10 * (f / 17982) + ((f % 17982) - 2) / 1798
+df_label_minutes f = omega
+
+pub df_round_trip : (f : ℕ) → df_frame (df_label f) ≡ f
+df_round_trip f =
+  let h1 : df_label f / 18000 ≡ f / 17982 = df_label_tens f in
+  let h2 : df_label f / 1800 ≡ 10 * (f / 17982) + ((f % 17982) - 2) / 1798 = df_label_minutes f in
+  omega (h1, h2)
+
+pub df_label_is_valid : (f : ℕ) → df_label f % 1800 < 2 → df_label f % 18000 < 1800
+df_label_is_valid f h =
+  let h1 : df_label f / 18000 ≡ f / 17982 = df_label_tens f in
+  let h2 : df_label f / 1800 ≡ 10 * (f / 17982) + ((f % 17982) - 2) / 1798 = df_label_minutes f in
+  let h3 : ((f % 17982) - 2) / 1798 ≡ 0 = omega (h, h1, h2) in
+  omega (h, h1, h2, h3)
+
+pub df_label_increases : (f : ℕ) → df_label f < df_label (f + 1)
+df_label_increases f = omega
+
+pub df_inverse_in_minute : (n : ℕ) → 2 ≤ n % 1800 → df_label (df_frame n) ≡ n
+df_inverse_in_minute n h =
+  let h1 : n / 1800 ≤ 10 * (n / 18000) + 9 = omega in
+  let h2 : 10 * (n / 18000) ≤ n / 1800 = omega in
+  let h3 : df_frame n / 17982 ≡ n / 18000 = omega (h, h1, h2) in
+  let h4 : ((df_frame n % 17982) - 2) / 1798 ≡ n / 1800 - 10 * (n / 18000) = omega (h, h1, h2, h3) in
+  omega (h1, h2, h3, h4)
+
+pub df_inverse_in_tenth : (n : ℕ) → n % 18000 < 1800 → df_label (df_frame n) ≡ n
+df_inverse_in_tenth n h =
+  let h1 : n / 1800 ≡ 10 * (n / 18000) = omega h in
+  let h2 : df_frame n / 17982 ≡ n / 18000 = omega (h, h1) in
+  let h3 : ((df_frame n % 17982) - 2) / 1798 ≡ 0 = omega (h, h1, h2) in
+  omega (h1, h2, h3)
+
+pub df_one_hour : df_label 107892 ≡ 108000
+df_one_hour = omega
+
+pub df_one_day : df_label 2589408 ≡ 2592000
+df_one_day = omega
+
+pub df_error_of_one_day : 2589408 * 1001 + 2592 ≡ 86400 * 30000
+df_error_of_one_day = omega
+
+pub df60_round_trip : (f : ℕ) → df60_frame (df60_label f) ≡ f
+df60_round_trip f =
+  let h1 : ((f % 35964) - 4) / 3596 ≤ 9 = omega in
+  let h2 : df60_label f / 36000 ≡ f / 35964 = omega h1 in
+  let h3 : df60_label f / 3600 ≡ 10 * (f / 35964) + ((f % 35964) - 4) / 3596 = omega in
+  omega (h2, h3)
+
+pub df60_label_is_valid : (f : ℕ) → df60_label f % 3600 < 4 → df60_label f % 36000 < 3600
+df60_label_is_valid f h =
+  let h1 : ((f % 35964) - 4) / 3596 ≤ 9 = omega in
+  let h2 : df60_label f / 36000 ≡ f / 35964 = omega h1 in
+  let h3 : df60_label f / 3600 ≡ 10 * (f / 35964) + ((f % 35964) - 4) / 3596 = omega in
+  let h4 : ((f % 35964) - 4) / 3596 ≡ 0 = omega (h, h2, h3) in
+  omega (h, h2, h3, h4)
+
+pub df60_label_increases : (f : ℕ) → df60_label f < df60_label (f + 1)
+df60_label_increases f = omega
+
+pub clock_round_trip : (s : ℕ) → (s / 3600 * 60 + ((s / 60) % 60)) * 60 + (s % 60) ≡ s
+clock_round_trip s = omega
+
+-- Work-area clamping, time stretch, time reverse, and motion-blur shutter sampling
+
+pub work_area_clamp_in_bounds : (t lo hi : ℕ) → lo ≤ hi →
+  (lo ≤ max lo (min t hi)) × (max lo (min t hi) ≤ hi)
+work_area_clamp_in_bounds t lo hi h = (omega h, omega h)
+
+pub work_area_len_le_duration : (dur start_t span : ℕ) →
+  let s = min start_t dur in
+  let w = min span (dur - s) in
+  s + w ≤ dur
+work_area_len_le_duration dur start_t span = omega
+
+pub work_area_clamp_idempotent : (t lo hi : ℕ) → lo ≤ hi →
+  max lo (min (max lo (min t hi)) hi) ≡ max lo (min t hi)
+work_area_clamp_idempotent t lo hi h = omega h
+
+pub time_stretch_identity_100 : (t : ℕ) → stretch_time t STRETCH_IDENTITY ≡ t
+time_stretch_identity_100 t = omega
+
+pub time_stretch_mono : (t1 t2 pct : ℕ) → t1 ≤ t2 →
+  stretch_time t1 pct ≤ stretch_time t2 pct
+time_stretch_mono t1 t2 pct ht =
+  let h1 : t1 * pct ≤ t2 * pct = mul-le-mul_right pct ht in
+  div_mono (t1 * pct) (t2 * pct) STRETCH_IDENTITY omega h1
+
+pub time_stretch_zero : (pct : ℕ) → stretch_time 0 pct ≡ 0
+time_stretch_zero pct = omega
+
+pub time_reverse_in_bounds : (t dur : ℕ) → t ≤ dur → reverse_time t dur ≤ dur
+time_reverse_in_bounds t dur h = omega h
+
+pub time_reverse_involution : (t dur : ℕ) → t ≤ dur → reverse_time (reverse_time t dur) dur ≡ t
+time_reverse_involution t dur h = omega h
+
+pub time_reverse_endpoints : (dur : ℕ) → (reverse_time 0 dur ≡ dur) × (reverse_time dur dur ≡ 0)
+time_reverse_endpoints dur = (omega, omega)
+
+pub shutter_angle_clamped : (angle : ℕ) → clamp_shutter angle ≤ MAX_SHUTTER_ANGLE
+shutter_angle_clamped angle = omega
+
+pub shutter_angle_zero : clamp_shutter 0 ≡ 0
+shutter_angle_zero = refl
+
+pub shutter_sample_in_window : (t win i count : ℕ) →
+  0 < win → 0 < count → i < count →
+  shutter_sample t win i count < t + win
+shutter_sample_in_window t win i count hw hc hi =
+  let h1 : i + 1 ≤ count = omega hi in
+  let h2 : (i + 1) * win ≤ count * win = mul-le-mul_right win h1 in
+  let h3 : (i + 1) * win ≡ i * win + 1 * win = add-mul i 1 win in
+  let h4 : i * win < count * win = omega (hw, h2, h3) in
+  let h5 : count * win ≡ win * count = mul_comm count win in
+  let h6 : i * win < win * count = omega (h4, h5) in
+  let h7 : (i * win) / count < win = (div-lt_iff_lt-mul hc).1 h6 in
+  omega h7
+
+pub shutter_sample_mono : (t win i j count : ℕ) →
+  0 < count → i ≤ j →
+  shutter_sample t win i count ≤ shutter_sample t win j count
+shutter_sample_mono t win i j count hc hij =
+  let h1 : i * win ≤ j * win = mul-le-mul_right win hij in
+  let h2 : (i * win) / count ≤ (j * win) / count = div_mono (i * win) (j * win) count hc h1 in
+  omega h2

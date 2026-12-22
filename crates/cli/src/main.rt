@@ -1,0 +1,276 @@
+#![targets("x86_64-linux")]
+
+/// Standalone zero-libc x86-64 ELF binary compiled directly by Anthropic's Rattle Stage-0 compiler.
+/// Commands:
+///   rattle-fx --version
+///   rattle-fx --info
+///   rattle-fx --help
+///   rattle-fx --self-test
+
+#[global_allocator]
+static HEAP: bump::PerThread = bump::PerThread;
+
+use alloc::vec::Vec;
+use audio::{
+    apply_gain_fp, audio_buffer_new, db_to_gain_fp, mix_stereo_i32, pan_gains_fp, peak_amplitude,
+    rms_amplitude, simple_delay_i32, simple_lowpass_i32,
+};
+use color::{BLEND_MODE_COUNT, BlendMode, Rgba8, blend_pixel};
+use compose::{
+    ShutterConfig, apply_color_overlay_8, apply_drop_shadow_8, apply_stroke_outline_8,
+    composite_layer_blend, composite_over_8, shutter_sample_ticks,
+};
+use geom::{FP_SCALE, Vec3i, mat4_identity, mat4_transform_point, sin_fp};
+use keyframe::{InterpType, Keyframe1D, easy_ease_handle, eval_track_1d};
+use os::{bytes_eq, exit_group, get_args, push_i64_dec, push_u32_dec, write_stderr, write_stdout};
+use project::{
+    CompHeader, LAYER_KIND_SHAPE, LayerHeader, comp_frame_ticks, layer_active_at,
+    render_frame_count, validate_comp_header,
+};
+use surface::{
+    MaskMode, TrackMatteMode, apply_track_matte_alpha, box_blur_alpha_1d, combine_mask_alpha,
+    get_rgba, sample_bilinear_8, set_rgba, surface_fill, surface_new,
+};
+use time::{FrameRate, TICKS_PER_SEC, drop_frame_2997_to_frame, frame_to_drop_frame_2997, frame_to_ticks};
+use vector::{
+    ellipse_path, offset_path, polystar_path, rasterize_path_mask, rect_path, round_corners,
+    trim_path, twist_path, wiggle_path, zigzag_path,
+};
+
+fn run_self_test() -> u8 {
+    // 1. Time: exact rational ticks & SMPTE 29.97 drop-frame roundtrip
+    let fps30 = FrameRate::new(30, 1, false);
+    let t30 = frame_to_ticks(30, fps30);
+    if t30 != (TICKS_PER_SEC as i64) {
+        write_stderr(b"FAIL: time frame_to_ticks\n");
+        return 1;
+    }
+    let df_tc = frame_to_drop_frame_2997(1800);
+    if df_tc.minutes != 1 || df_tc.frames != 2 || drop_frame_2997_to_frame(df_tc) != 1800 {
+        write_stderr(b"FAIL: time drop-frame 29.97\n");
+        return 1;
+    }
+
+    // 2. Geom: fixed-point trig & identity 3D transform
+    let s90 = sin_fp(90_000);
+    if s90 < 9900 || s90 > 10100 {
+        write_stderr(b"FAIL: geom sin_fp(90deg)\n");
+        return 1;
+    }
+    let pt = mat4_transform_point(mat4_identity(), Vec3i::new(100, 200, 300));
+    if pt.x != 100 || pt.y != 200 || pt.z != 300 {
+        write_stderr(b"FAIL: geom mat4_identity\n");
+        return 1;
+    }
+
+    // 3. Color: 38 blend modes & pixel blending
+    let dst_px = Rgba8 { r: 200, g: 100, b: 50, a: 255 };
+    let src_px = Rgba8 { r: 128, g: 128, b: 128, a: 255 };
+    let mult_px = blend_pixel(dst_px, src_px, BlendMode::Multiply, 255, 0);
+    if mult_px.a != 255 || mult_px.r > 120 {
+        write_stderr(b"FAIL: color multiply blend\n");
+        return 1;
+    }
+
+    // 4. Keyframe: Easy Ease Bezier evaluation midpoint
+    let ease = easy_ease_handle();
+    let keys = [
+        Keyframe1D {
+            ticks: 0,
+            value_fp: 0,
+            in_interp: InterpType::Bezier,
+            out_interp: InterpType::Bezier,
+            in_ease: ease,
+            out_ease: ease,
+            roving: false,
+        },
+        Keyframe1D {
+            ticks: 600_000,
+            value_fp: 10_000,
+            in_interp: InterpType::Bezier,
+            out_interp: InterpType::Bezier,
+            in_ease: ease,
+            out_ease: ease,
+            roving: false,
+        },
+    ];
+    let mid_val = eval_track_1d(&keys, 300_000);
+    if mid_val < 4000 || mid_val > 6000 {
+        write_stderr(b"FAIL: keyframe eval_track_1d\n");
+        return 1;
+    }
+
+    // 5. Surface: Surface8 fill, bilinear sampling, mask combine, track matte, 1D box blur
+    let mut s1 = surface_new(16, 16);
+    surface_fill(&mut s1, 40, 80, 160, 255);
+    set_rgba(&mut s1, 4, 4, 255, 128, 64, 255);
+    let sampled = sample_bilinear_8(&s1, 4 * FP_SCALE, 4 * FP_SCALE);
+    if sampled.r != 255 || sampled.g != 128 || sampled.b != 64 {
+        write_stderr(b"FAIL: surface bilinear\n");
+        return 1;
+    }
+    if combine_mask_alpha(200, 100, MaskMode::Add) != 255 {
+        write_stderr(b"FAIL: surface mask add\n");
+        return 1;
+    }
+    if apply_track_matte_alpha(255, 255, 255, 255, 255, TrackMatteMode::LumaInverted) != 0 {
+        write_stderr(b"FAIL: surface track matte\n");
+        return 1;
+    }
+    let line = [0u8, 0u8, 255u8, 0u8, 0u8];
+    let blurred = box_blur_alpha_1d(&line, 1);
+    if blurred.len() != 5 || blurred[2] == 0 {
+        write_stderr(b"FAIL: surface box_blur_alpha_1d\n");
+        return 1;
+    }
+
+    // 6. Vector: shape generators, operators, and AA mask rasterizer
+    let r_path = rect_path(2, 2, 12, 12, 2);
+    let e_path = ellipse_path(8, 8, 5, 5);
+    let star = polystar_path(8, 8, 6, 3, 5, true, 0);
+    let trimmed = trim_path(&r_path, 0, 5000, 0);
+    let rounded = round_corners(&star, 1);
+    let expanded = offset_path(&e_path, 1);
+    let zig = zigzag_path(&r_path, 2, 2, true);
+    let twisted = twist_path(&star, 45_000, 8, 8, 10);
+    let wiggled = wiggle_path(&r_path, 1, 2, 42);
+    if trimmed.points.len() == 0
+        || rounded.points.len() == 0
+        || expanded.points.len() == 0
+        || zig.points.len() == 0
+        || twisted.points.len() == 0
+        || wiggled.points.len() == 0
+    {
+        write_stderr(b"FAIL: vector operators\n");
+        return 1;
+    }
+    let mask = rasterize_path_mask(16, 16, &e_path);
+    if mask.len() != 256 || mask[8 * 16 + 8] != 255 {
+        write_stderr(b"FAIL: vector rasterize_path_mask\n");
+        return 1;
+    }
+
+    // 7. Compose: shutter scheduling, blend compositing, and layer styles
+    let cfg = ShutterConfig { angle_deg: 180, phase_deg: -90, samples: 5 };
+    let st_mid = shutter_sample_ticks(100_000, 20_000, cfg, 2);
+    if st_mid != 100_000 {
+        write_stderr(b"FAIL: compose shutter_sample_ticks\n");
+        return 1;
+    }
+    let mut layer_s = surface_new(16, 16);
+    set_rgba(&mut layer_s, 8, 8, 250, 200, 50, 255);
+    apply_color_overlay_8(&mut layer_s, Rgba8 { r: 10, g: 20, b: 30, a: 255 }, 255);
+    if get_rgba(&layer_s, 8, 8).r != 10 {
+        write_stderr(b"FAIL: compose color overlay\n");
+        return 1;
+    }
+    let stroked = apply_stroke_outline_8(&layer_s, 1, Rgba8 { r: 255, g: 255, b: 255, a: 255 });
+    let shadowed = apply_drop_shadow_8(&stroked, 1, 1, 1, Rgba8 { r: 0, g: 0, b: 0, a: 255 }, 180);
+    composite_over_8(&mut s1, &shadowed, 200);
+    composite_layer_blend(&mut s1, &layer_s, 0, 0, BlendMode::Screen, 128);
+
+    // 8. Audio: Q16 buffer mix, pan, gain, peak/RMS, lowpass, delay
+    let mut abuf = audio_buffer_new(48_000, 2, 16);
+    let src_sig = [32768i32, -32768i32, 16384i32, -16384i32];
+    mix_stereo_i32(abuf.samples.as_mut_slice(), &src_sig, db_to_gain_fp(0));
+    let (pl, pr) = pan_gains_fp(0);
+    if pl < 7000 || pr < 7000 {
+        write_stderr(b"FAIL: audio pan_gains_fp\n");
+        return 1;
+    }
+    apply_gain_fp(abuf.samples.as_mut_slice(), 10_000);
+    let pk = peak_amplitude(abuf.samples.as_slice());
+    let rms = rms_amplitude(abuf.samples.as_slice());
+    if pk == 0 || rms == 0 {
+        write_stderr(b"FAIL: audio peak/rms\n");
+        return 1;
+    }
+    simple_lowpass_i32(abuf.samples.as_mut_slice(), 5000);
+    simple_delay_i32(abuf.samples.as_mut_slice(), 4, 3000, 5000);
+
+    // 9. Project: CompHeader validation, active layers, frame count
+    let comp = CompHeader {
+        w: 1920,
+        h: 1080,
+        fps_num: 30,
+        fps_den: 1,
+        duration_ticks: (TICKS_PER_SEC as i64) * 10,
+    };
+    if !validate_comp_header(comp) {
+        write_stderr(b"FAIL: project validate_comp_header\n");
+        return 1;
+    }
+    let ft = comp_frame_ticks(comp);
+    let frames = render_frame_count(comp.duration_ticks, ft);
+    if frames != 300 {
+        write_stderr(b"FAIL: project render_frame_count\n");
+        return 1;
+    }
+    let lh = LayerHeader {
+        id: 1,
+        kind_tag: LAYER_KIND_SHAPE,
+        in_ticks: 0,
+        out_ticks: 600_000,
+        start_ticks: 0,
+        is_3d: false,
+        enabled: true,
+    };
+    if !layer_active_at(lh, 300_000) {
+        write_stderr(b"FAIL: project layer_active_at\n");
+        return 1;
+    }
+
+    let mut msg: Vec<u8> = Vec::new();
+    msg.extend_from_bytes(b"PASS: rattle-fx self-test (blend_modes=");
+    push_u32_dec(&mut msg, BLEND_MODE_COUNT);
+    msg.extend_from_bytes(b", frames=");
+    push_u32_dec(&mut msg, frames as u32);
+    msg.extend_from_bytes(b", audio_peak=");
+    push_u32_dec(&mut msg, pk);
+    msg.extend_from_bytes(b", kf_mid=");
+    push_i64_dec(&mut msg, mid_val);
+    msg.extend_from_bytes(b")\n");
+    write_stdout(msg.as_slice());
+    0
+}
+
+fn print_info() {
+    let mut msg: Vec<u8> = Vec::new();
+    msg.extend_from_bytes(b"RattleFX Pure Rattle Core (Stage-0 zero-libc x86-64 ELF)\n");
+    msg.extend_from_bytes(b"  Crates: os, time, geom, color, keyframe, surface, vector, compose, audio, project, cli\n");
+    msg.extend_from_bytes(b"  Ticks/sec: ");
+    push_u32_dec(&mut msg, TICKS_PER_SEC as u32);
+    msg.extend_from_bytes(b"\n  Blend modes: ");
+    push_u32_dec(&mut msg, BLEND_MODE_COUNT);
+    msg.extend_from_bytes(b"\n  Fixed-point scale: ");
+    push_i64_dec(&mut msg, FP_SCALE);
+    msg.extend_from_bytes(b"\n");
+    write_stdout(msg.as_slice());
+}
+
+fn main() -> u8 {
+    let args = get_args();
+    if args.len() < 2 {
+        write_stdout(b"rattle-fx 0.1.0 (Rattle Stage-0 zero-libc ELF)\nUsage: rattle-fx --version | --info | --self-test | --help\n");
+        exit_group(0);
+    }
+    let cmd = args[1];
+    if bytes_eq(cmd, b"--version") {
+        write_stdout(b"rattle-fx 0.1.0 (pure Rattle, 0 libc deps)\n");
+        exit_group(0);
+    }
+    if bytes_eq(cmd, b"--info") {
+        print_info();
+        exit_group(0);
+    }
+    if bytes_eq(cmd, b"--help") || bytes_eq(cmd, b"-h") {
+        write_stdout(b"RattleFX pure Rattle CLI\n  --version    Show version\n  --info       Show core crate architecture\n  --self-test  Run pure-Rattle self-checks across all crates\n  --help       Show this help\n");
+        exit_group(0);
+    }
+    if bytes_eq(cmd, b"--self-test") {
+        let code = run_self_test();
+        exit_group(code);
+    }
+    write_stderr(b"Unknown command. Run --help.\n");
+    exit_group(2);
+}

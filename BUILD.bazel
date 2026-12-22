@@ -1,0 +1,18 @@
+load("@rules_rattle//rattle:defs.bzl", "rattle_binary", "rattle_library")
+
+rattle_library(name = "os", srcs = glob(["crates/os/src/**/*.rt"]), deps = [])
+rattle_library(name = "time", srcs = glob(["crates/time/src/**/*.rt"]), deps = [])
+rattle_library(name = "geom", srcs = glob(["crates/geom/src/**/*.rt"]), deps = [])
+rattle_library(name = "color", srcs = glob(["crates/color/src/**/*.rt"]), deps = [":geom"])
+rattle_library(name = "keyframe", srcs = glob(["crates/keyframe/src/**/*.rt"]), deps = [":time", ":geom"])
+rattle_library(name = "surface", srcs = glob(["crates/surface/src/**/*.rt"]), deps = [":geom", ":color"])
+rattle_library(name = "vector", srcs = glob(["crates/vector/src/**/*.rt"]), deps = [":geom", ":color", ":surface"])
+rattle_library(name = "compose", srcs = glob(["crates/compose/src/**/*.rt"]), deps = [":time", ":geom", ":color", ":keyframe", ":surface", ":vector"])
+rattle_library(name = "audio", srcs = glob(["crates/audio/src/**/*.rt"]), deps = [":time"])
+rattle_library(name = "project", srcs = glob(["crates/project/src/**/*.rt"]), deps = [":time", ":geom", ":color", ":keyframe", ":surface", ":vector", ":compose", ":audio"])
+
+rattle_binary(
+    name = "rattle-fx",
+    srcs = glob(["crates/cli/src/**/*.rt"]),
+    deps = [":os", ":time", ":geom", ":color", ":keyframe", ":surface", ":vector", ":compose", ":audio", ":project"],
+)

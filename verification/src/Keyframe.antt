@@ -1,0 +1,326 @@
+-- Suite 4: Keyframe Interpolation, Cubic Bezier Bernstein Partition of Unity, Hold, Roving & Easy Ease
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use add-mul, div-lt_iff_lt-mul, mul-add, mul-le-mul, mul-le-mul_right, mul_comm
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from rattlefx.Time use div_mono
+
+abbrev pub KF_SCALE : ℕ
+KF_SCALE = 10000
+
+abbrev pub BEZIER_DENOM : ℕ
+BEZIER_DENOM = 1000000000000
+
+abbrev pub EASE_MIN : ℕ
+EASE_MIN = 1
+
+abbrev pub EASE_MAX : ℕ
+EASE_MAX = 10000
+
+abbrev pub EASE_DEFAULT : ℕ
+EASE_DEFAULT = 3333
+
+abbrev pub lerp_fp : ℕ → ℕ → ℕ → ℕ
+lerp_fp a b t = (a * (KF_SCALE - t) + b * t) / KF_SCALE
+
+abbrev pub bernstein_b0 : ℕ → ℕ
+bernstein_b0 t = (KF_SCALE - t) * ((KF_SCALE - t) * (KF_SCALE - t))
+
+abbrev pub bernstein_b1 : ℕ → ℕ
+bernstein_b1 t = 2 * ((KF_SCALE - t) * ((KF_SCALE - t) * t)) + t * ((KF_SCALE - t) * (KF_SCALE - t))
+
+abbrev pub bernstein_b2 : ℕ → ℕ
+bernstein_b2 t = (KF_SCALE - t) * (t * t) + 2 * (t * ((KF_SCALE - t) * t))
+
+abbrev pub bernstein_b3 : ℕ → ℕ
+bernstein_b3 t = t * (t * t)
+
+abbrev pub bezier_eval : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+bezier_eval p0 p1 p2 p3 t =
+  (p0 * bernstein_b0 t + p1 * bernstein_b1 t + p2 * bernstein_b2 t + p3 * bernstein_b3 t) / BEZIER_DENOM
+
+abbrev pub hold_eval : ℕ → ℕ → ℕ → ℕ
+hold_eval v0 t0 t = v0
+
+abbrev pub roving_time : ℕ → ℕ → ℕ → ℕ → ℕ
+roving_time t0 t1 dist total = t0 + ((t1 - t0) * dist) / total
+
+abbrev pub clamp_influence : ℕ → ℕ
+clamp_influence inf = max EASE_MIN (min inf EASE_MAX)
+
+abbrev pub segment_progress : ℕ → ℕ → ℕ → ℕ
+segment_progress t t0 t1 = ((t - t0) * KF_SCALE) / (t1 - t0)
+
+-- Linear interpolation endpoints, convexity, constancy & monotonicity
+
+pub lerp_fp_at_zero : (a b : ℕ) → lerp_fp a b 0 ≡ a
+lerp_fp_at_zero a b = omega
+
+pub lerp_fp_at_full : (a b : ℕ) → lerp_fp a b KF_SCALE ≡ b
+lerp_fp_at_full a b = omega
+
+pub lerp_fp_upper : (a b t m : ℕ) → t ≤ KF_SCALE → a ≤ m → b ≤ m → lerp_fp a b t ≤ m
+lerp_fp_upper a b t m ht ha hb =
+  let h1 : a * (KF_SCALE - t) ≤ m * (KF_SCALE - t) = mul-le-mul_right (KF_SCALE - t) ha in
+  let h2 : b * t ≤ m * t = mul-le-mul_right t hb in
+  let h3 : m * ((KF_SCALE - t) + t) ≡ m * (KF_SCALE - t) + m * t = mul-add m (KF_SCALE - t) t in
+  let h4 : (KF_SCALE - t) + t ≡ KF_SCALE = omega ht in
+  let h5 : m * ((KF_SCALE - t) + t) ≡ m * KF_SCALE = ap (λ n. m * n) h4 in
+  omega (h1, h2, h3, h5)
+
+pub lerp_fp_lower : (a b t m : ℕ) → t ≤ KF_SCALE → m ≤ a → m ≤ b → m ≤ lerp_fp a b t
+lerp_fp_lower a b t m ht ha hb =
+  let h1 : m * (KF_SCALE - t) ≤ a * (KF_SCALE - t) = mul-le-mul_right (KF_SCALE - t) ha in
+  let h2 : m * t ≤ b * t = mul-le-mul_right t hb in
+  let h3 : m * ((KF_SCALE - t) + t) ≡ m * (KF_SCALE - t) + m * t = mul-add m (KF_SCALE - t) t in
+  let h4 : (KF_SCALE - t) + t ≡ KF_SCALE = omega ht in
+  let h5 : m * ((KF_SCALE - t) + t) ≡ m * KF_SCALE = ap (λ n. m * n) h4 in
+  omega (h1, h2, h3, h5)
+
+pub lerp_fp_convex_inc : (a b t : ℕ) → t ≤ KF_SCALE → a ≤ b →
+  (a ≤ lerp_fp a b t) × (lerp_fp a b t ≤ b)
+lerp_fp_convex_inc a b t ht hab =
+  (lerp_fp_lower a b t a ht omega hab, lerp_fp_upper a b t b ht hab omega)
+
+pub lerp_fp_convex_dec : (a b t : ℕ) → t ≤ KF_SCALE → b ≤ a →
+  (b ≤ lerp_fp a b t) × (lerp_fp a b t ≤ a)
+lerp_fp_convex_dec a b t ht hba =
+  (lerp_fp_lower a b t b ht hba omega, lerp_fp_upper a b t a ht omega hba)
+
+pub lerp_fp_const : (v t : ℕ) → t ≤ KF_SCALE → lerp_fp v v t ≡ v
+lerp_fp_const v t ht =
+  let h1 : lerp_fp v v t ≤ v = lerp_fp_upper v v t v ht omega omega in
+  let h2 : v ≤ lerp_fp v v t = lerp_fp_lower v v t v ht omega omega in
+  omega (h1, h2)
+
+pub lerp_fp_midpoint : (a b : ℕ) → lerp_fp a b 5000 ≡ (a + b) / 2
+lerp_fp_midpoint a b = omega
+
+pub lerp_fp_mono_t : (a b t1 t2 : ℕ) → a ≤ b → t1 ≤ t2 → t2 ≤ KF_SCALE →
+  lerp_fp a b t1 ≤ lerp_fp a b t2
+lerp_fp_mono_t a b t1 t2 hab ht12 ht2 =
+  let d1 : a * ((KF_SCALE - t2) + (t2 - t1)) ≡ a * (KF_SCALE - t2) + a * (t2 - t1) =
+    mul-add a (KF_SCALE - t2) (t2 - t1) in
+  let e1 : (KF_SCALE - t2) + (t2 - t1) ≡ KF_SCALE - t1 = omega (ht12, ht2) in
+  let p1 : a * (KF_SCALE - t1) ≡ a * (KF_SCALE - t2) + a * (t2 - t1) =
+    sym (ap (λ n. a * n) e1) ∙ d1 in
+  let d2 : b * (t1 + (t2 - t1)) ≡ b * t1 + b * (t2 - t1) = mul-add b t1 (t2 - t1) in
+  let e2 : t1 + (t2 - t1) ≡ t2 = omega ht12 in
+  let p2 : b * t2 ≡ b * t1 + b * (t2 - t1) = sym (ap (λ n. b * n) e2) ∙ d2 in
+  let hba : a * (t2 - t1) ≤ b * (t2 - t1) = mul-le-mul_right (t2 - t1) hab in
+  let hnum : a * (KF_SCALE - t1) + b * t1 ≤ a * (KF_SCALE - t2) + b * t2 = omega (p1, p2, hba) in
+  div_mono (a * (KF_SCALE - t1) + b * t1) (a * (KF_SCALE - t2) + b * t2) KF_SCALE omega hnum
+
+pub lerp_fp_sym : (a b t : ℕ) → t ≤ KF_SCALE →
+  lerp_fp a b t ≡ lerp_fp b a (KF_SCALE - t)
+lerp_fp_sym a b t ht =
+  let h1 : KF_SCALE - (KF_SCALE - t) ≡ t = omega ht in
+  let h2 : b * (KF_SCALE - (KF_SCALE - t)) ≡ b * t = ap (λ n. b * n) h1 in
+  omega h2
+
+-- Cubic Bezier Bernstein polynomial partition of unity (= 10000^3), endpoints, symmetry & convexity
+
+pub bernstein_partition_of_unity : (t : ℕ) → t ≤ KF_SCALE →
+  bernstein_b0 t + bernstein_b1 t + bernstein_b2 t + bernstein_b3 t ≡ BEZIER_DENOM
+bernstein_partition_of_unity t ht =
+  let hut : (KF_SCALE - t) + t ≡ KF_SCALE = omega ht in
+  let q1 : (KF_SCALE - t) * (KF_SCALE - t) + (KF_SCALE - t) * t ≡ (KF_SCALE - t) * KF_SCALE =
+    sym (mul-add (KF_SCALE - t) (KF_SCALE - t) t) ∙ ap (λ n. (KF_SCALE - t) * n) hut in
+  let q2 : t * (KF_SCALE - t) + t * t ≡ t * KF_SCALE =
+    sym (mul-add t (KF_SCALE - t) t) ∙ ap (λ n. t * n) hut in
+  let cut : t * (KF_SCALE - t) ≡ (KF_SCALE - t) * t = mul_comm t (KF_SCALE - t) in
+  let c1 : (KF_SCALE - t) * KF_SCALE ≡ KF_SCALE * (KF_SCALE - t) = mul_comm (KF_SCALE - t) KF_SCALE in
+  let c2 : t * KF_SCALE ≡ KF_SCALE * t = mul_comm t KF_SCALE in
+  let s1 : (KF_SCALE - t) * ((KF_SCALE - t) * (KF_SCALE - t)) + (KF_SCALE - t) * ((KF_SCALE - t) * t) ≡
+    (KF_SCALE - t) * ((KF_SCALE - t) * KF_SCALE) =
+    sym (mul-add (KF_SCALE - t) ((KF_SCALE - t) * (KF_SCALE - t)) ((KF_SCALE - t) * t)) ∙ ap (λ n. (KF_SCALE - t) * n) q1 in
+  let s2 : (KF_SCALE - t) * (t * (KF_SCALE - t)) + (KF_SCALE - t) * (t * t) ≡ (KF_SCALE - t) * (t * KF_SCALE) =
+    sym (mul-add (KF_SCALE - t) (t * (KF_SCALE - t)) (t * t)) ∙ ap (λ n. (KF_SCALE - t) * n) q2 in
+  let s2b : (KF_SCALE - t) * (t * (KF_SCALE - t)) ≡ (KF_SCALE - t) * ((KF_SCALE - t) * t) =
+    ap (λ n. (KF_SCALE - t) * n) cut in
+  let s3 : t * ((KF_SCALE - t) * (KF_SCALE - t)) + t * ((KF_SCALE - t) * t) ≡ t * ((KF_SCALE - t) * KF_SCALE) =
+    sym (mul-add t ((KF_SCALE - t) * (KF_SCALE - t)) ((KF_SCALE - t) * t)) ∙ ap (λ n. t * n) q1 in
+  let s4 : t * (t * (KF_SCALE - t)) + t * (t * t) ≡ t * (t * KF_SCALE) =
+    sym (mul-add t (t * (KF_SCALE - t)) (t * t)) ∙ ap (λ n. t * n) q2 in
+  let s4b : t * (t * (KF_SCALE - t)) ≡ t * ((KF_SCALE - t) * t) = ap (λ n. t * n) cut in
+  let hsum10 : (KF_SCALE - t) * KF_SCALE + t * KF_SCALE ≡ 100000000 = omega (hut, c1, c2) in
+  let su : (KF_SCALE - t) * ((KF_SCALE - t) * KF_SCALE) + (KF_SCALE - t) * (t * KF_SCALE) ≡
+    (KF_SCALE - t) * 100000000 =
+    sym (mul-add (KF_SCALE - t) ((KF_SCALE - t) * KF_SCALE) (t * KF_SCALE)) ∙ ap (λ n. (KF_SCALE - t) * n) hsum10 in
+  let st : t * ((KF_SCALE - t) * KF_SCALE) + t * (t * KF_SCALE) ≡ t * 100000000 =
+    sym (mul-add t ((KF_SCALE - t) * KF_SCALE) (t * KF_SCALE)) ∙ ap (λ n. t * n) hsum10 in
+  let cu8 : (KF_SCALE - t) * 100000000 ≡ 100000000 * (KF_SCALE - t) = mul_comm (KF_SCALE - t) 100000000 in
+  let ct8 : t * 100000000 ≡ 100000000 * t = mul_comm t 100000000 in
+  omega (hut, s1, s2, s2b, s3, s4, s4b, su, st, cu8, ct8)
+
+pub bernstein_b0_at_0 : bernstein_b0 0 ≡ BEZIER_DENOM
+bernstein_b0_at_0 = refl
+
+pub bernstein_b1_at_0 : bernstein_b1 0 ≡ 0
+bernstein_b1_at_0 = refl
+
+pub bernstein_b2_at_0 : bernstein_b2 0 ≡ 0
+bernstein_b2_at_0 = refl
+
+pub bernstein_b3_at_0 : bernstein_b3 0 ≡ 0
+bernstein_b3_at_0 = refl
+
+pub bernstein_b0_at_full : bernstein_b0 KF_SCALE ≡ 0
+bernstein_b0_at_full = refl
+
+pub bernstein_b1_at_full : bernstein_b1 KF_SCALE ≡ 0
+bernstein_b1_at_full = refl
+
+pub bernstein_b2_at_full : bernstein_b2 KF_SCALE ≡ 0
+bernstein_b2_at_full = refl
+
+pub bernstein_b3_at_full : bernstein_b3 KF_SCALE ≡ BEZIER_DENOM
+bernstein_b3_at_full = refl
+
+pub bernstein_midpoint_sym :
+  (bernstein_b0 5000 ≡ bernstein_b3 5000) × (bernstein_b1 5000 ≡ bernstein_b2 5000)
+bernstein_midpoint_sym = (refl, refl)
+
+pub bernstein_b0_bounded : (t : ℕ) → t ≤ KF_SCALE → bernstein_b0 t ≤ BEZIER_DENOM
+bernstein_b0_bounded t ht =
+  let h : bernstein_b0 t + bernstein_b1 t + bernstein_b2 t + bernstein_b3 t ≡ BEZIER_DENOM =
+    bernstein_partition_of_unity t ht in
+  omega h
+
+pub bernstein_b3_bounded : (t : ℕ) → t ≤ KF_SCALE → bernstein_b3 t ≤ BEZIER_DENOM
+bernstein_b3_bounded t ht =
+  let h : bernstein_b0 t + bernstein_b1 t + bernstein_b2 t + bernstein_b3 t ≡ BEZIER_DENOM =
+    bernstein_partition_of_unity t ht in
+  omega h
+
+pub bezier_eval_at_0 : (p0 p1 p2 p3 : ℕ) → bezier_eval p0 p1 p2 p3 0 ≡ p0
+bezier_eval_at_0 p0 p1 p2 p3 = omega
+
+pub bezier_eval_at_full : (p0 p1 p2 p3 : ℕ) → bezier_eval p0 p1 p2 p3 KF_SCALE ≡ p3
+bezier_eval_at_full p0 p1 p2 p3 = omega
+
+pub bezier_eval_upper : (p0 p1 p2 p3 t m : ℕ) →
+  t ≤ KF_SCALE → p0 ≤ m → p1 ≤ m → p2 ≤ m → p3 ≤ m →
+  bezier_eval p0 p1 p2 p3 t ≤ m
+bezier_eval_upper p0 p1 p2 p3 t m ht h0 h1 h2 h3 =
+  let a0 : p0 * bernstein_b0 t ≤ m * bernstein_b0 t = mul-le-mul_right (bernstein_b0 t) h0 in
+  let a1 : p1 * bernstein_b1 t ≤ m * bernstein_b1 t = mul-le-mul_right (bernstein_b1 t) h1 in
+  let a2 : p2 * bernstein_b2 t ≤ m * bernstein_b2 t = mul-le-mul_right (bernstein_b2 t) h2 in
+  let a3 : p3 * bernstein_b3 t ≤ m * bernstein_b3 t = mul-le-mul_right (bernstein_b3 t) h3 in
+  let d1 : m * (bernstein_b0 t + bernstein_b1 t) ≡ m * bernstein_b0 t + m * bernstein_b1 t =
+    mul-add m (bernstein_b0 t) (bernstein_b1 t) in
+  let d2 : m * (bernstein_b2 t + bernstein_b3 t) ≡ m * bernstein_b2 t + m * bernstein_b3 t =
+    mul-add m (bernstein_b2 t) (bernstein_b3 t) in
+  let d3 : m * ((bernstein_b0 t + bernstein_b1 t) + (bernstein_b2 t + bernstein_b3 t)) ≡
+    m * (bernstein_b0 t + bernstein_b1 t) + m * (bernstein_b2 t + bernstein_b3 t) =
+    mul-add m (bernstein_b0 t + bernstein_b1 t) (bernstein_b2 t + bernstein_b3 t) in
+  let hsum : bernstein_b0 t + bernstein_b1 t + bernstein_b2 t + bernstein_b3 t ≡ BEZIER_DENOM =
+    bernstein_partition_of_unity t ht in
+  let hsum2 : (bernstein_b0 t + bernstein_b1 t) + (bernstein_b2 t + bernstein_b3 t) ≡ BEZIER_DENOM =
+    omega hsum in
+  let hm : m * ((bernstein_b0 t + bernstein_b1 t) + (bernstein_b2 t + bernstein_b3 t)) ≡ m * BEZIER_DENOM =
+    ap (λ n. m * n) hsum2 in
+  omega (a0, a1, a2, a3, d1, d2, d3, hm)
+
+pub bezier_eval_lower : (p0 p1 p2 p3 t m : ℕ) →
+  t ≤ KF_SCALE → m ≤ p0 → m ≤ p1 → m ≤ p2 → m ≤ p3 →
+  m ≤ bezier_eval p0 p1 p2 p3 t
+bezier_eval_lower p0 p1 p2 p3 t m ht h0 h1 h2 h3 =
+  let a0 : m * bernstein_b0 t ≤ p0 * bernstein_b0 t = mul-le-mul_right (bernstein_b0 t) h0 in
+  let a1 : m * bernstein_b1 t ≤ p1 * bernstein_b1 t = mul-le-mul_right (bernstein_b1 t) h1 in
+  let a2 : m * bernstein_b2 t ≤ p2 * bernstein_b2 t = mul-le-mul_right (bernstein_b2 t) h2 in
+  let a3 : m * bernstein_b3 t ≤ p3 * bernstein_b3 t = mul-le-mul_right (bernstein_b3 t) h3 in
+  let d1 : m * (bernstein_b0 t + bernstein_b1 t) ≡ m * bernstein_b0 t + m * bernstein_b1 t =
+    mul-add m (bernstein_b0 t) (bernstein_b1 t) in
+  let d2 : m * (bernstein_b2 t + bernstein_b3 t) ≡ m * bernstein_b2 t + m * bernstein_b3 t =
+    mul-add m (bernstein_b2 t) (bernstein_b3 t) in
+  let d3 : m * ((bernstein_b0 t + bernstein_b1 t) + (bernstein_b2 t + bernstein_b3 t)) ≡
+    m * (bernstein_b0 t + bernstein_b1 t) + m * (bernstein_b2 t + bernstein_b3 t) =
+    mul-add m (bernstein_b0 t + bernstein_b1 t) (bernstein_b2 t + bernstein_b3 t) in
+  let hsum : bernstein_b0 t + bernstein_b1 t + bernstein_b2 t + bernstein_b3 t ≡ BEZIER_DENOM =
+    bernstein_partition_of_unity t ht in
+  let hsum2 : (bernstein_b0 t + bernstein_b1 t) + (bernstein_b2 t + bernstein_b3 t) ≡ BEZIER_DENOM =
+    omega hsum in
+  let hm : m * ((bernstein_b0 t + bernstein_b1 t) + (bernstein_b2 t + bernstein_b3 t)) ≡ m * BEZIER_DENOM =
+    ap (λ n. m * n) hsum2 in
+  omega (a0, a1, a2, a3, d1, d2, d3, hm)
+
+pub bezier_eval_const : (v t : ℕ) → t ≤ KF_SCALE → bezier_eval v v v v t ≡ v
+bezier_eval_const v t ht =
+  let h1 : bezier_eval v v v v t ≤ v = bezier_eval_upper v v v v t v ht omega omega omega omega in
+  let h2 : v ≤ bezier_eval v v v v t = bezier_eval_lower v v v v t v ht omega omega omega omega in
+  omega (h1, h2)
+
+-- Hold keyframe constancy
+
+pub hold_keyframe_const : (v0 t0 t1 t2 : ℕ) → hold_eval v0 t0 t1 ≡ hold_eval v0 t0 t2
+hold_keyframe_const v0 t0 t1 t2 = refl
+
+pub hold_keyframe_value : (v0 t0 t : ℕ) → hold_eval v0 t0 t ≡ v0
+hold_keyframe_value v0 t0 t = refl
+
+-- Roving keyframe monotonicity & bounds
+
+pub roving_time_mono : (t0 t1 d1 d2 total : ℕ) →
+  0 < total → d1 ≤ d2 →
+  roving_time t0 t1 d1 total ≤ roving_time t0 t1 d2 total
+roving_time_mono t0 t1 d1 d2 total htot hd =
+  let h1 : (t1 - t0) * d1 ≤ (t1 - t0) * d2 = mul-le-mul omega hd in
+  let h2 : ((t1 - t0) * d1) / total ≤ ((t1 - t0) * d2) / total =
+    div_mono ((t1 - t0) * d1) ((t1 - t0) * d2) total htot h1 in
+  omega h2
+
+pub roving_time_in_bounds : (t0 t1 dist total : ℕ) →
+  t0 ≤ t1 → 0 < total → dist ≤ total →
+  (t0 ≤ roving_time t0 t1 dist total) × (roving_time t0 t1 dist total ≤ t1)
+roving_time_in_bounds t0 t1 dist total ht htot hd =
+  let h1 : (t1 - t0) * dist ≤ (t1 - t0) * total = mul-le-mul omega hd in
+  let h2 : ((t1 - t0) + 1) * total ≡ (t1 - t0) * total + 1 * total = add-mul (t1 - t0) 1 total in
+  let hlt : (t1 - t0) * dist < ((t1 - t0) + 1) * total = omega (htot, h1, h2) in
+  let hq : ((t1 - t0) * dist) / total < (t1 - t0) + 1 = (div-lt_iff_lt-mul htot).1 hlt in
+  (omega, omega (ht, hq))
+
+pub roving_time_at_zero : (t0 t1 total : ℕ) → 0 < total →
+  roving_time t0 t1 0 total ≡ t0
+roving_time_at_zero t0 t1 total htot =
+  let hlt : (t1 - t0) * 0 < 1 * total = omega htot in
+  let hq : ((t1 - t0) * 0) / total < 1 = (div-lt_iff_lt-mul htot).1 hlt in
+  omega hq
+
+-- Easy Ease influence bounds (1..=10000) & segment progress
+
+pub easy_ease_influence_bounds : (inf : ℕ) →
+  (EASE_MIN ≤ clamp_influence inf) × (clamp_influence inf ≤ EASE_MAX)
+easy_ease_influence_bounds inf = (omega, omega)
+
+pub easy_ease_influence_idempotent : (inf : ℕ) →
+  clamp_influence (clamp_influence inf) ≡ clamp_influence inf
+easy_ease_influence_idempotent inf = omega
+
+pub easy_ease_default_in_bounds :
+  (EASE_MIN ≤ EASE_DEFAULT) × (EASE_DEFAULT ≤ EASE_MAX)
+easy_ease_default_in_bounds = (omega, omega)
+
+pub segment_progress_in_bounds : (t t0 t1 : ℕ) →
+  t0 < t1 → t0 ≤ t → t ≤ t1 →
+  segment_progress t t0 t1 ≤ KF_SCALE
+segment_progress_in_bounds t t0 t1 hlt hlo hhi =
+  let hspan : 0 < t1 - t0 = omega hlt in
+  let hle : t - t0 ≤ t1 - t0 = omega (hlo, hhi) in
+  let hmul : (t - t0) * KF_SCALE ≤ (t1 - t0) * KF_SCALE = mul-le-mul_right KF_SCALE hle in
+  let h1 : (KF_SCALE + 1) * (t1 - t0) ≡ KF_SCALE * (t1 - t0) + 1 * (t1 - t0) =
+    add-mul KF_SCALE 1 (t1 - t0) in
+  let hc : (t1 - t0) * KF_SCALE ≡ KF_SCALE * (t1 - t0) = mul_comm (t1 - t0) KF_SCALE in
+  let h2 : (t - t0) * KF_SCALE < (KF_SCALE + 1) * (t1 - t0) = omega (hspan, hmul, h1, hc) in
+  let hq : segment_progress t t0 t1 < KF_SCALE + 1 = (div-lt_iff_lt-mul hspan).1 h2 in
+  omega hq
+
+pub segment_progress_mono : (ta tb t0 t1 : ℕ) →
+  t0 < t1 → ta ≤ tb →
+  segment_progress ta t0 t1 ≤ segment_progress tb t0 t1
+segment_progress_mono ta tb t0 t1 hlt hab =
+  let hspan : 0 < t1 - t0 = omega hlt in
+  let hle : ta - t0 ≤ tb - t0 = omega hab in
+  let hmul : (ta - t0) * KF_SCALE ≤ (tb - t0) * KF_SCALE = mul-le-mul_right KF_SCALE hle in
+  div_mono ((ta - t0) * KF_SCALE) ((tb - t0) * KF_SCALE) (t1 - t0) hspan hmul

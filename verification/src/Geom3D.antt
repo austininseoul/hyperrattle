@@ -1,0 +1,309 @@
+-- Suite 2: Fixed-Point Geometry, Rect Containment, Tiles, Bilinear/Nearest Resampling, 3D Frustum & Matrices
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use max, min, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use add-mul, div-lt_iff_lt-mul, lt-div-mul-add, mul-add, mul-le-mul, mul-le-mul_right, mul_comm, suc-mul
+from std.Logic use ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from rattlefx.Time use div_mono, div_up
+
+abbrev pub FP_SCALE : ℕ
+FP_SCALE = 10000
+
+abbrev pub TILE_SIZE : ℕ
+TILE_SIZE = 256
+
+abbrev pub BILINEAR_SCALE : ℕ
+BILINEAR_SCALE = 65536
+
+abbrev pub min_n : ℕ → ℕ → ℕ
+min_n a b = min a b
+
+abbrev pub max_n : ℕ → ℕ → ℕ
+max_n a b = max a b
+
+abbrev pub clamp_n : ℕ → ℕ → ℕ → ℕ
+clamp_n v lo hi = max lo (min v hi)
+
+abbrev pub abs_diff : ℕ → ℕ → ℕ
+abs_diff a b = (a - b) + (b - a)
+
+abbrev pub rect_meet_len : ℕ → ℕ → ℕ → ℕ → ℕ
+rect_meet_len a_lo a_hi b_lo b_hi = min a_hi b_hi - max a_lo b_lo
+
+abbrev pub tiles_needed : ℕ → ℕ
+tiles_needed dim = div_up dim TILE_SIZE
+
+abbrev pub bilinear_w00 : ℕ → ℕ → ℕ
+bilinear_w00 tx ty = (256 - tx) * (256 - ty)
+
+abbrev pub bilinear_w10 : ℕ → ℕ → ℕ
+bilinear_w10 tx ty = tx * (256 - ty)
+
+abbrev pub bilinear_w01 : ℕ → ℕ → ℕ
+bilinear_w01 tx ty = (256 - tx) * ty
+
+abbrev pub bilinear_w11 : ℕ → ℕ → ℕ
+bilinear_w11 tx ty = tx * ty
+
+abbrev pub bilinear_interp : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+bilinear_interp c00 c10 c01 c11 tx ty =
+  (c00 * bilinear_w00 tx ty + c10 * bilinear_w10 tx ty + c01 * bilinear_w01 tx ty + c11 * bilinear_w11 tx ty) / BILINEAR_SCALE
+
+abbrev pub nearest_coord : ℕ → ℕ → ℕ → ℕ
+nearest_coord dst_idx dst_dim src_dim = (dst_idx * src_dim) / dst_dim
+
+abbrev pub depth_norm_fp : ℕ → ℕ → ℕ → ℕ
+depth_norm_fp z z_near z_far = ((z - z_near) * FP_SCALE) / (z_far - z_near)
+
+abbrev pub ndc_to_screen : ℕ → ℕ → ℕ
+ndc_to_screen ndc_fp dim = (ndc_fp * dim) / FP_SCALE
+
+abbrev pub scale_fp : ℕ → ℕ → ℕ
+scale_fp x s = (x * s) / FP_SCALE
+
+-- Fixed-point clamping & order invariants
+
+pub clamp_in_bounds : (v lo hi : ℕ) → lo ≤ hi → (lo ≤ clamp_n v lo hi) × (clamp_n v lo hi ≤ hi)
+clamp_in_bounds v lo hi h = (omega h, omega h)
+
+pub clamp_keeps_value : (v lo hi : ℕ) → lo ≤ v → v ≤ hi → clamp_n v lo hi ≡ v
+clamp_keeps_value v lo hi h1 h2 = omega (h1, h2)
+
+pub clamp_idempotent : (v lo hi : ℕ) → lo ≤ hi → clamp_n (clamp_n v lo hi) lo hi ≡ clamp_n v lo hi
+clamp_idempotent v lo hi h = omega h
+
+pub clamp_keeps_order : (a b lo hi : ℕ) → a ≤ b → clamp_n a lo hi ≤ clamp_n b lo hi
+clamp_keeps_order a b lo hi h = omega h
+
+pub min_comm_nat : (a b : ℕ) → min_n a b ≡ min_n b a
+min_comm_nat a b = omega
+
+pub max_comm_nat : (a b : ℕ) → max_n a b ≡ max_n b a
+max_comm_nat a b = omega
+
+pub min_le_max : (a b : ℕ) → min_n a b ≤ max_n a b
+min_le_max a b = omega
+
+pub min_assoc_nat : (a b c : ℕ) → min_n (min_n a b) c ≡ min_n a (min_n b c)
+min_assoc_nat a b c = omega
+
+pub max_assoc_nat : (a b c : ℕ) → max_n (max_n a b) c ≡ max_n a (max_n b c)
+max_assoc_nat a b c = omega
+
+pub abs_diff_bounded : (a b : ℕ) → (abs_diff a b ≤ a) ⊎ (abs_diff a b ≤ b)
+abs_diff_bounded a b = omega
+
+pub abs_diff_comm : (a b : ℕ) → abs_diff a b ≡ abs_diff b a
+abs_diff_comm a b = omega
+
+pub abs_diff_self_zero : (a : ℕ) → abs_diff a a ≡ 0
+abs_diff_self_zero a = omega
+
+-- Rectangle containment & intersection
+
+pub clamp_rect_x_contained : (doc_w rx rw : ℕ) →
+  let x = min rx doc_w in
+  let w = min rw (doc_w - x) in
+  x + w ≤ doc_w
+clamp_rect_x_contained doc_w rx rw = omega
+
+pub clamp_rect_y_contained : (doc_h ry rh : ℕ) →
+  let y = min ry doc_h in
+  let h = min rh (doc_h - y) in
+  y + h ≤ doc_h
+clamp_rect_y_contained doc_h ry rh = omega
+
+pub rect_meet_le_first : (a0 a1 b0 b1 : ℕ) → rect_meet_len a0 a1 b0 b1 ≤ a1 - a0
+rect_meet_le_first a0 a1 b0 b1 = omega
+
+pub rect_meet_le_second : (a0 a1 b0 b1 : ℕ) → rect_meet_len a0 a1 b0 b1 ≤ b1 - b0
+rect_meet_le_second a0 a1 b0 b1 = omega
+
+pub rect_meet_comm : (a0 a1 b0 b1 : ℕ) → rect_meet_len a0 a1 b0 b1 ≡ rect_meet_len b0 b1 a0 a1
+rect_meet_comm a0 a1 b0 b1 = omega
+
+pub rect_area_mono : (w1 h1 w2 h2 : ℕ) → w1 ≤ w2 → h1 ≤ h2 → w1 * h1 ≤ w2 * h2
+rect_area_mono w1 h1 w2 h2 hw hh = mul-le-mul hw hh
+
+pub rect_expand_grows : (w h pad : ℕ) → (w ≤ w + 2 * pad) × (h ≤ h + 2 * pad)
+rect_expand_grows w h pad = (omega, omega)
+
+-- Tile grid coverage & addressing
+
+pub tiles_needed_covers : (dim : ℕ) → 0 < dim →
+  dim ≤ ((dim - 1) / TILE_SIZE + 1) * TILE_SIZE
+tiles_needed_covers dim hd =
+  let hlt : dim - 1 < (dim - 1) / TILE_SIZE * TILE_SIZE + TILE_SIZE = lt-div-mul-add omega in
+  omega (hd, hlt)
+
+pub tile_index_lt_count : (x dim : ℕ) → x < dim → x / TILE_SIZE < tiles_needed dim
+tile_index_lt_count x dim hx = omega hx
+
+pub tile_origin_le_pixel : (x : ℕ) → (x / TILE_SIZE) * TILE_SIZE ≤ x
+tile_origin_le_pixel x = omega
+
+pub tile_local_offset_lt_256 : (x : ℕ) → x % TILE_SIZE < TILE_SIZE
+tile_local_offset_lt_256 x = omega
+
+pub tile_reconstruct_pixel : (x : ℕ) → (x / TILE_SIZE) * TILE_SIZE + (x % TILE_SIZE) ≡ x
+tile_reconstruct_pixel x = omega
+
+-- Bilinear interpolation weight conservation (= 65536) & convexity
+
+pub bilinear_weights_sum_65536 : (tx ty : ℕ) → tx ≤ 256 → ty ≤ 256 →
+  bilinear_w00 tx ty + bilinear_w10 tx ty + bilinear_w01 tx ty + bilinear_w11 tx ty ≡ BILINEAR_SCALE
+bilinear_weights_sum_65536 tx ty htx hty =
+  let hx : (256 - tx) + tx ≡ 256 = omega htx in
+  let hy : (256 - ty) + ty ≡ 256 = omega hty in
+  let f1 : (256 - tx) * (256 - ty) + tx * (256 - ty) ≡ 256 * (256 - ty) =
+    sym (add-mul (256 - tx) tx (256 - ty)) ∙ ap (λ n. n * (256 - ty)) hx in
+  let f2 : (256 - tx) * ty + tx * ty ≡ 256 * ty =
+    sym (add-mul (256 - tx) tx ty) ∙ ap (λ n. n * ty) hx in
+  let f3 : 256 * (256 - ty) + 256 * ty ≡ 65536 =
+    sym (mul-add 256 (256 - ty) ty) ∙ ap (λ n. 256 * n) hy in
+  omega (f1, f2, f3)
+
+pub bilinear_weight_tl_bounded : (tx ty : ℕ) → tx ≤ 256 → ty ≤ 256 →
+  bilinear_w00 tx ty ≤ BILINEAR_SCALE
+bilinear_weight_tl_bounded tx ty htx hty =
+  let hsum : bilinear_w00 tx ty + bilinear_w10 tx ty + bilinear_w01 tx ty + bilinear_w11 tx ty ≡ 65536 =
+    bilinear_weights_sum_65536 tx ty htx hty in
+  omega hsum
+
+pub bilinear_corner_00 : (c00 c10 c01 c11 : ℕ) → bilinear_interp c00 c10 c01 c11 0 0 ≡ c00
+bilinear_corner_00 c00 c10 c01 c11 = omega
+
+pub bilinear_corner_10 : (c00 c10 c01 c11 : ℕ) → bilinear_interp c00 c10 c01 c11 256 0 ≡ c10
+bilinear_corner_10 c00 c10 c01 c11 = omega
+
+pub bilinear_corner_01 : (c00 c10 c01 c11 : ℕ) → bilinear_interp c00 c10 c01 c11 0 256 ≡ c01
+bilinear_corner_01 c00 c10 c01 c11 = omega
+
+pub bilinear_corner_11 : (c00 c10 c01 c11 : ℕ) → bilinear_interp c00 c10 c01 c11 256 256 ≡ c11
+bilinear_corner_11 c00 c10 c01 c11 = omega
+
+pub bilinear_interp_bounded : (c00 c10 c01 c11 tx ty m : ℕ) →
+  tx ≤ 256 → ty ≤ 256 → c00 ≤ m → c10 ≤ m → c01 ≤ m → c11 ≤ m →
+  bilinear_interp c00 c10 c01 c11 tx ty ≤ m
+bilinear_interp_bounded c00 c10 c01 c11 tx ty m htx hty h00 h10 h01 h11 =
+  let a00 : c00 * bilinear_w00 tx ty ≤ m * bilinear_w00 tx ty = mul-le-mul_right (bilinear_w00 tx ty) h00 in
+  let a10 : c10 * bilinear_w10 tx ty ≤ m * bilinear_w10 tx ty = mul-le-mul_right (bilinear_w10 tx ty) h10 in
+  let a01 : c01 * bilinear_w01 tx ty ≤ m * bilinear_w01 tx ty = mul-le-mul_right (bilinear_w01 tx ty) h01 in
+  let a11 : c11 * bilinear_w11 tx ty ≤ m * bilinear_w11 tx ty = mul-le-mul_right (bilinear_w11 tx ty) h11 in
+  let d1 : m * (bilinear_w00 tx ty + bilinear_w10 tx ty) ≡ m * bilinear_w00 tx ty + m * bilinear_w10 tx ty =
+    mul-add m (bilinear_w00 tx ty) (bilinear_w10 tx ty) in
+  let d2 : m * (bilinear_w01 tx ty + bilinear_w11 tx ty) ≡ m * bilinear_w01 tx ty + m * bilinear_w11 tx ty =
+    mul-add m (bilinear_w01 tx ty) (bilinear_w11 tx ty) in
+  let d3 : m * ((bilinear_w00 tx ty + bilinear_w10 tx ty) + (bilinear_w01 tx ty + bilinear_w11 tx ty)) ≡
+    m * (bilinear_w00 tx ty + bilinear_w10 tx ty) + m * (bilinear_w01 tx ty + bilinear_w11 tx ty) =
+    mul-add m (bilinear_w00 tx ty + bilinear_w10 tx ty) (bilinear_w01 tx ty + bilinear_w11 tx ty) in
+  let hsum : bilinear_w00 tx ty + bilinear_w10 tx ty + bilinear_w01 tx ty + bilinear_w11 tx ty ≡ 65536 =
+    bilinear_weights_sum_65536 tx ty htx hty in
+  let hsum2 : (bilinear_w00 tx ty + bilinear_w10 tx ty) + (bilinear_w01 tx ty + bilinear_w11 tx ty) ≡ 65536 =
+    omega hsum in
+  let hm : m * ((bilinear_w00 tx ty + bilinear_w10 tx ty) + (bilinear_w01 tx ty + bilinear_w11 tx ty)) ≡ m * 65536 =
+    ap (λ n. m * n) hsum2 in
+  omega (a00, a10, a01, a11, d1, d2, d3, hm)
+
+-- Nearest-neighbor coordinate safety & zoom bounds
+
+pub nearest_coord_in_bounds : (dst_idx dst_dim src_dim : ℕ) →
+  0 < dst_dim → 0 < src_dim → dst_idx < dst_dim →
+  nearest_coord dst_idx dst_dim src_dim < src_dim
+nearest_coord_in_bounds dst_idx dst_dim src_dim hd hs hi =
+  let h1 : dst_idx * src_dim < dst_dim * src_dim =
+    let le : suc dst_idx * src_dim ≤ dst_dim * src_dim = mul-le-mul_right src_dim hi in
+    let step : suc dst_idx * src_dim ≡ dst_idx * src_dim + src_dim = suc-mul dst_idx src_dim in
+    omega (hs, le, step) in
+  let h2 : dst_idx * src_dim < src_dim * dst_dim =
+    let c : dst_dim * src_dim ≡ src_dim * dst_dim = mul_comm dst_dim src_dim in
+    omega (h1, c) in
+  (div-lt_iff_lt-mul hd).1 h2
+
+pub nearest_coord_zero : (dst_dim src_dim : ℕ) → 0 < dst_dim →
+  nearest_coord 0 dst_dim src_dim ≡ 0
+nearest_coord_zero dst_dim src_dim hd =
+  let h1 : 0 * src_dim < 1 * dst_dim = omega hd in
+  let h2 : (0 * src_dim) / dst_dim < 1 = (div-lt_iff_lt-mul hd).1 h1 in
+  omega h2
+
+pub nearest_coord_mono : (i j dst_dim src_dim : ℕ) →
+  0 < dst_dim → i ≤ j →
+  nearest_coord i dst_dim src_dim ≤ nearest_coord j dst_dim src_dim
+nearest_coord_mono i j dst_dim src_dim hd hij =
+  let h1 : i * src_dim ≤ j * src_dim = mul-le-mul_right src_dim hij in
+  div_mono (i * src_dim) (j * src_dim) dst_dim hd h1
+
+pub zoom_fit_clamped : (z : ℕ) →
+  (100 ≤ clamp_n z 100 640000) × (clamp_n z 100 640000 ≤ 640000)
+zoom_fit_clamped z = clamp_in_bounds z 100 640000 omega
+
+-- 3D Frustum, Depth Normalization & Screen Projection Bounds
+
+pub depth_norm_in_bounds : (z z_near z_far : ℕ) →
+  z_near < z_far → z_near ≤ z → z ≤ z_far →
+  depth_norm_fp z z_near z_far ≤ FP_SCALE
+depth_norm_in_bounds z z_near z_far hnf hlo hhi =
+  let hspan : 0 < z_far - z_near = omega hnf in
+  let hle : z - z_near ≤ z_far - z_near = omega (hlo, hhi) in
+  let hmul : (z - z_near) * FP_SCALE ≤ (z_far - z_near) * FP_SCALE = mul-le-mul_right FP_SCALE hle in
+  let h1 : (FP_SCALE + 1) * (z_far - z_near) ≡ FP_SCALE * (z_far - z_near) + 1 * (z_far - z_near) =
+    add-mul FP_SCALE 1 (z_far - z_near) in
+  let hc : (z_far - z_near) * FP_SCALE ≡ FP_SCALE * (z_far - z_near) = mul_comm (z_far - z_near) FP_SCALE in
+  let hlt : (z - z_near) * FP_SCALE < (FP_SCALE + 1) * (z_far - z_near) = omega (hspan, hmul, h1, hc) in
+  let hq : depth_norm_fp z z_near z_far < FP_SCALE + 1 = (div-lt_iff_lt-mul hspan).1 hlt in
+  omega hq
+
+pub depth_norm_at_near : (z_near z_far : ℕ) → z_near < z_far →
+  depth_norm_fp z_near z_near z_far ≡ 0
+depth_norm_at_near z_near z_far hnf =
+  let hspan : 0 < z_far - z_near = omega hnf in
+  let hlt : (z_near - z_near) * FP_SCALE < 1 * (z_far - z_near) = omega hspan in
+  let hq : depth_norm_fp z_near z_near z_far < 1 = (div-lt_iff_lt-mul hspan).1 hlt in
+  omega hq
+
+pub ndc_to_screen_in_bounds : (ndc_fp dim : ℕ) →
+  0 < dim → ndc_fp < FP_SCALE →
+  ndc_to_screen ndc_fp dim < dim
+ndc_to_screen_in_bounds ndc_fp dim hd hn =
+  nearest_coord_in_bounds ndc_fp FP_SCALE dim omega hd hn
+
+pub fov_clamped : (fov : ℕ) →
+  (100 ≤ clamp_n fov 100 17500) × (clamp_n fov 100 17500 ≤ 17500)
+fov_clamped fov = clamp_in_bounds fov 100 17500 omega
+
+-- Matrix Identity & Fixed-Point Scale Invariants
+
+pub mat_ident_scale_right : (x : ℕ) → scale_fp x FP_SCALE ≡ x
+mat_ident_scale_right x = omega
+
+pub mat_ident_scale_left : (s : ℕ) → scale_fp FP_SCALE s ≡ s
+mat_ident_scale_left s = omega
+
+pub mat_scale_zero : (s : ℕ) → scale_fp 0 s ≡ 0
+mat_scale_zero s = omega
+
+pub mat_scale_mono_x : (x1 x2 s : ℕ) → x1 ≤ x2 → scale_fp x1 s ≤ scale_fp x2 s
+mat_scale_mono_x x1 x2 s hx =
+  let h1 : x1 * s ≤ x2 * s = mul-le-mul_right s hx in
+  div_mono (x1 * s) (x2 * s) FP_SCALE omega h1
+
+pub mat_scale_mono_s : (x s1 s2 : ℕ) → s1 ≤ s2 → scale_fp x s1 ≤ scale_fp x s2
+mat_scale_mono_s x s1 s2 hs =
+  let h1 : x ≤ x = omega in
+  let h2 : x * s1 ≤ x * s2 = mul-le-mul h1 hs in
+  div_mono (x * s1) (x * s2) FP_SCALE omega h2
+
+pub mat_ident_vec2 : (x y : ℕ) → (1 * x + 0 * y ≡ x) × (0 * x + 1 * y ≡ y)
+mat_ident_vec2 x y = (omega, omega)
+
+pub mat_det2_ident : 1 * 1 - 0 * 0 ≡ 1
+mat_det2_ident = refl
+
+pub mat_det2_diag_scale : (sx sy : ℕ) → 0 < sx → 0 < sy → 0 < sx * sy
+mat_det2_diag_scale sx sy hx hy =
+  let a1 : 1 ≤ sx = omega hx in
+  let a2 : 1 ≤ sy = omega hy in
+  let h1 : 1 * 1 ≤ sx * sy = mul-le-mul a1 a2 in
+  omega h1

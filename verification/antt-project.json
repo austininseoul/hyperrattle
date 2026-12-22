@@ -1,0 +1,8 @@
+{
+  "name": "rattlefx",
+  "mounts": {
+    "std": "../../rattle-upstream/antt/lib",
+    "native": "../../rattle-upstream/antt/lib/native"
+  },
+  "native-extensions": ["nat"]
+}

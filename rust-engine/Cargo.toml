@@ -1,0 +1,37 @@
+[package]
+name = "rattlefx-engine"
+version = "0.1.0"
+edition = "2024"
+description = "RattleFX motion graphics and VFX compositing engine: 1:1 transpiled Anthropic Rattle core + 308 32-bit float effects + 3D ray-traced shadows + JS expressions + pure-Rust video/EXR/Lottie export + CLI & stdio MCP server"
+license = "Apache-2.0"
+
+[lib]
+name = "rattlefx_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rattlefx-cli"
+path = "src/bin/rattlefx_cli.rs"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tga", "gif", "tiff", "hdr"] }
+fontdue = "0.9"
+ttf-parser = "0.25"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rayon = "1"
+flate2 = "1"
+
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+strip = true
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
