@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="RattleFX — Motion Graphics &amp; VFX Compositor in Pure Rattle and Rune GPU UI">
+  <defs>
+    <linearGradient id="heroBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B0E17"/>
+      <stop offset="50%" stop-color="#13192A"/>
+      <stop offset="100%" stop-color="#0C111E"/>
+    </linearGradient>
+    <radialGradient id="glowLeft" cx="22%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#5B8DEF" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#0B0E17" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx="82%" cy="38%" r="42%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0B0E17" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentCurve" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="52%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="68%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#93C5FD"/>
+    </linearGradient>
+    <linearGradient id="cCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="cAmber" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+    <linearGradient id="cCoral" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer rounded banner -->
+  <rect x="2" y="2" width="1276" height="356" rx="22" fill="url(#heroBg)" stroke="#334155" stroke-opacity="0.65" stroke-width="2"/>
+  <rect x="2" y="2" width="1276" height="356" rx="22" fill="url(#glowLeft)"/>
+  <rect x="2" y="2" width="1276" height="356" rx="22" fill="url(#glowRight)"/>
+
+  <!-- Subtle composition ruler & safe-margin lines -->
+  <g stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="1">
+    <line x1="0" y1="90" x2="1280" y2="90"/>
+    <line x1="0" y1="180" x2="1280" y2="180"/>
+    <line x1="0" y1="270" x2="1280" y2="270"/>
+    <line x1="256" y1="0" x2="256" y2="360"/>
+    <line x1="512" y1="0" x2="512" y2="360"/>
+    <line x1="768" y1="0" x2="768" y2="360"/>
+    <line x1="1024" y1="0" x2="1024" y2="360"/>
+  </g>
+
+  <!-- Right-side decorative Graph Editor + 3D Cards visual -->
+  <g transform="translate(860, 42)">
+    <!-- Mini Graph Editor card -->
+    <rect x="0" y="0" width="376" height="236" rx="14" fill="#0F1422" fill-opacity="0.88" stroke="#334155" stroke-opacity="0.7" stroke-width="1.5"/>
+    <!-- Timeline header strip -->
+    <rect x="0" y="0" width="376" height="28" rx="14" fill="#171E31"/>
+    <rect x="0" y="14" width="376" height="14" fill="#171E31"/>
+    <circle cx="18" cy="14" r="4" fill="#EF4444" fill-opacity="0.85"/>
+    <circle cx="32" cy="14" r="4" fill="#F59E0B" fill-opacity="0.85"/>
+    <circle cx="46" cy="14" r="4" fill="#22C55E" fill-opacity="0.85"/>
+    <text x="66" y="18" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#94A3B8">GRAPH EDITOR · 32-BIT HDR · 3D SHADOWS</text>
+
+    <!-- Grid inside graph card -->
+    <g stroke="#334155" stroke-opacity="0.45" stroke-width="1">
+      <line x1="20" y1="68" x2="356" y2="68"/>
+      <line x1="20" y1="116" x2="356" y2="116"/>
+      <line x1="20" y1="164" x2="356" y2="164"/>
+      <line x1="20" y1="210" x2="356" y2="210"/>
+      <line x1="94" y1="36" x2="94" y2="220"/>
+      <line x1="188" y1="36" x2="188" y2="220"/>
+      <line x1="282" y1="36" x2="282" y2="220"/>
+    </g>
+
+    <!-- Red CTI Playhead -->
+    <line x1="188" y1="28" x2="188" y2="234" stroke="#EF4444" stroke-width="1.8" stroke-opacity="0.9"/>
+    <polygon points="183,28 193,28 193,35 188,40 183,35" fill="#EF4444"/>
+
+    <!-- Eased Speed Curve (subtle secondary) -->
+    <path d="M 32 204 C 102 204, 134 114, 188 114 C 242 114, 274 198, 344 198" fill="none" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="5 4"/>
+
+    <!-- Eased Value Curve (primary glowing Bezier) -->
+    <path d="M 32 198 C 118 198, 130 62, 232 62 C 280 62, 304 92, 344 92" fill="none" stroke="url(#accentCurve)" stroke-width="4" stroke-linecap="round"/>
+
+    <!-- Tangent handles -->
+    <line x1="32" y1="198" x2="108" y2="198" stroke="#FBBF24" stroke-width="1.6"/>
+    <line x1="232" y1="62" x2="152" y2="62" stroke="#FBBF24" stroke-width="1.6"/>
+    <circle cx="108" cy="198" r="4" fill="#FBBF24"/>
+    <circle cx="152" cy="62" r="4" fill="#FBBF24"/>
+
+    <!-- Diamond keyframes -->
+    <g transform="translate(32,198) rotate(45)"><rect x="-6" y="-6" width="12" height="12" rx="1.5" fill="#38BDF8" stroke="#0F1422" stroke-width="2"/></g>
+    <g transform="translate(232,62) rotate(45)"><rect x="-7" y="-7" width="14" height="14" rx="1.5" fill="#FBBF24" stroke="#0F1422" stroke-width="2"/></g>
+    <g transform="translate(344,92) rotate(45)"><rect x="-6" y="-6" width="12" height="12" rx="1.5" fill="#A5B4FC" stroke="#0F1422" stroke-width="2"/></g>
+
+    <!-- Sparkle particles -->
+    <circle cx="294" cy="138" r="3.5" fill="#FBBF24" fill-opacity="0.9"/>
+    <circle cx="316" cy="154" r="2.2" fill="#38BDF8" fill-opacity="0.85"/>
+    <circle cx="272" cy="166" r="2.6" fill="#FB7185" fill-opacity="0.85"/>
+    <circle cx="332" cy="126" r="1.8" fill="#FFFFFF" fill-opacity="0.8"/>
+
+    <!-- Readout badge -->
+    <rect x="24" y="42" width="146" height="22" rx="5" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+    <text x="34" y="57" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" fill="#E2E8F0">Easy Ease · 33.3%</text>
+  </g>
+
+  <!-- Left Emblem Icon -->
+  <g transform="translate(48, 56)">
+    <rect x="0" y="0" width="112" height="112" rx="26" fill="#151B2C" stroke="#5B8DEF" stroke-opacity="0.55" stroke-width="2"/>
+    <polygon points="46,24 88,32 84,74 42,68" fill="url(#cCyan)" fill-opacity="0.9"/>
+    <polygon points="22,38 58,28 66,74 28,82" fill="url(#cCoral)" fill-opacity="0.92"/>
+    <polygon points="36,32 76,38 72,78 32,72" fill="url(#cAmber)" fill-opacity="0.95"/>
+    <path d="M 18 88 C 44 88, 48 26, 94 26" fill="none" stroke="url(#accentCurve)" stroke-width="4.5" stroke-linecap="round"/>
+    <g transform="translate(18,88) rotate(45)"><rect x="-5" y="-5" width="10" height="10" rx="1.5" fill="#38BDF8" stroke="#0F1422" stroke-width="1.8"/></g>
+    <g transform="translate(94,26) rotate(45)"><rect x="-5" y="-5" width="10" height="10" rx="1.5" fill="#FBBF24" stroke="#0F1422" stroke-width="1.8"/></g>
+  </g>
+
+  <!-- Hero Title & Tagline -->
+  <g transform="translate(184, 96)">
+    <text x="0" y="16" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="60" font-weight="800" letter-spacing="-1.5" fill="url(#titleGrad)">RattleFX</text>
+    <rect x="266" y="-26" width="112" height="26" rx="13" fill="#5B8DEF" fill-opacity="0.20" stroke="#5B8DEF" stroke-opacity="0.65" stroke-width="1.2"/>
+    <text x="322" y="-9" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700" fill="#93C5FD">32-BIT HDR</text>
+    <text x="0" y="54" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="500" fill="#CBD5E1">Motion graphics, 3D compositing &amp; visual effects studio</text>
+    <text x="0" y="82" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="15.5" fill="#94A3B8">Pure Anthropic Rattle core · AnTT formal proofs · Safe Rust engine · Rune GPU UI · Zero FFmpeg</text>
+  </g>
+
+  <!-- Bottom Feature Stat Pills -->
+  <g transform="translate(48, 294)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">
+    <rect x="0" y="0" width="152" height="34" rx="8" fill="#161E31" stroke="#38BDF8" stroke-opacity="0.45"/>
+    <text x="76" y="21" text-anchor="middle" fill="#BAE6FD">11 Rattle Crates</text>
+
+    <rect x="166" y="0" width="166" height="34" rx="8" fill="#161E31" stroke="#34D399" stroke-opacity="0.45"/>
+    <text x="249" y="21" text-anchor="middle" fill="#A7F3D0">383 AnTT Theorems</text>
+
+    <rect x="346" y="0" width="158" height="34" rx="8" fill="#161E31" stroke="#FBBF24" stroke-opacity="0.45"/>
+    <text x="425" y="21" text-anchor="middle" fill="#FDE68A">308 HDR Effects</text>
+
+    <rect x="518" y="0" width="146" height="34" rx="8" fill="#161E31" stroke="#818CF8" stroke-opacity="0.45"/>
+    <text x="591" y="21" text-anchor="middle" fill="#C7D2FE">38 Blend Modes</text>
+
+    <rect x="678" y="0" width="164" height="34" rx="8" fill="#161E31" stroke="#FB7185" stroke-opacity="0.45"/>
+    <text x="760" y="21" text-anchor="middle" fill="#FECDD3">17 Native Codecs</text>
+
+    <rect x="856" y="0" width="144" height="34" rx="8" fill="#161E31" stroke="#60A5FA" stroke-opacity="0.45"/>
+    <text x="928" y="21" text-anchor="middle" fill="#BFDBFE">647 Commands</text>
+
+    <rect x="1014" y="0" width="170" height="34" rx="8" fill="#161E31" stroke="#A78BFA" stroke-opacity="0.45"/>
+    <text x="1099" y="21" text-anchor="middle" fill="#DDD6FE">18 Rune UI Panels</text>
+  </g>
+</svg>

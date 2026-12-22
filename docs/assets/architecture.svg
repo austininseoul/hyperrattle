@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 490" width="1200" height="490" role="img" aria-label="RattleFX Layered Architecture Diagram">
+  <defs>
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0D111A"/>
+      <stop offset="100%" stop-color="#131926"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <rect x="2" y="2" width="1196" height="486" rx="18" fill="url(#archBg)" stroke="#334155" stroke-width="1.5"/>
+
+  <text x="36" y="42" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="700" fill="#F8FAFC">RattleFX Layered Architecture</text>
+  <text x="36" y="64" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#94A3B8">Strict top-down calls · #![forbid(unsafe_code)] in rust-engine &amp; rune-app · Zero FFmpeg · Single Rattle source of truth</text>
+
+  <!-- TIER 4: FRONTENDS -->
+  <g transform="translate(36, 86)">
+    <text x="0" y="0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#93C5FD">LAYER 4 · FRONTENDS &amp; AGENT INTERFACES</text>
+
+    <rect x="0" y="10" width="356" height="72" rx="10" fill="#172036" stroke="#5B8DEF" stroke-width="1.5"/>
+    <text x="16" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">Rune GPU Studio (rune-app/)</text>
+    <text x="16" y="54" font-family="ui-monospace, monospace" font-size="11" fill="#CBD5E1">18 Panels · 16 Tools · 15 Dialogs · 4 Palettes</text>
+    <text x="16" y="70" font-family="ui-monospace, monospace" font-size="10.5" fill="#93C5FD">Graph Editor · Timeline · ui-harness (58 tests)</text>
+
+    <rect x="374" y="10" width="240" height="72" rx="10" fill="#172036" stroke="#38BDF8" stroke-width="1.5"/>
+    <text x="390" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">rattlefx-cli</text>
+    <text x="390" y="54" font-family="ui-monospace, monospace" font-size="11" fill="#CBD5E1">14 Subcommands · JSON Output</text>
+    <text x="390" y="70" font-family="ui-monospace, monospace" font-size="10.5" fill="#7DD3FC">Headless Render · Lottie · JSX</text>
+
+    <rect x="632" y="10" width="246" height="72" rx="10" fill="#172036" stroke="#A78BFA" stroke-width="1.5"/>
+    <text x="648" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">Stdio MCP Server</text>
+    <text x="648" y="54" font-family="ui-monospace, monospace" font-size="11" fill="#CBD5E1">JSON-RPC 2.0 · 12 Tools · 4 Res</text>
+    <text x="648" y="70" font-family="ui-monospace, monospace" font-size="10.5" fill="#DDD6FE">Contact-Sheet Preview · Confined</text>
+
+    <rect x="896" y="10" width="232" height="72" rx="10" fill="#172036" stroke="#FB7185" stroke-width="1.5"/>
+    <text x="912" y="34" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">TCP Control Channel</text>
+    <text x="912" y="54" font-family="ui-monospace, monospace" font-size="11" fill="#CBD5E1">127.0.0.1 · JSON Lines</text>
+    <text x="912" y="70" font-family="ui-monospace, monospace" font-size="10.5" fill="#FECDD3">HMAC-SHA256 Auth · Anti-HTTP</text>
+  </g>
+
+  <!-- Connector arrows Tier 4 -> 3 -->
+  <g stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)">
+    <line x1="214" y1="168" x2="214" y2="192"/>
+    <line x1="530" y1="168" x2="530" y2="192"/>
+    <line x1="790" y1="168" x2="790" y2="192"/>
+    <line x1="1048" y1="168" x2="1048" y2="192"/>
+  </g>
+
+  <!-- TIER 3: SESSION & COMMANDS -->
+  <g transform="translate(36, 198)">
+    <rect x="0" y="0" width="1128" height="58" rx="10" fill="#182234" stroke="#60A5FA" stroke-opacity="0.6" stroke-width="1.5"/>
+    <text x="18" y="25" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">LAYER 3 · StudioSession &amp; Transactional Command Bus</text>
+    <text x="18" y="45" font-family="ui-monospace, monospace" font-size="11.5" fill="#CBD5E1">647 Undoable Commands (30 Menus) · Atomic Rollback History · IoPolicy Path/Symlink Confinement · 4 Built-in Showcases</text>
+  </g>
+
+  <!-- Connector arrows Tier 3 -> 2 -->
+  <g stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)">
+    <line x1="180" y1="256" x2="180" y2="280"/>
+    <line x1="460" y1="256" x2="460" y2="280"/>
+    <line x1="740" y1="256" x2="740" y2="280"/>
+    <line x1="1015" y1="256" x2="1015" y2="280"/>
+  </g>
+
+  <!-- TIER 2: ENGINE SUBSYSTEMS -->
+  <g transform="translate(36, 286)">
+    <text x="0" y="0" font-family="ui-monospace, monospace" font-size="11" font-weight="700" fill="#FDE68A">LAYER 2 · SAFE RUST ENGINE SUBSYSTEMS (#![forbid(unsafe_code)])</text>
+
+    <rect x="0" y="10" width="272" height="72" rx="10" fill="#1B1F2E" stroke="#FBBF24" stroke-opacity="0.65" stroke-width="1.5"/>
+    <text x="14" y="33" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">308 HDR Effects + 84 Presets</text>
+    <text x="14" y="52" font-family="ui-monospace, monospace" font-size="10.5" fill="#CBD5E1">21 Categories · 32-bit Float HDR</text>
+    <text x="14" y="68" font-family="ui-monospace, monospace" font-size="10.5" fill="#FDE68A">295 Visual + 13 Stereo Audio DSP</text>
+
+    <rect x="286" y="10" width="278" height="72" rx="10" fill="#1B1F2E" stroke="#38BDF8" stroke-opacity="0.65" stroke-width="1.5"/>
+    <text x="300" y="33" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">2D/3D Compositor + Text + Puppet</text>
+    <text x="300" y="52" font-family="ui-monospace, monospace" font-size="10.5" fill="#CBD5E1">38 Blends · 9 Styles · 7 Masks · DoF</text>
+    <text x="300" y="68" font-family="ui-monospace, monospace" font-size="10.5" fill="#BAE6FD">Intersecting 3D Cards &amp; Soft Shadows</text>
+
+    <rect x="578" y="10" width="264" height="72" rx="10" fill="#1B1F2E" stroke="#A78BFA" stroke-opacity="0.65" stroke-width="1.5"/>
+    <text x="592" y="33" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">JS Expressions &amp; ExtendScript</text>
+    <text x="592" y="52" font-family="ui-monospace, monospace" font-size="10.5" fill="#CBD5E1">wiggle · loopOut · Vector Array Math</text>
+    <text x="592" y="68" font-family="ui-monospace, monospace" font-size="10.5" fill="#DDD6FE">.jsx Runtime · #include · ScriptUI</text>
+
+    <rect x="856" y="10" width="272" height="72" rx="10" fill="#1B1F2E" stroke="#34D399" stroke-opacity="0.65" stroke-width="1.5"/>
+    <text x="870" y="33" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#F8FAFC">Zero-FFmpeg Export &amp; Render Q</text>
+    <text x="870" y="52" font-family="ui-monospace, monospace" font-size="10.5" fill="#CBD5E1">MP4/MOV/WebM/EXR/GIF/WAV/AIFF</text>
+    <text x="870" y="68" font-family="ui-monospace, monospace" font-size="10.5" fill="#A7F3D0">Lottie · AEP RIFX · Source Guard</text>
+  </g>
+
+  <!-- Connector arrows Tier 2 -> 1 -->
+  <g stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow)">
+    <line x1="360" y1="368" x2="360" y2="392"/>
+    <line x1="840" y1="368" x2="840" y2="392"/>
+  </g>
+
+  <!-- TIER 1: RATTLE CORE & ANTT PROOFS -->
+  <g transform="translate(36, 396)">
+    <rect x="0" y="0" width="668" height="68" rx="10" fill="#132524" stroke="#34D399" stroke-width="1.5"/>
+    <text x="18" y="25" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#ECFDF5">LAYER 1 · Pure Anthropic Rattle Core (crates/*.rt → rt_core/)</text>
+    <text x="18" y="45" font-family="ui-monospace, monospace" font-size="11" fill="#A7F3D0">os · time · geom · color · keyframe · surface · vector · compose · audio · project · cli</text>
+    <text x="18" y="60" font-family="ui-monospace, monospace" font-size="10.5" fill="#6EE7B7">Deterministic fixed-point math · zero libc/std · 1:1 transpiled via tools/rattle_to_rust.py</text>
+
+    <rect x="686" y="0" width="442" height="68" rx="10" fill="#1B1B36" stroke="#818CF8" stroke-width="1.5"/>
+    <text x="704" y="25" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700" fill="#EEF2FF">FORMAL VERIFICATION · AnTT Proofs</text>
+    <text x="704" y="45" font-family="ui-monospace, monospace" font-size="11" fill="#C7D2FE">383 pub Theorems · 0 Holes · 0 Axioms</text>
+    <text x="704" y="60" font-family="ui-monospace, monospace" font-size="10.5" fill="#A5B4FC">11.79M numerical samples · 90/90 linked symbols</text>
+  </g>
+</svg>
