@@ -1,0 +1,195 @@
+//! End-to-end verification of the `wgpu` GPU compute backend against the CPU reference kernels.
+//!
+//! Runs every WGSL compute pipeline (`convolve_separable`, fused 6-pass `glow`, `light_burst`,
+//! `gradient_ramp`, all 38 `blend38` modes, `warp_2d`, and a full showcase render) through
+//! `RenderBackend::Gpu` (using hardware Vulkan/Metal/DX12 or Mesa lavapipe software Vulkan)
+//! and asserts floating-point parity with `RenderBackend::Cpu`.
+
+use std::collections::HashMap;
+
+use rattlefx_engine::compositor::{
+    RenderBackend, RenderOptions, RenderQuality, composite_image_blend,
+};
+use rattlefx_engine::effects::{EffectContext, apply_effect};
+use rattlefx_engine::gpu::{adapter_info, with_backend};
+use rattlefx_engine::model::kernels::{Edge, convolve_separable, gaussian_weights};
+use rattlefx_engine::model::{BlendMode, ImageF32, PropValue, RenderFrame};
+use rattlefx_engine::session::StudioSession;
+use rattlefx_engine::showcase::ShowcaseKind;
+
+fn max_abs_diff(a: &[f32], b: &[f32]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0_f32, f32::max)
+}
+
+fn synthetic_hdr_image(w: u32, h: u32) -> ImageF32 {
+    let mut img = ImageF32::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let cx = x as f32 - w as f32 * 0.5;
+            let cy = y as f32 - h as f32 * 0.5;
+            let d = (cx * cx + cy * cy).sqrt();
+            if d < (w.min(h) as f32) * 0.28 {
+                let r = ((x * 7 + y * 3) % 29) as f32 * 0.08;
+                let g = ((x * 5 + y * 11) % 23) as f32 * 0.07;
+                let b = ((x * 13 + y * 2) % 19) as f32 * 0.09;
+                let a = if d < (w.min(h) as f32) * 0.20 { 1.0 } else { 0.55 };
+                img.set_pixel(x, y, [r, g, b, a]);
+            }
+        }
+    }
+    img
+}
+
+#[test]
+fn gpu_adapter_is_discoverable() {
+    let info = adapter_info();
+    eprintln!("Detected GPU adapter: {info:?}");
+    #[cfg(feature = "gpu")]
+    assert!(info.is_some(), "Expected Vulkan/lavapipe or hardware GPU adapter under `gpu` feature");
+}
+
+#[test]
+fn gpu_separable_convolution_matches_cpu_exact() {
+    let img = synthetic_hdr_image(96, 64);
+    let kx = gaussian_weights(3.2, 8);
+    let ky = gaussian_weights(2.1, 6);
+
+    for edge in [Edge::Clamp, Edge::Zero] {
+        let cpu = with_backend(RenderBackend::Cpu, || {
+            convolve_separable(&img.data, 96, 64, 4, Some(&kx), Some(&ky), edge)
+        });
+        let gpu = with_backend(RenderBackend::Gpu, || {
+            convolve_separable(&img.data, 96, 64, 4, Some(&kx), Some(&ky), edge)
+        });
+        let diff = max_abs_diff(&cpu, &gpu);
+        assert!(diff < 1e-4, "convolve_separable 4ch {edge:?} GPU vs CPU diff={diff}");
+
+        // Single-channel mask convolution too.
+        let mask: Vec<f32> = img.data.chunks_exact(4).map(|p| p[3]).collect();
+        let cpu1 = with_backend(RenderBackend::Cpu, || {
+            convolve_separable(&mask, 96, 64, 1, Some(&kx), Some(&ky), edge)
+        });
+        let gpu1 = with_backend(RenderBackend::Gpu, || {
+            convolve_separable(&mask, 96, 64, 1, Some(&kx), Some(&ky), edge)
+        });
+        let diff1 = max_abs_diff(&cpu1, &gpu1);
+        assert!(diff1 < 1e-4, "convolve_separable 1ch {edge:?} GPU vs CPU diff={diff1}");
+    }
+}
+
+#[test]
+fn gpu_fused_glow_light_burst_and_ramp_match_cpu() {
+    let img = synthetic_hdr_image(96, 64);
+    let dummy_frame = RenderFrame::new(96, 64);
+    let empty_aux = HashMap::new();
+    let ctx = EffectContext {
+        time: 1.0,
+        fps: 30.0,
+        comp_width: 96,
+        comp_height: 64,
+        layer_index: 0,
+        frame: &dummy_frame,
+        aux_layers: &empty_aux,
+        prev_frames: &[],
+        seed: 7,
+    };
+
+    // 1. Fused 6-pass GPU Glow across all 3 bright-pass modes & blend ops
+    for &(based_on, color_mode, op) in &[(0, 0, 0), (0, 1, 1), (1, 0, 2)] {
+        let mut params = HashMap::new();
+        params.insert("glow_based_on".into(), PropValue::Enum(based_on));
+        params.insert("glow_colors".into(), PropValue::Enum(color_mode));
+        params.insert("glow_operation".into(), PropValue::Enum(op));
+        params.insert("glow_threshold".into(), PropValue::Scalar(40.0));
+        params.insert("glow_radius".into(), PropValue::Scalar(14.0));
+        params.insert("glow_intensity".into(), PropValue::Scalar(1.3));
+        let cpu = with_backend(RenderBackend::Cpu, || apply_effect("ec.stylize.glow", &params, &img, &ctx));
+        let gpu = with_backend(RenderBackend::Gpu, || apply_effect("ec.stylize.glow", &params, &img, &ctx));
+        let diff = max_abs_diff(&cpu.data, &gpu.data);
+        assert!(diff < 1e-4, "Glow ({based_on},{color_mode},{op}) GPU vs CPU diff={diff}");
+    }
+
+    // 2. CC Light Burst
+    let mut lb_params = HashMap::new();
+    lb_params.insert("center".into(), PropValue::Vec2([0.45, 0.52]));
+    lb_params.insert("intensity".into(), PropValue::Scalar(120.0));
+    lb_params.insert("ray_length".into(), PropValue::Scalar(55.0));
+    let cpu_lb = with_backend(RenderBackend::Cpu, || apply_effect("ec.generate.cclightburst", &lb_params, &img, &ctx));
+    let gpu_lb = with_backend(RenderBackend::Gpu, || apply_effect("ec.generate.cclightburst", &lb_params, &img, &ctx));
+    let diff_lb = max_abs_diff(&cpu_lb.data, &gpu_lb.data);
+    assert!(diff_lb < 1e-4, "CC Light Burst GPU vs CPU diff={diff_lb}");
+
+    // 3. Gradient Ramp (linear & radial + scatter)
+    for shape in [0, 1] {
+        let mut r_params = HashMap::new();
+        r_params.insert("start_of_ramp".into(), PropValue::Vec2([0.1, 0.2]));
+        r_params.insert("end_of_ramp".into(), PropValue::Vec2([0.9, 0.8]));
+        r_params.insert("start_color".into(), PropValue::Color([0.1, 0.2, 0.8, 1.0]));
+        r_params.insert("end_color".into(), PropValue::Color([1.4, 0.5, 0.2, 1.0]));
+        r_params.insert("ramp_shape".into(), PropValue::Enum(shape));
+        r_params.insert("ramp_scatter".into(), PropValue::Scalar(8.0));
+        r_params.insert("blend_with_original".into(), PropValue::Scalar(25.0));
+        let cpu_r = with_backend(RenderBackend::Cpu, || apply_effect("ec.generate.gradientramp", &r_params, &img, &ctx));
+        let gpu_r = with_backend(RenderBackend::Gpu, || apply_effect("ec.generate.gradientramp", &r_params, &img, &ctx));
+        let diff_r = max_abs_diff(&cpu_r.data, &gpu_r.data);
+        assert!(diff_r < 1e-4, "Gradient Ramp shape={shape} GPU vs CPU diff={diff_r}");
+    }
+}
+
+#[test]
+fn gpu_all_38_blend_modes_match_cpu() {
+    let base = synthetic_hdr_image(48, 32);
+    let mut top = ImageF32::new(48, 32);
+    for y in 0..32 {
+        for x in 0..48 {
+            top.set_pixel(
+                x,
+                y,
+                [
+                    (x as f32) / 47.0 * 1.2,
+                    (y as f32) / 31.0,
+                    ((x + y) % 17) as f32 / 16.0,
+                    if (x + y) % 5 == 0 { 0.0 } else { 0.65 },
+                ],
+            );
+        }
+    }
+
+    for &mode in BlendMode::all() {
+        let mut cpu_dst = base.clone();
+        let mut gpu_dst = base.clone();
+        with_backend(RenderBackend::Cpu, || {
+            composite_image_blend(&mut cpu_dst, &top, mode, 0.8, 12345);
+        });
+        with_backend(RenderBackend::Gpu, || {
+            composite_image_blend(&mut gpu_dst, &top, mode, 0.8, 12345);
+        });
+        let diff = max_abs_diff(&cpu_dst.data, &gpu_dst.data);
+        assert!(diff < 1e-4, "BlendMode::{mode:?} GPU vs CPU diff={diff}");
+    }
+}
+
+#[test]
+fn gpu_full_showcase_render_matches_cpu() {
+    let sess = StudioSession::with_showcase(ShowcaseKind::AnimatedTitle);
+    let comp_id = sess.active_comp().unwrap().id;
+    let t = ShowcaseKind::AnimatedTitle.default_preview_time();
+
+    let cpu_opts = RenderOptions {
+        resolution_scale: 0.25,
+        quality: RenderQuality::Full,
+        backend: RenderBackend::Cpu,
+        ..RenderOptions::default()
+    };
+    let gpu_opts = RenderOptions {
+        backend: RenderBackend::Gpu,
+        ..cpu_opts.clone()
+    };
+
+    let cpu_frame = sess.render_frame_at(comp_id, t, &cpu_opts).unwrap();
+    let gpu_frame = sess.render_frame_at(comp_id, t, &gpu_opts).unwrap();
+
+    let diff = max_abs_diff(&cpu_frame.color.data, &gpu_frame.color.data);
+    assert!(diff < 2e-3, "Full AnimatedTitle GPU vs CPU render diff={diff}");
+}

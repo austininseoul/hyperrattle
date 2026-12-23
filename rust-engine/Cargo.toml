@@ -13,6 +13,10 @@ path = "src/lib.rs"
 name = "rattlefx-cli"
 path = "src/bin/rattlefx_cli.rs"
 
+[features]
+default = ["gpu"]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tga", "gif", "tiff", "hdr"] }
 fontdue = "0.9"
@@ -21,6 +25,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rayon = "1"
 flate2 = "1"
+wgpu = { version = "24", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
 
 [profile.release]
 opt-level = 3

@@ -11,9 +11,12 @@ pub mod styles;
 
 pub use blend38::{blend_pixel_f32, composite_image_blend, luma_rgb};
 pub use masks::{
-    apply_masks_to_image, apply_track_matte, evaluate_layer_masks, expand_mask_buffer,
-    flatten_bezier_path, gaussian_blur_mask, rasterize_polygons_ssaa,
+    apply_masks_to_image, apply_masks_to_image_scaled, apply_track_matte, evaluate_layer_masks,
+    evaluate_layer_masks_scaled, expand_mask_buffer, flatten_bezier_path, gaussian_blur_mask,
+    rasterize_polygons_ssaa,
 };
 pub use pipeline::{EffectRunner, ExprEvalFn, RenderOptions, render_comp_frame};
-pub use shapes::{Mat2D, render_shape_layer};
-pub use styles::{apply_layer_styles, eval_gradient_stops};
+pub use shapes::{Mat2D, render_shape_layer, render_shape_layer_scaled};
+pub use styles::{apply_layer_styles, apply_layer_styles_scaled, eval_gradient_stops};
+pub use crate::gpu::RenderBackend;
+pub use crate::model::kernels::RenderQuality;

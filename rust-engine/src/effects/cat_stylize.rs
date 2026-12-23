@@ -571,6 +571,53 @@ pub fn apply(
             let col_a = pcolor(params, &["color_a", "Color A"], [1.0, 0.85, 0.4, 1.0]);
             let col_b = pcolor(params, &["color_b", "Color B"], [0.4, 0.65, 1.0, 1.0]);
 
+            let sigma1 = (radius * 0.384).max(0.5);
+            let sigma2 = (sigma1 * 2.2).min(48.0);
+            let r1 = (sigma1 * 2.6).ceil().clamp(1.0, 48.0) as i32;
+            let r2 = (sigma2 * 2.6).ceil().clamp(1.0, 48.0) as i32;
+            let k1 = crate::model::kernels::gaussian_weights(sigma1, r1);
+            let k2 = crate::model::kernels::gaussian_weights(sigma2, r2);
+
+            // Fused 6-dispatch GPU Glow (1 upload + 1 readback) when GPU is active in Full quality.
+            if crate::model::kernels::active_quality() == crate::model::kernels::RenderQuality::Full
+                && !input.is_empty()
+            {
+                let iw = input.width as usize;
+                let ih = input.height as usize;
+                let b = crate::model::kernels::nonzero_bounds(&input.data, iw, ih, 4);
+                let make_roi = |rad: usize| -> [usize; 4] {
+                    match b {
+                        Some([bx0, by0, bx1, by1]) => [
+                            bx0.saturating_sub(rad + 1),
+                            by0.saturating_sub(rad + 1),
+                            (bx1 + rad + 1).min(iw),
+                            (by1 + rad + 1).min(ih),
+                        ],
+                        None => [0, 0, 0, 0],
+                    }
+                };
+                let gpu_params = crate::gpu::GpuGlowParams {
+                    based_on,
+                    color_mode,
+                    comp_orig,
+                    op,
+                    thresh,
+                    intensity,
+                    col_a,
+                    col_b,
+                };
+                if let Some(gpu_out) = crate::gpu::try_glow(
+                    input,
+                    gpu_params,
+                    &k1,
+                    &k2,
+                    make_roi(r1 as usize),
+                    make_roi(r2 as usize),
+                ) {
+                    return Some(gpu_out);
+                }
+            }
+
             // Bright-pass extraction (matching AE 2026 HDR behavior) — row-parallel.
             let mut bright = ImageF32::new(input.width, input.height);
             let row_len = (input.width as usize * 4).max(4);
@@ -604,10 +651,38 @@ pub fn apply(
                 }
             });
 
-            // Multi-radius separable Gaussian halo (tight core + wide scatter)
-            let sigma1 = (radius * 0.384).max(0.5);
-            let halo1 = gaussian_blur(&bright, sigma1);
-            let halo2 = gaussian_blur(&bright, (sigma1 * 2.2).min(48.0));
+            // Multi-radius separable Gaussian halo (tight core + wide scatter), sharing `row_extents`.
+            let iw = bright.width as usize;
+            let ih = bright.height as usize;
+            let extents = crate::model::kernels::row_extents(&bright.data, iw, ih, 4);
+            let halo1 = ImageF32 {
+                width: bright.width,
+                height: bright.height,
+                data: crate::model::kernels::convolve_separable_with_extents(
+                    &bright.data,
+                    iw,
+                    ih,
+                    4,
+                    Some(&k1),
+                    Some(&k1),
+                    crate::model::kernels::Edge::Clamp,
+                    &extents,
+                ),
+            };
+            let halo2 = ImageF32 {
+                width: bright.width,
+                height: bright.height,
+                data: crate::model::kernels::convolve_separable_with_extents(
+                    &bright.data,
+                    iw,
+                    ih,
+                    4,
+                    Some(&k2),
+                    Some(&k2),
+                    crate::model::kernels::Edge::Clamp,
+                    &extents,
+                ),
+            };
 
             let mut out = ImageF32::new(input.width, input.height);
             out.data

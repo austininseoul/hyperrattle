@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use rattlefx_engine::commands::command_catalog_slice;
-use rattlefx_engine::compositor::RenderOptions;
+use rattlefx_engine::compositor::{RenderBackend, RenderOptions, RenderQuality};
 use rattlefx_engine::control::start_control_server;
 use rattlefx_engine::effects::effect_catalog;
 use rattlefx_engine::export::{
@@ -127,6 +127,7 @@ fn run_cli(raw_args: Vec<String>) -> Result<(), String> {
         "script" => cmd_script(rest, &io, globals.json_out),
         "control" => cmd_control(rest, &io),
         "mcp" => cmd_mcp(rest, &globals),
+        "gpu" => cmd_gpu(globals.json_out),
         other => Err(format!("Unknown subcommand '{other}'. Run `rattlefx-cli --help` for usage.")),
     }
 }
@@ -245,8 +246,53 @@ fn cmd_new(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String>
     Ok(())
 }
 
+fn parse_render_opts(args: &[String]) -> Result<RenderOptions, String> {
+    let scale: f32 = flag_val(args, &["--scale"])
+        .map(|s| s.parse().map_err(|_| "Invalid --scale (expected e.g. 1.0, 0.5, 0.25)"))
+        .transpose()?
+        .unwrap_or(1.0);
+    let quality = match flag_val(args, &["--quality"]) {
+        Some(q) => RenderQuality::from_str_name(q)
+            .ok_or_else(|| format!("Unknown --quality '{q}' (expected: full, draft)"))?,
+        None => RenderQuality::Full,
+    };
+    let backend = match flag_val(args, &["--backend"]) {
+        Some(b) => RenderBackend::from_str_name(b)
+            .ok_or_else(|| format!("Unknown --backend '{b}' (expected: auto, gpu, cpu)"))?,
+        None => RenderBackend::Auto,
+    };
+    Ok(RenderOptions {
+        resolution_scale: scale,
+        quality,
+        backend,
+        ..RenderOptions::default()
+    })
+}
+
+fn cmd_gpu(json_out: bool) -> Result<(), String> {
+    let info = rattlefx_engine::gpu::adapter_info();
+    let active = rattlefx_engine::gpu::active_backend();
+    if json_out {
+        println!("{}", json!({
+            "activeBackend": active.as_str(),
+            "adapter": info,
+        }));
+    } else if let Some(a) = info {
+        println!(
+            "GPU adapter: {} ({}, {}, hardware={})\nActive backend preference: {}",
+            a.name, a.backend, a.device_type, a.is_hardware, active.as_str()
+        );
+    } else {
+        println!("GPU adapter: none detected (using CPU backend)\nActive backend preference: {}", active.as_str());
+    }
+    Ok(())
+}
+
 fn cmd_showcase(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String> {
-    let pos = positional_args(args, &["--out", "-o", "--render", "--time", "--max-side"]);
+    let pos = positional_args(
+        args,
+        &["--out", "-o", "--render", "--time", "--max-side", "--scale", "--quality", "--backend"],
+    );
     let kind_str = pos.first().map(|s| s.as_str()).ok_or("showcase requires kind: title|particles|3d|lottie")?;
     let kind = ShowcaseKind::from_name(kind_str)
         .ok_or_else(|| format!("Unknown showcase '{kind_str}' (expected: title, particles, 3d, lottie)"))?;
@@ -260,6 +306,7 @@ fn cmd_showcase(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), St
         .map(|s| s.parse().map_err(|_| "Invalid --max-side"))
         .transpose()?
         .unwrap_or(0);
+    let render_opts = parse_render_opts(args)?;
 
     let mut sess = StudioSession::with_showcase(kind);
     sess.io = io.clone();
@@ -269,7 +316,7 @@ fn cmd_showcase(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), St
     let mut rendered_info = Value::Null;
     if let Some(rpath) = render_path {
         let comp_id = sess.active_comp().ok_or("Showcase has no active comp")?.id;
-        let mut frame = sess.render_frame_at(comp_id, time, &RenderOptions::default())?;
+        let mut frame = sess.render_frame_at(comp_id, time, &render_opts)?;
         if max_side > 0 {
             frame.color = scale_image_max_side(&frame.color, max_side);
         }
@@ -481,7 +528,10 @@ fn cmd_exec(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String
 }
 
 fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String> {
-    let pos = positional_args(args, &["--out", "-o", "--comp", "--time", "--format", "--max-side"]);
+    let pos = positional_args(
+        args,
+        &["--out", "-o", "--comp", "--time", "--format", "--max-side", "--scale", "--quality", "--backend"],
+    );
     let proj_path = pos.first().ok_or("render requires <PROJECT.ecproj>")?;
     let out_path = flag_val(args, &["--out", "-o"]).ok_or("render requires --out <OUTPUT_PATH>")?;
     let comp_ref = flag_val(args, &["--comp"]).map(|s| json!(s));
@@ -489,6 +539,7 @@ fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
     let max_side: u32 = flag_val(args, &["--max-side"]).map(|s| s.parse().map_err(|_| "Invalid --max-side")).transpose()?.unwrap_or(0);
     let fmt_flag = flag_val(args, &["--format"]);
     let force_queue = has_flag(args, &["--queue"]);
+    let render_opts = parse_render_opts(args)?;
 
     let mut sess = load_session(proj_path, io)?;
     let comp_id = sess.resolve_comp_id(comp_ref.as_ref())?;
@@ -505,7 +556,7 @@ fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
 
     if is_still {
         let t = time_opt.unwrap_or(0.0);
-        let mut frame = sess.render_frame_at(comp_id, t, &RenderOptions::default())?;
+        let mut frame = sess.render_frame_at(comp_id, t, &render_opts)?;
         if max_side > 0 {
             frame.color = scale_image_max_side(&frame.color, max_side);
         }

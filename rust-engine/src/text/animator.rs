@@ -193,6 +193,32 @@ pub fn render_text_layer_auto(doc: &TextDocument, time: f64) -> (ImageF32, [f32;
     (image, anchor)
 }
 
+/// Renders `doc` at `time` into a reduced-resolution surface scaled by `scale` (for Half/Quarter
+/// preview evaluation), returning `(scaled_image, scaled_anchor)`.
+pub fn render_text_layer_auto_scaled(doc: &TextDocument, time: f64, scale: f32) -> (ImageF32, [f32; 2]) {
+    if (scale - 1.0).abs() <= 1e-4 {
+        return render_text_layer_auto(doc, time);
+    }
+    if doc.animators.is_empty() {
+        let mut scaled = doc.clone();
+        let sf = scale as f64;
+        scaled.font_size = (scaled.font_size * sf).max(1.0);
+        scaled.stroke_width *= sf;
+        scaled.baseline_shift *= sf;
+        if let Some(l) = scaled.leading {
+            scaled.leading = Some((l * sf).max(1.0));
+        }
+        if let Some([bw, bh]) = scaled.box_size {
+            scaled.box_size = Some([(bw * sf).max(1.0), (bh * sf).max(1.0)]);
+        }
+        return render_text_layer_auto(&scaled, time);
+    }
+    let (img, anchor) = render_text_layer_auto(doc, time);
+    let sw = ((img.width as f32) * scale).round().max(1.0) as u32;
+    let sh = ((img.height as f32) * scale).round().max(1.0) as u32;
+    (img.resize_bilinear(sw, sh), [anchor[0] * scale, anchor[1] * scale])
+}
+
 // ---------------------------------------------------------------------------
 // Text Layout (Point + Paragraph + Word Wrap + All 7 Alignments)
 // ---------------------------------------------------------------------------

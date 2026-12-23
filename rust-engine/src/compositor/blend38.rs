@@ -434,6 +434,9 @@ pub fn composite_image_blend(
     if dst.is_empty() || src.is_empty() {
         return;
     }
+    if crate::gpu::try_composite_blend(dst, src, mode, opacity, frame_seed) {
+        return;
+    }
     let w = dst.width.min(src.width) as usize;
     let h = dst.height.min(src.height) as usize;
     let dst_stride = dst.width as usize * 4;

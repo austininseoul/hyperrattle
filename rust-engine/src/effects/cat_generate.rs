@@ -636,6 +636,10 @@ pub fn apply(
             let scatter = pf32(params, &["ramp_scatter", "Ramp Scatter"], 0.0) / 255.0;
             let blend = (pf32(params, &["blend_with_original", "Blend With Original"], 0.0) / 100.0).clamp(0.0, 1.0);
 
+            if let Some(gpu_out) = crate::gpu::try_gradient_ramp(input, p0, p1, c0, c1, shape, scatter, blend) {
+                return Some(gpu_out);
+            }
+
             let vx = p1[0] - p0[0];
             let vy = p1[1] - p0[1];
             let len2 = (vx * vx + vy * vy).max(1e-4);
@@ -1013,7 +1017,11 @@ pub fn apply(
             } else {
                 (pf32(params, &["radius", "Radius"], 35.0) / 100.0).clamp(0.01, 2.0)
             };
-            let samples = 24;
+            let samples = if crate::model::kernels::active_quality() == crate::model::kernels::RenderQuality::Draft {
+                10
+            } else {
+                24
+            };
             // Per-sample ray parameters are identical for every pixel: hoist them out of the loop.
             let taps: Vec<(f32, f32)> = (0..samples)
                 .map(|s| {
@@ -1031,25 +1039,106 @@ pub fn apply(
             // are exactly zero and can be skipped without changing the result.
             let bounds = crate::model::kernels::nonzero_bounds(&input.data, input.width as usize, input.height as usize, 4)
                 .map(|b| [b[0] as f32 - 1.0, b[1] as f32 - 1.0, b[2] as f32, b[3] as f32]);
-            let mut out = ImageF32::new(input.width, input.height);
+
+            if let Some(gpu_out) = crate::gpu::try_light_burst(input, center, &taps, inv, bounds) {
+                return Some(gpu_out);
+            }
+
+            // Build a compact L1-resident 16x16 tile occupancy map (dilated by 1px for exact
+            // 2x2 bilinear footprints). If a tile is empty, every bilinear sample landing in it
+            // is provably alpha == 0 and skipped in 1 cycle with 0 changed pixels.
             let iw = input.width as usize;
+            let ih = input.height as usize;
+            let tw = iw.div_ceil(16).max(1);
+            let th = ih.div_ceil(16).max(1);
+            let tile_occ: Vec<u8> = if bounds.is_some() {
+                let mut occ = vec![0u8; tw * th];
+                let row_len = iw * 4;
+                for y in 0..ih {
+                    let row = &input.data[y * row_len..(y + 1) * row_len];
+                    let ty = y >> 4;
+                    let ty_prev = y.saturating_sub(1) >> 4;
+                    for x in 0..iw {
+                        if row[x * 4 + 3] != 0.0 {
+                            let tx = x >> 4;
+                            let tx_prev = x.saturating_sub(1) >> 4;
+                            occ[ty * tw + tx] = 1;
+                            occ[ty * tw + tx_prev] = 1;
+                            occ[ty_prev * tw + tx] = 1;
+                            occ[ty_prev * tw + tx_prev] = 1;
+                        }
+                    }
+                }
+                occ
+            } else {
+                Vec::new()
+            };
+
+            let mut out = ImageF32::new(input.width, input.height);
+            let max_t_tap = taps.last().map_or(0.0, |&(t, _)| t);
             out.data.par_chunks_mut((iw * 4).max(4)).enumerate().for_each(|(y, orow)| {
-                let y = y as u32;
+                let yf = y as f32;
+                let irow = &input.data[y * iw * 4..(y + 1) * iw * 4];
                 for (x, px) in orow.chunks_exact_mut(4).enumerate() {
-                    let x = x as u32;
-                    let orig = input.get_pixel(x as i32, y as i32);
+                    let i = x * 4;
+                    let orig = [irow[i], irow[i + 1], irow[i + 2], irow[i + 3]];
                     let mut acc = [0.0_f32; 3];
                     if let Some(bb) = bounds {
-                        for &(t, wt) in &taps {
-                            let sx = x as f32 + (center[0] - x as f32) * t;
-                            let sy = y as f32 + (center[1] - y as f32) * t;
-                            if sx < bb[0] || sy < bb[1] || sx >= bb[2] || sy >= bb[3] {
-                                continue;
+                        let xf = x as f32;
+                        let dx = center[0] - xf;
+                        let dy = center[1] - yf;
+                        // Analytical ray-AABB clip: skip all taps if the ray never enters `bb`.
+                        let mut t_enter = 0.0_f32;
+                        let mut t_exit = max_t_tap;
+                        let mut hit_bb = true;
+                        if dx.abs() < 1e-8 {
+                            if xf < bb[0] || xf >= bb[2] {
+                                hit_bb = false;
                             }
-                            let sp = input.sample_bilinear(sx, sy);
-                            acc[0] += sp[0] * sp[3] * wt;
-                            acc[1] += sp[1] * sp[3] * wt;
-                            acc[2] += sp[2] * sp[3] * wt;
+                        } else {
+                            let inv_dx = 1.0 / dx;
+                            let t0 = (bb[0] - xf) * inv_dx;
+                            let t1 = (bb[2] - xf) * inv_dx;
+                            t_enter = t_enter.max(t0.min(t1));
+                            t_exit = t_exit.min(t0.max(t1));
+                        }
+                        if hit_bb {
+                            if dy.abs() < 1e-8 {
+                                if yf < bb[1] || yf >= bb[3] {
+                                    hit_bb = false;
+                                }
+                            } else {
+                                let inv_dy = 1.0 / dy;
+                                let t0 = (bb[1] - yf) * inv_dy;
+                                let t1 = (bb[3] - yf) * inv_dy;
+                                t_enter = t_enter.max(t0.min(t1));
+                                t_exit = t_exit.min(t0.max(t1));
+                            }
+                        }
+                        if hit_bb && t_enter <= t_exit + 1e-5 {
+                            for &(t, wt) in &taps {
+                                if t < t_enter - 1e-5 || t > t_exit + 1e-5 {
+                                    continue;
+                                }
+                                let sx = xf + dx * t;
+                                let sy = yf + dy * t;
+                                if sx < bb[0] || sy < bb[1] || sx >= bb[2] || sy >= bb[3] {
+                                    continue;
+                                }
+                                let bx = sx.floor() as isize;
+                                let by = sy.floor() as isize;
+                                if bx >= 0 && by >= 0 && (bx as usize) < iw && (by as usize) < ih {
+                                    if tile_occ[((by as usize) >> 4) * tw + ((bx as usize) >> 4)] == 0 {
+                                        continue;
+                                    }
+                                }
+                                let sp = input.sample_bilinear(sx, sy);
+                                if sp[3] != 0.0 {
+                                    acc[0] += sp[0] * sp[3] * wt;
+                                    acc[1] += sp[1] * sp[3] * wt;
+                                    acc[2] += sp[2] * sp[3] * wt;
+                                }
+                            }
                         }
                     }
                     px.copy_from_slice(&[orig[0] + acc[0] * inv, orig[1] + acc[1] * inv, orig[2] + acc[2] * inv, orig[3].max((acc[0] + acc[1] + acc[2]) * inv * 0.25).clamp(0.0, 1.0)]);

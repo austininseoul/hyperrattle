@@ -350,10 +350,23 @@ pub(crate) fn build_gaussian_kernel(radius: f32) -> Vec<f32> {
 /// Evaluates all masks on a layer at `time` and returns a combined alpha mask in `[0.0, 1.0]`
 /// (or `None` if no active non-`None` masks exist).
 pub fn evaluate_layer_masks(masks: &[Mask], width: u32, height: u32, time: f64) -> Option<Vec<f32>> {
+    evaluate_layer_masks_scaled(masks, width, height, time, 1.0)
+}
+
+/// Evaluates all masks on a layer at `time` with spatial coordinates, expansion, and feather
+/// scaled by `scale` (for native reduced-resolution preview evaluation).
+pub fn evaluate_layer_masks_scaled(
+    masks: &[Mask],
+    width: u32,
+    height: u32,
+    time: f64,
+    scale: f32,
+) -> Option<Vec<f32>> {
     let active: Vec<&Mask> = masks.iter().filter(|m| m.mode != MaskMode::None).collect();
     if active.is_empty() || width == 0 || height == 0 {
         return None;
     }
+    let is_scaled = (scale - 1.0).abs() > 1e-4;
 
     let n = (width as usize) * (height as usize);
     // In AE, if the very first active mask is Subtract/Intersect/Darken, start with full 1.0 alpha;
@@ -368,17 +381,23 @@ pub fn evaluate_layer_masks(masks: &[Mask], width: u32, height: u32, time: f64) 
         let Some(path) = m.path.eval_at(time).as_path().cloned() else {
             continue;
         };
-        let poly = flatten_bezier_path(&path, 0.35);
+        let mut poly = flatten_bezier_path(&path, 0.35);
+        if is_scaled {
+            for pt in &mut poly {
+                pt[0] *= scale;
+                pt[1] *= scale;
+            }
+        }
         let mut alpha = rasterize_polygons_ssaa(&[poly], width, height, FillRule::NonZero);
 
-        let expansion = m.expansion.eval_at(time).as_f64().unwrap_or(0.0) as f32;
+        let expansion = m.expansion.eval_at(time).as_f64().unwrap_or(0.0) as f32 * scale;
         if expansion.abs() >= 0.05 {
             alpha = expand_mask_buffer(&alpha, width, height, expansion);
         }
 
         let feather = m.feather.eval_at(time).as_vec2().unwrap_or([0.0, 0.0]);
-        let fx = feather[0].abs() as f32;
-        let fy = feather[1].abs() as f32;
+        let fx = feather[0].abs() as f32 * scale;
+        let fy = feather[1].abs() as f32 * scale;
         if fx >= 0.05 || fy >= 0.05 {
             alpha = gaussian_blur_mask(&alpha, width, height, fx, fy);
         }
@@ -414,7 +433,12 @@ pub fn evaluate_layer_masks(masks: &[Mask], width: u32, height: u32, time: f64) 
 
 /// Multiplies `image`'s alpha channel by all masks on the layer.
 pub fn apply_masks_to_image(image: &mut ImageF32, masks: &[Mask], time: f64) {
-    let Some(mask_buf) = evaluate_layer_masks(masks, image.width, image.height, time) else {
+    apply_masks_to_image_scaled(image, masks, time, 1.0);
+}
+
+/// Multiplies `image`'s alpha channel by all masks on the layer, scaled by `scale`.
+pub fn apply_masks_to_image_scaled(image: &mut ImageF32, masks: &[Mask], time: f64, scale: f32) {
+    let Some(mask_buf) = evaluate_layer_masks_scaled(masks, image.width, image.height, time, scale) else {
         return;
     };
     image

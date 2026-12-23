@@ -204,6 +204,18 @@ pub fn apply_layer_styles(
     global_light: GlobalLight,
     time: f64,
 ) -> ImageF32 {
+    apply_layer_styles_scaled(layer_image, styles, global_light, time, 1.0)
+}
+
+/// Applies all enabled `LayerStyle`s to `layer_image` at `time`, scaling pixel distances/sizes
+/// by `scale` for native reduced-resolution preview evaluation.
+pub fn apply_layer_styles_scaled(
+    layer_image: &ImageF32,
+    styles: &[LayerStyle],
+    global_light: GlobalLight,
+    time: f64,
+    scale: f32,
+) -> ImageF32 {
     if layer_image.is_empty() || !styles.iter().any(|s| s.enabled()) {
         return layer_image.clone();
     }
@@ -247,9 +259,9 @@ pub fn apply_layer_styles(
                 } else {
                     angle.eval_at(time).as_f64().unwrap_or(120.0)
                 };
-                let dist = distance.eval_at(time).as_f64().unwrap_or(5.0) as f32;
+                let dist = distance.eval_at(time).as_f64().unwrap_or(5.0) as f32 * scale;
                 let spread_frac = (spread.eval_at(time).as_f64().unwrap_or(0.0) * 0.01).clamp(0.0, 1.0) as f32;
-                let sz = (size.eval_at(time).as_f64().unwrap_or(5.0).max(0.0)) as f32;
+                let sz = (size.eval_at(time).as_f64().unwrap_or(5.0).max(0.0)) as f32 * scale;
                 let noise_amt = (noise.eval_at(time).as_f64().unwrap_or(0.0) * 0.01).clamp(0.0, 1.0) as f32;
 
                 let rad = (ang_deg as f32).to_radians();
@@ -302,7 +314,7 @@ pub fn apply_layer_styles(
             } => {
                 let col = color.eval_at(time).as_color().unwrap_or([1.0, 1.0, 0.75, 1.0]);
                 let op = (opacity.eval_at(time).as_f64().unwrap_or(75.0) * 0.01).clamp(0.0, 1.0) as f32;
-                let sz = (size.eval_at(time).as_f64().unwrap_or(10.0).max(0.0)) as f32;
+                let sz = (size.eval_at(time).as_f64().unwrap_or(10.0).max(0.0)) as f32 * scale;
                 let spread_frac = (spread.eval_at(time).as_f64().unwrap_or(0.0) * 0.01).clamp(0.0, 1.0) as f32;
                 let rng = (range.eval_at(time).as_f64().unwrap_or(50.0) * 0.01).clamp(0.05, 1.0) as f32;
                 let noise_amt = ((noise.eval_at(time).as_f64().unwrap_or(0.0)
@@ -450,8 +462,8 @@ pub fn apply_layer_styles(
                 let col = color.eval_at(time).as_color().unwrap_or([0.0, 0.0, 0.0, 1.0]);
                 let op = (opacity.eval_at(time).as_f64().unwrap_or(50.0) * 0.01).clamp(0.0, 1.0) as f32;
                 let ang = (angle.eval_at(time).as_f64().unwrap_or(19.0) as f32).to_radians();
-                let dist = distance.eval_at(time).as_f64().unwrap_or(11.0) as f32;
-                let sz = size.eval_at(time).as_f64().unwrap_or(14.0).max(0.0) as f32;
+                let dist = distance.eval_at(time).as_f64().unwrap_or(11.0) as f32 * scale;
+                let sz = size.eval_at(time).as_f64().unwrap_or(14.0).max(0.0) as f32 * scale;
 
                 let dx = ang.cos() * dist;
                 let dy = -ang.sin() * dist;
@@ -505,7 +517,7 @@ pub fn apply_layer_styles(
             } => {
                 let col = color.eval_at(time).as_color().unwrap_or([1.0, 1.0, 0.75, 1.0]);
                 let op = (opacity.eval_at(time).as_f64().unwrap_or(75.0) * 0.01).clamp(0.0, 1.0) as f32;
-                let sz = size.eval_at(time).as_f64().unwrap_or(10.0).max(0.1) as f32;
+                let sz = (size.eval_at(time).as_f64().unwrap_or(10.0) as f32 * scale).max(0.1);
                 let choke_frac = (choke.eval_at(time).as_f64().unwrap_or(0.0) * 0.01).clamp(0.0, 1.0) as f32;
                 let rng = (range.eval_at(time).as_f64().unwrap_or(50.0) * 0.01).clamp(0.05, 1.0) as f32;
                 let noise_amt = ((noise.eval_at(time).as_f64().unwrap_or(0.0)
@@ -592,7 +604,7 @@ pub fn apply_layer_styles(
                 } else {
                     angle.eval_at(time).as_f64().unwrap_or(120.0)
                 };
-                let dist = distance.eval_at(time).as_f64().unwrap_or(5.0) as f32;
+                let dist = distance.eval_at(time).as_f64().unwrap_or(5.0) as f32 * scale;
                 let choke_frac = (choke.eval_at(time).as_f64().unwrap_or(0.0) * 0.01).clamp(0.0, 1.0) as f32;
                 let sz = size.eval_at(time).as_f64().unwrap_or(5.0).max(0.0) as f32;
                 let noise_amt = (noise.eval_at(time).as_f64().unwrap_or(0.0) * 0.01).clamp(0.0, 1.0) as f32;
@@ -658,7 +670,7 @@ pub fn apply_layer_styles(
                 shadow_opacity,
                 ..
             } => {
-                let sz = size.eval_at(time).as_f64().unwrap_or(5.0).max(1.0) as f32;
+                let sz = (size.eval_at(time).as_f64().unwrap_or(5.0) as f32 * scale).max(1.0);
                 let soft = soften.eval_at(time).as_f64().unwrap_or(0.0).max(0.0) as f32;
                 let depth_scale = (depth.eval_at(time).as_f64().unwrap_or(100.0) * 0.01).max(0.01) as f32;
                 let ang_deg = if *use_global_light {
@@ -828,7 +840,7 @@ pub fn apply_layer_styles(
             }
             LayerStyle::Stroke { blend_mode, color, size, position, opacity, .. } => {
                 let col = color.eval_at(time).as_color().unwrap_or([0.0, 0.0, 0.0, 1.0]);
-                let sz = size.eval_at(time).as_f64().unwrap_or(3.0).max(0.0) as f32;
+                let sz = size.eval_at(time).as_f64().unwrap_or(3.0).max(0.0) as f32 * scale;
                 let op = (opacity.eval_at(time).as_f64().unwrap_or(100.0) * 0.01).clamp(0.0, 1.0) as f32;
                 if sz < 0.05 || op <= 1e-5 {
                     continue;

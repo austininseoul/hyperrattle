@@ -13,7 +13,10 @@ use std::collections::{HashMap, HashSet};
 
 use rayon::prelude::*;
 
+use crate::effects::scale_effect_params_for_resolution;
 use crate::effects::types::EffectContext;
+use crate::gpu::{RenderBackend, with_backend};
+use crate::model::kernels::{RenderQuality, with_quality};
 use crate::model::{
     BlendMode, Comp, FootageKind, ImageF32, Layer, LayerKind, Project, ProjectItem, PropValue,
     Property, RenderFrame, TrackMatteType,
@@ -24,12 +27,12 @@ use crate::render3d::{
     build_layer_world_matrix, collect_scene_lights, eval_layer_local_matrix, load_obj_file,
     load_stl_file, render_3d_scene, resolve_material,
 };
-use crate::text::render_text_layer_auto;
+use crate::text::render_text_layer_auto_scaled;
 
 use super::blend38::composite_image_blend;
-use super::masks::{apply_masks_to_image, apply_track_matte};
-use super::shapes::{Mat2D, render_shape_layer};
-use super::styles::apply_layer_styles;
+use super::masks::{apply_masks_to_image_scaled, apply_track_matte};
+use super::shapes::{Mat2D, render_shape_layer_scaled};
+use super::styles::apply_layer_styles_scaled;
 
 /// Options controlling composition frame rendering.
 #[derive(Clone, Debug)]
@@ -40,6 +43,8 @@ pub struct RenderOptions {
     pub motion_blur: bool,
     pub show_wireframes: bool,
     pub eval_expressions: bool,
+    pub quality: RenderQuality,
+    pub backend: RenderBackend,
 }
 
 impl Default for RenderOptions {
@@ -51,6 +56,8 @@ impl Default for RenderOptions {
             motion_blur: false,
             show_wireframes: false,
             eval_expressions: true,
+            quality: RenderQuality::Full,
+            backend: RenderBackend::Auto,
         }
     }
 }
@@ -71,7 +78,12 @@ pub fn render_comp_frame(
     effect_runner: EffectRunner<'_>,
     expr_eval: Option<ExprEvalFn<'_>>,
 ) -> RenderFrame {
-    let _p = crate::profile::scope(|| format!("FRAME comp {comp_id} @ {time:.3}s scale {}", opts.resolution_scale));
+    let _p = crate::profile::scope(|| {
+        format!(
+            "FRAME comp {comp_id} @ {time:.3}s scale {} {:?} {:?}",
+            opts.resolution_scale, opts.quality, opts.backend
+        )
+    });
     // Warm the global font library on the pool while lower layers render, so the first text
     // layer doesn't stall the frame on font discovery + parsing.
     if project.comps().any(|c| c.layers.iter().any(|l| l.kind == LayerKind::Text)) {
@@ -79,8 +91,16 @@ pub fn render_comp_frame(
             let _ = crate::text::font::global_font_library();
         });
     }
-    let mut visited = HashSet::new();
-    render_comp_recursive(project, comp_id, time, opts, effect_runner, expr_eval, 0, &mut visited)
+    let effective_backend = match opts.backend {
+        RenderBackend::Auto => crate::gpu::active_backend(),
+        explicit => explicit,
+    };
+    with_backend(effective_backend, || {
+        with_quality(opts.quality, || {
+            let mut visited = HashSet::new();
+            render_comp_recursive(project, comp_id, time, opts, effect_runner, expr_eval, 0, &mut visited)
+        })
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -278,7 +298,7 @@ fn render_comp_recursive(
         // Apply Layer Styles in comp space (so drop shadows & outer glows aren't clipped to layer bounds).
         if !layer.layer_styles.is_empty() {
             let _p = crate::profile::scope(|| format!("  layer styles `{}`", layer.name));
-            layer_img = apply_layer_styles(&layer_img, &layer.layer_styles, comp.global_light, time);
+            layer_img = apply_layer_styles_scaled(&layer_img, &layer.layer_styles, comp.global_light, time, scale);
         }
 
         // Apply Track Matte if configured.
@@ -368,7 +388,13 @@ fn flush_3d_bin(
         camera_view: opts.camera_view,
         draft_3d: opts.draft_3d,
         show_wireframes: opts.show_wireframes,
-        shadow_samples: if opts.draft_3d { 1 } else { 9 },
+        shadow_samples: if opts.draft_3d {
+            1
+        } else if opts.quality == RenderQuality::Draft {
+            3
+        } else {
+            9
+        },
     };
     render_3d_scene(cards, lights, &cam, &scene_opts, frame);
 }
@@ -440,11 +466,13 @@ fn build_3d_card_for_layer(
     // Check if this Footage layer is a 3D OBJ/STL mesh!
     let mesh3d = load_layer_mesh3d(project, layer);
 
-    let (mut img, local_origin) = render_layer_local_source(
+    let req_scale = opts.resolution_scale.clamp(0.05, 4.0);
+    let (mut img, scaled_origin, eval_scale) = render_layer_local_source(
         project,
         comp,
         layer,
         layer_idx,
+        req_scale,
         time,
         opts,
         effect_runner,
@@ -460,9 +488,11 @@ fn build_3d_card_for_layer(
     }
 
     if !layer.layer_styles.is_empty() && !img.is_empty() {
-        img = apply_layer_styles(&img, &layer.layer_styles, comp.global_light, time);
+        img = apply_layer_styles_scaled(&img, &layer.layer_styles, comp.global_light, time, eval_scale);
     }
 
+    let inv_s = 1.0 / eval_scale;
+    let local_origin = [scaled_origin[0] * inv_s, scaled_origin[1] * inv_s];
     let mut world_matrix = layer_world_matrix_with_expr(project, comp, layer.uid, time, opts, expr_eval);
     if local_origin[0].abs() > 1e-4 || local_origin[1].abs() > 1e-4 {
         world_matrix = world_matrix.mul(&Mat4::translate(-local_origin[0], -local_origin[1], 0.0));
@@ -473,8 +503,8 @@ fn build_3d_card_for_layer(
         .clamp(0.0, 1.0) as f32;
     let material = resolve_material(&layer.material, time);
 
-    let w = img.width.max(1) as f32;
-    let h = img.height.max(1) as f32;
+    let w = (img.width.max(1) as f32) * inv_s;
+    let h = (img.height.max(1) as f32) * inv_s;
 
     Some(LayerCard3D {
         layer_uid: layer.uid,
@@ -535,7 +565,10 @@ fn apply_adjustment_layer(
         if !eff.enabled {
             continue;
         }
-        let params = eval_effect_params(project, comp, layer, eff, time, opts, expr_eval);
+        let mut params = eval_effect_params(project, comp, layer, eff, time, opts, expr_eval);
+        if (scale - 1.0).abs() > 1e-4 {
+            scale_effect_params_for_resolution(&eff.effect_id, &mut params, scale);
+        }
         let ctx = EffectContext {
             time,
             fps: comp.frame_rate.as_f64(),
@@ -552,7 +585,7 @@ fn apply_adjustment_layer(
 
     // Apply adjustment layer's masks (scaled to output resolution if needed).
     if !layer.masks.is_empty() {
-        apply_masks_to_image(&mut adjusted, &layer.masks, time);
+        apply_masks_to_image_scaled(&mut adjusted, &layer.masks, time, scale);
     }
 
     // Apply track matte if any.
@@ -747,11 +780,12 @@ fn render_2d_layer_at_time(
     frame: &RenderFrame,
     aux_layers: &HashMap<u64, ImageF32>,
 ) -> ImageF32 {
-    let (local_img, local_origin) = render_layer_local_source(
+    let (local_img, local_origin, eval_scale) = render_layer_local_source(
         project,
         comp,
         layer,
         layer_idx,
+        scale,
         time,
         opts,
         effect_runner,
@@ -765,11 +799,19 @@ fn render_2d_layer_at_time(
         return ImageF32::new(out_w, out_h);
     }
 
-    // Build full 2D world matrix (layer local -> comp coordinates -> scaled output coordinates).
+    // Build full 2D world matrix: scaled local pixels -> full-res layer coords -> comp -> scaled output.
     let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
-    let to_out = Mat2D::scale(scale, scale)
-        .mul(world_2d)
-        .mul(Mat2D::translate(-local_origin[0], -local_origin[1]));
+    let to_out = if (eval_scale - 1.0).abs() <= 1e-4 {
+        Mat2D::scale(scale, scale)
+            .mul(world_2d)
+            .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+    } else {
+        let inv_eval = 1.0 / eval_scale;
+        Mat2D::scale(scale, scale)
+            .mul(world_2d)
+            .mul(Mat2D::scale(inv_eval, inv_eval))
+            .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+    };
 
     let _p = crate::profile::scope(|| {
         format!(
@@ -777,17 +819,20 @@ fn render_2d_layer_at_time(
             layer.name, local_img.width, local_img.height, to_out.a, to_out.b, to_out.c, to_out.d, to_out.tx, to_out.ty
         )
     });
-    warp_image_2d(&local_img, out_w, out_h, to_out, layer.quality_best)
+    warp_image_2d(local_img, out_w, out_h, to_out, layer.quality_best)
 }
 
-/// Renders a layer's local source pixels + Puppet + Masks + Effects, returning `(image, local_origin)`
-/// where `local_origin` is the pixel coordinate inside `image` corresponding to layer local `(0, 0)`.
+/// Renders a layer's local source pixels + Puppet + Masks + Effects, returning
+/// `(image, local_origin, eval_scale)` where `local_origin` is the pixel coordinate inside `image`
+/// corresponding to layer local `(0, 0)` and `eval_scale` is the resolution factor at which
+/// `image` was evaluated (`1.0` at full res or `< 1.0` for native Half/Third/Quarter preview).
 #[allow(clippy::too_many_arguments)]
 fn render_layer_local_source(
     project: &Project,
     comp: &Comp,
     layer: &Layer,
     layer_idx: usize,
+    scale: f32,
     time: f64,
     opts: &RenderOptions,
     effect_runner: EffectRunner<'_>,
@@ -796,36 +841,58 @@ fn render_layer_local_source(
     visited: &mut HashSet<u64>,
     frame: &RenderFrame,
     aux_layers: &HashMap<u64, ImageF32>,
-) -> (ImageF32, [f32; 2]) {
-    let src_prof = crate::profile::scope(|| format!("  source `{}` ({:?})", layer.name, layer.kind));
+) -> (ImageF32, [f32; 2], f32) {
+    let has_active_puppet = layer.puppet.as_ref().is_some_and(|pm| pm.enabled && !pm.pins.is_empty());
+    let eval_scale = if scale < 1.0 - 1e-4 && !has_active_puppet { scale } else { 1.0 };
+    let is_scaled = (eval_scale - 1.0).abs() > 1e-4;
+
+    let src_prof = crate::profile::scope(|| format!("  source `{}` ({:?} s={eval_scale:.2})", layer.name, layer.kind));
     let (mut img, origin) = match layer.kind {
         LayerKind::Solid | LayerKind::Guide => {
             let (w, h, col) = resolve_solid_source(project, comp, layer);
-            (ImageF32::filled(w, h, col), [0.0, 0.0])
+            let (sw, sh) = if is_scaled {
+                (((w as f32) * eval_scale).round().max(1.0) as u32, ((h as f32) * eval_scale).round().max(1.0) as u32)
+            } else {
+                (w, h)
+            };
+            (ImageF32::filled(sw, sh, col), [0.0, 0.0])
         }
         LayerKind::Shape => {
-            let w = comp.width.max(1);
-            let h = comp.height.max(1);
+            let w = if is_scaled {
+                ((comp.width as f32) * eval_scale).round().max(1.0) as u32
+            } else {
+                comp.width.max(1)
+            };
+            let h = if is_scaled {
+                ((comp.height as f32) * eval_scale).round().max(1.0) as u32
+            } else {
+                comp.height.max(1)
+            };
             let origin = [w as f32 * 0.5, h as f32 * 0.5];
-            let rendered = render_shape_layer(&layer.shapes, w, h, time, origin);
+            let rendered = render_shape_layer_scaled(&layer.shapes, w, h, time, origin, eval_scale);
             (rendered, origin)
         }
         LayerKind::Text => {
             if let Some(ref doc) = layer.text {
-                render_text_layer_auto(doc, time)
+                render_text_layer_auto_scaled(doc, time, eval_scale)
             } else {
                 (ImageF32::new(1, 1), [0.0, 0.0])
             }
         }
         LayerKind::Footage => {
-            let src = resolve_footage_image(project, layer);
+            let mut src = resolve_footage_image(project, layer);
+            if is_scaled && !src.is_empty() {
+                let sw = ((src.width as f32) * eval_scale).round().max(1.0) as u32;
+                let sh = ((src.height as f32) * eval_scale).round().max(1.0) as u32;
+                src = src.resize_bilinear(sw, sh);
+            }
             (src, [0.0, 0.0])
         }
         LayerKind::Precomp => {
             if let Some(sub_id) = layer.source_id {
                 let sub_time = layer.source_time_at(time);
                 let mut sub_opts = opts.clone();
-                sub_opts.resolution_scale = 1.0;
+                sub_opts.resolution_scale = eval_scale;
                 sub_opts.show_wireframes = false;
                 let sub_frame = render_comp_recursive(
                     project,
@@ -849,7 +916,7 @@ fn render_layer_local_source(
 
     drop(src_prof);
     if img.is_empty() {
-        return (img, origin);
+        return (img, origin, eval_scale);
     }
 
     // Puppet Pin Mesh Deformation
@@ -860,23 +927,36 @@ fn render_layer_local_source(
         img = deform_image_with_puppet(&img, pm, time);
     }
 
-    // Masks in layer-local space
+    // Masks in layer-local space (scaled when evaluating at reduced preview resolution).
     if !layer.masks.is_empty() {
-        apply_masks_to_image(&mut img, &layer.masks, time);
+        apply_masks_to_image_scaled(&mut img, &layer.masks, time, eval_scale);
     }
 
-    // Effects stack
+    // Effects stack (pixel parameters scaled automatically when `eval_scale < 1.0`).
     if layer.effects_active && !layer.effects.is_empty() {
+        let eff_comp_w = if is_scaled {
+            ((comp.width as f32) * eval_scale).round().max(1.0) as u32
+        } else {
+            comp.width
+        };
+        let eff_comp_h = if is_scaled {
+            ((comp.height as f32) * eval_scale).round().max(1.0) as u32
+        } else {
+            comp.height
+        };
         for eff in &layer.effects {
             if !eff.enabled {
                 continue;
             }
-            let params = eval_effect_params(project, comp, layer, eff, time, opts, expr_eval);
+            let mut params = eval_effect_params(project, comp, layer, eff, time, opts, expr_eval);
+            if is_scaled {
+                scale_effect_params_for_resolution(&eff.effect_id, &mut params, eval_scale);
+            }
             let ctx = EffectContext {
                 time,
                 fps: comp.frame_rate.as_f64(),
-                comp_width: comp.width,
-                comp_height: comp.height,
+                comp_width: eff_comp_w,
+                comp_height: eff_comp_h,
                 layer_index: layer_idx,
                 frame,
                 aux_layers,
@@ -890,7 +970,7 @@ fn render_layer_local_source(
         }
     }
 
-    (img, origin)
+    (img, origin, eval_scale)
 }
 
 fn resolve_solid_source(project: &Project, comp: &Comp, layer: &Layer) -> (u32, u32, [f32; 4]) {
@@ -950,10 +1030,9 @@ fn resolve_footage_image(project: &Project, layer: &Layer) -> ImageF32 {
 }
 
 /// Inverse-maps `src` into an `(out_w x out_h)` image through 2D affine matrix `forward` (`src -> out`).
-fn warp_image_2d(src: &ImageF32, out_w: u32, out_h: u32, forward: Mat2D, quality_best: bool) -> ImageF32 {
-    let mut out = ImageF32::new(out_w, out_h);
+fn warp_image_2d(mut src: ImageF32, out_w: u32, out_h: u32, forward: Mat2D, quality_best: bool) -> ImageF32 {
     if src.is_empty() || out_w == 0 || out_h == 0 {
-        return out;
+        return ImageF32::new(out_w, out_h);
     }
 
     // Fast path: pure integer translation with identity rotation/scale.
@@ -964,13 +1043,34 @@ fn warp_image_2d(src: &ImageF32, out_w: u32, out_h: u32, forward: Mat2D, quality
         && (forward.tx - forward.tx.round()).abs() < 1e-4
         && (forward.ty - forward.ty.round()).abs() < 1e-4
     {
-        out.blit_over(src, forward.tx.round() as i32, forward.ty.round() as i32, 1.0);
+        let tx = forward.tx.round() as i32;
+        let ty = forward.ty.round() as i32;
+        // Zero-allocation in-place fast path when source matches output size with zero offset.
+        if tx == 0 && ty == 0 && src.width == out_w && src.height == out_h {
+            let row_len = (out_w as usize * 4).max(4);
+            src.data.par_chunks_mut(row_len).for_each(|row| {
+                for px in row.chunks_exact_mut(4) {
+                    let sa = px[3].clamp(0.0, 1.0);
+                    if sa <= 1e-7 {
+                        px[0] = 0.0;
+                        px[1] = 0.0;
+                        px[2] = 0.0;
+                        px[3] = 0.0;
+                    } else if sa != px[3] {
+                        px[3] = sa;
+                    }
+                }
+            });
+            return src;
+        }
+        let mut out = ImageF32::new(out_w, out_h);
+        out.blit_over(&src, tx, ty, 1.0);
         return out;
     }
 
     let det = forward.a * forward.d - forward.b * forward.c;
     if det.abs() < 1e-8 {
-        return out;
+        return ImageF32::new(out_w, out_h);
     }
     let inv_det = 1.0 / det;
     let ia = forward.d * inv_det;
@@ -995,9 +1095,21 @@ fn warp_image_2d(src: &ImageF32, out_w: u32, out_h: u32, forward: Mat2D, quality
     let max_y = corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).ceil().min(out_h as f32) as usize;
 
     if min_x >= max_x || min_y >= max_y {
-        return out;
+        return ImageF32::new(out_w, out_h);
     }
 
+    if let Some(gpu_out) = crate::gpu::try_warp_2d(
+        &src,
+        out_w,
+        out_h,
+        [ia, ib, ic, id, itx, ity],
+        [min_x as u32, min_y as u32, max_x as u32, max_y as u32],
+        quality_best,
+    ) {
+        return gpu_out;
+    }
+
+    let mut out = ImageF32::new(out_w, out_h);
     let ow = out_w as usize;
     let slice = &mut out.data[min_y * ow * 4..max_y * ow * 4];
     slice.par_chunks_mut(ow * 4).enumerate().for_each(|(row_off, row)| {

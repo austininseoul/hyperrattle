@@ -70,3 +70,58 @@ fn optimised_render_is_deterministic_across_repeated_frames() {
         assert!(a.color.data.iter().all(|v| v.is_finite()), "{kind:?} produced non-finite pixels");
     }
 }
+
+#[test]
+fn native_reduced_resolution_preview_matches_downsampled_full_res() {
+    use rattlefx_engine::compositor::RenderQuality;
+
+    for kind in [ShowcaseKind::AnimatedTitle, ShowcaseKind::LottieBadge, ShowcaseKind::Scene3DShadows] {
+        let s = StudioSession::with_showcase(kind);
+        let comp_id = s.active_comp().expect("comp").id;
+        let t = kind.default_preview_time();
+
+        let full = s
+            .render_frame_at(comp_id, t, &RenderOptions { resolution_scale: 1.0, ..RenderOptions::default() })
+            .expect("full render");
+        let half = s
+            .render_frame_at(comp_id, t, &RenderOptions { resolution_scale: 0.5, ..RenderOptions::default() })
+            .expect("half render");
+        let qtr = s
+            .render_frame_at(comp_id, t, &RenderOptions { resolution_scale: 0.25, ..RenderOptions::default() })
+            .expect("quarter render");
+        let draft = s
+            .render_frame_at(
+                comp_id,
+                t,
+                &RenderOptions { resolution_scale: 0.5, quality: RenderQuality::Draft, ..RenderOptions::default() },
+            )
+            .expect("draft render");
+
+        assert_eq!(half.color.width, full.color.width / 2);
+        assert_eq!(half.color.height, full.color.height / 2);
+        assert_eq!(qtr.color.width, full.color.width / 4);
+        assert_eq!(qtr.color.height, full.color.height / 4);
+
+        let full_down_half = full.color.resize_bilinear(half.color.width, half.color.height);
+        let mae_half: f64 = half
+            .color
+            .data
+            .iter()
+            .zip(&full_down_half.data)
+            .map(|(a, b)| (a - b).abs() as f64)
+            .sum::<f64>()
+            / half.color.data.len() as f64;
+        assert!(mae_half < 0.04, "{kind:?} Half-res preview drifted too far from downsampled full-res: MAE={mae_half:.4}");
+
+        let mae_draft: f64 = draft
+            .color
+            .data
+            .iter()
+            .zip(&half.color.data)
+            .map(|(a, b)| (a - b).abs() as f64)
+            .sum::<f64>()
+            / draft.color.data.len() as f64;
+        assert!(mae_draft < 0.04, "{kind:?} Draft mode drifted too far from Full: MAE={mae_draft:.4}");
+        assert!(qtr.color.data.iter().all(|v| v.is_finite()));
+    }
+}

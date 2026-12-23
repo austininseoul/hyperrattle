@@ -118,6 +118,61 @@ pub fn instantiate_effect(uid: u64, next_prop_uid: &mut u64, id_or_name: &str) -
     })
 }
 
+/// Scales pixel-denominated parameters (`unit == "px"`) and absolute-pixel `Point2D`/`Point3D`
+/// coordinates in `params` by `scale` for native reduced-resolution preview evaluation.
+///
+/// Normalized points (`|x| <= 2.0 && |y| <= 2.0`) are left unchanged because effects resolve them
+/// against the already-scaled input dimensions `(w, h)`.
+pub fn scale_effect_params_for_resolution(
+    effect_id: &str,
+    params: &mut HashMap<String, PropValue>,
+    scale: f32,
+) {
+    if (scale - 1.0).abs() <= 1e-4 {
+        return;
+    }
+    let sf = scale as f64;
+    let Some(spec) = find_effect(effect_id) else {
+        return;
+    };
+    for pspec in &spec.params {
+        let is_px_scalar = pspec.unit == "px"
+            && matches!(pspec.kind, EffectParamKind::Slider | EffectParamKind::Scalar);
+        let is_pt2 = pspec.kind == EffectParamKind::Point2D;
+        let is_pt3 = pspec.kind == EffectParamKind::Point3D;
+        if !is_px_scalar && !is_pt2 && !is_pt3 {
+            continue;
+        }
+        let mut keys: Vec<&str> = Vec::with_capacity(2 + pspec.legacy_names.len());
+        keys.push(pspec.id.as_str());
+        keys.push(pspec.name.as_str());
+        for leg in &pspec.legacy_names {
+            keys.push(leg.as_str());
+        }
+        for key in keys {
+            if let Some(val) = params.get_mut(key) {
+                match val {
+                    PropValue::Scalar(v) if is_px_scalar => *v *= sf,
+                    PropValue::Vec2(v) if is_pt2 => {
+                        if v[0].abs() > 2.0 || v[1].abs() > 2.0 {
+                            v[0] *= sf;
+                            v[1] *= sf;
+                        }
+                    }
+                    PropValue::Vec3(v) if is_pt3 => {
+                        if v[0].abs() > 2.0 || v[1].abs() > 2.0 {
+                            v[0] *= sf;
+                            v[1] *= sf;
+                            v[2] *= sf;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 /// Applies any of the 308 built-in effects (by id or display name) to a 32-bit float HDR image.
 pub fn apply_effect(
     effect_id: &str,

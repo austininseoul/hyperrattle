@@ -18,6 +18,7 @@ pub mod control;
 pub mod effects;
 pub mod export;
 pub mod expr;
+pub mod gpu;
 pub mod io_policy;
 pub mod lottie;
 pub mod mcp;

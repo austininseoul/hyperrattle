@@ -78,7 +78,7 @@ struct FragmentHit {
 }
 
 enum OccluderGeom {
-    CardPlane { width: f32, height: f32 },
+    CardPlane { width: f32, height: f32, nz_min_x: f32, nz_min_y: f32, nz_max_x: f32, nz_max_y: f32 },
     Mesh { aabb_min: Vec3, aabb_max: Vec3 },
 }
 
@@ -90,6 +90,8 @@ struct ShadowOccluder<'a> {
     image: &'a ImageF32,
     mesh: Option<&'a Mesh3D>,
     geom: OccluderGeom,
+    /// Conservative norm of row 2 of `inv_world` (maps world-space disk radius to local Z margin).
+    local_z_scale: f32,
 }
 
 #[inline]
@@ -170,20 +172,20 @@ fn ray_intersects_triangle(orig: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3, 
     if t > 1e-4 && t < max_t - 1e-4 { Some(t) } else { None }
 }
 
-/// Traces one shadow ray against all shadow-casting occluders, returning light transmission
-/// visibility in `[0.0, 1.0]` (`1.0` = completely unoccluded, `0.0` = completely blocked).
-fn trace_shadow_ray(origin: Vec3, ray_dir: Vec3, max_t: f32, receiver_card_idx: usize, occluders: &[ShadowOccluder<'_>]) -> f32 {
+/// Traces one shadow ray against pre-filtered occluders with hoisted local ray origins.
+#[inline]
+fn trace_shadow_ray_hoisted(
+    ray_dir: Vec3,
+    max_t: f32,
+    active_occs: &[(&ShadowOccluder<'_>, Vec3)],
+) -> f32 {
     let mut visibility = 1.0_f32;
 
-    for occ in occluders {
-        if occ.card_idx == receiver_card_idx {
-            continue;
-        }
-        let local_orig = occ.inv_world.transform_point(origin);
+    for &(occ, local_orig) in active_occs {
         let local_dir = occ.inv_world.transform_dir(ray_dir);
 
         match occ.geom {
-            OccluderGeom::CardPlane { width, height } => {
+            OccluderGeom::CardPlane { width, height, nz_min_x, nz_min_y, nz_max_x, nz_max_y } => {
                 if local_dir[2].abs() < 1e-7 {
                     continue;
                 }
@@ -193,7 +195,7 @@ fn trace_shadow_ray(origin: Vec3, ray_dir: Vec3, max_t: f32, receiver_card_idx: 
                 }
                 let lx = local_orig[0] + t * local_dir[0];
                 let ly = local_orig[1] + t * local_dir[1];
-                if lx < 0.0 || lx > width || ly < 0.0 || ly > height {
+                if lx < nz_min_x || lx > nz_max_x || ly < nz_min_y || ly > nz_max_y {
                     continue;
                 }
                 let occ_sample = if !occ.image.is_empty() {
@@ -282,9 +284,34 @@ fn compute_soft_shadow_factor(
     let face_n = if vec3_dot(world_normal, center_dir) >= 0.0 { world_normal } else { vec3_scale(world_normal, -1.0) };
     let origin = vec3_add(world_pos, vec3_scale(face_n, 0.25));
 
+    // Hoist per-occluder `inv_world * origin` once per pixel (instead of 9x) and perform exact
+    // plane-side culling: if `origin` and the entire light disk lie strictly on the same side
+    // of a card plane, no shadow ray in the disk can possibly cross that card.
     let samples = if light.shadow_diffusion > 1e-4 { shadow_samples.clamp(1, 64) } else { 1 };
+    let mut active_occs: Vec<(&ShadowOccluder<'_>, Vec3)> = Vec::with_capacity(occluders.len());
+    let disk_r = if samples > 1 { light.shadow_diffusion } else { 0.0 };
+    for occ in occluders {
+        if occ.card_idx == receiver_card_idx {
+            continue;
+        }
+        let local_orig = occ.inv_world.transform_point(origin);
+        if matches!(occ.geom, OccluderGeom::CardPlane { .. }) && light.kind != LightKind::Parallel {
+            let local_light = occ.inv_world.transform_point(light.position);
+            let z_margin = disk_r * occ.local_z_scale + 1e-2;
+            let lz_min = local_light[2] - z_margin;
+            let lz_max = local_light[2] + z_margin;
+            if (local_orig[2] > 1e-3 && lz_min > 1e-3) || (local_orig[2] < -1e-3 && lz_max < -1e-3) {
+                continue;
+            }
+        }
+        active_occs.push((occ, local_orig));
+    }
+    if active_occs.is_empty() {
+        return 1.0;
+    }
+
     if samples == 1 {
-        let vis = trace_shadow_ray(origin, center_dir, center_dist, receiver_card_idx, occluders);
+        let vis = trace_shadow_ray_hoisted(center_dir, center_dist, &active_occs);
         return (1.0 - light.shadow_darkness * (1.0 - vis)).clamp(0.0, 1.0);
     }
 
@@ -306,7 +333,6 @@ fn compute_soft_shadow_factor(
                 (vec3_normalize(vec3_add(center_dir, jitter)), f32::INFINITY)
             }
             _ => {
-                let disk_r = light.shadow_diffusion;
                 let offset = vec3_add(vec3_scale(tangent, dx * disk_r), vec3_scale(bitangent, dy * disk_r));
                 let sample_pos = vec3_add(light.position, offset);
                 let delta = vec3_sub(sample_pos, origin);
@@ -319,7 +345,7 @@ fn compute_soft_shadow_factor(
             }
         };
 
-        vis_sum += trace_shadow_ray(origin, ray_dir, max_t, receiver_card_idx, occluders);
+        vis_sum += trace_shadow_ray_hoisted(ray_dir, max_t, &active_occs);
     }
 
     let avg_vis = vis_sum / (samples as f32);
@@ -712,6 +738,10 @@ pub fn render_3d_scene(cards: &[LayerCard3D], lights: &[ResolvedLight], camera: 
                     return None;
                 }
                 let inv_world = card.world_matrix.inverse()?;
+                let zx = inv_world.transform_dir([1.0, 0.0, 0.0])[2];
+                let zy = inv_world.transform_dir([0.0, 1.0, 0.0])[2];
+                let zz = inv_world.transform_dir([0.0, 0.0, 1.0])[2];
+                let local_z_scale = (zx * zx + zy * zy + zz * zz).sqrt();
                 if let Some(ref mesh) = card.mesh3d {
                     let (aabb_min, aabb_max) = mesh.bounds()?;
                     Some(ShadowOccluder {
@@ -722,8 +752,28 @@ pub fn render_3d_scene(cards: &[LayerCard3D], lights: &[ResolvedLight], camera: 
                         image: &card.image,
                         mesh: Some(mesh),
                         geom: OccluderGeom::Mesh { aabb_min, aabb_max },
+                        local_z_scale,
                     })
                 } else if card.width > 0.0 && card.height > 0.0 {
+                    let (nz_min_x, nz_min_y, nz_max_x, nz_max_y) = if !card.image.is_empty() {
+                        let iw = card.image.width as usize;
+                        let ih = card.image.height as usize;
+                        match crate::model::kernels::nonzero_bounds(&card.image.data, iw, ih, 4) {
+                            Some([x0, y0, x1, y1]) => {
+                                let sx = card.width / (iw.saturating_sub(1).max(1) as f32);
+                                let sy = card.height / (ih.saturating_sub(1).max(1) as f32);
+                                (
+                                    ((x0 as f32 - 1.0) * sx).max(0.0),
+                                    ((y0 as f32 - 1.0) * sy).max(0.0),
+                                    ((x1 as f32 + 1.0) * sx).min(card.width),
+                                    ((y1 as f32 + 1.0) * sy).min(card.height),
+                                )
+                            }
+                            None => return None, // completely transparent card cannot cast shadows
+                        }
+                    } else {
+                        (0.0, 0.0, card.width, card.height)
+                    };
                     Some(ShadowOccluder {
                         card_idx: idx,
                         inv_world,
@@ -731,7 +781,15 @@ pub fn render_3d_scene(cards: &[LayerCard3D], lights: &[ResolvedLight], camera: 
                         light_transmission: card.material.light_transmission.clamp(0.0, 1.0),
                         image: &card.image,
                         mesh: None,
-                        geom: OccluderGeom::CardPlane { width: card.width, height: card.height },
+                        geom: OccluderGeom::CardPlane {
+                            width: card.width,
+                            height: card.height,
+                            nz_min_x,
+                            nz_min_y,
+                            nz_max_x,
+                            nz_max_y,
+                        },
+                        local_z_scale,
                     })
                 } else {
                     None

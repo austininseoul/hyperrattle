@@ -148,11 +148,28 @@ pub fn render_shape_layer(
     time: f64,
     origin_offset: [f32; 2],
 ) -> ImageF32 {
+    render_shape_layer_scaled(items, width, height, time, origin_offset, 1.0)
+}
+
+/// Renders all shape items into `(width x height)` with an additional root uniform `scale`
+/// (used for native Half/Third/Quarter reduced-resolution preview evaluation).
+pub fn render_shape_layer_scaled(
+    items: &[ShapeItem],
+    width: u32,
+    height: u32,
+    time: f64,
+    origin_offset: [f32; 2],
+    scale: f32,
+) -> ImageF32 {
     let mut out = ImageF32::new(width, height);
     if width == 0 || height == 0 || items.is_empty() {
         return out;
     }
-    let root_xf = Mat2D::translate(origin_offset[0], origin_offset[1]);
+    let root_xf = if (scale - 1.0).abs() <= 1e-4 {
+        Mat2D::translate(origin_offset[0], origin_offset[1])
+    } else {
+        Mat2D::translate(origin_offset[0], origin_offset[1]).mul(Mat2D::scale(scale, scale))
+    };
     render_shape_list(items, root_xf, 1.0, time, &mut out);
     out
 }

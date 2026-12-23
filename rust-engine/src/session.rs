@@ -209,6 +209,8 @@ pub struct StudioSession {
     pub selected_properties: Vec<u64>,
     pub active_camera_view: CameraView,
     pub resolution_scale: f32,
+    pub render_quality: crate::compositor::RenderQuality,
+    pub render_backend: crate::gpu::RenderBackend,
     pub show_wireframes: bool,
     pub playing: bool,
     pub dirty: bool,
@@ -348,6 +350,8 @@ impl StudioSession {
             selected_properties: Vec::new(),
             active_camera_view: CameraView::ActiveCamera,
             resolution_scale: 1.0,
+            render_quality: crate::compositor::RenderQuality::Full,
+            render_backend: crate::gpu::RenderBackend::Auto,
             show_wireframes: false,
             playing: false,
             dirty: false,
@@ -417,6 +421,8 @@ impl StudioSession {
             motion_blur: comp.motion_blur_enabled,
             show_wireframes: self.show_wireframes,
             eval_expressions: true,
+            quality: self.render_quality,
+            backend: self.render_backend,
         };
         let started = Instant::now();
         let cap_bytes = self.prefs.get("memory.ramCacheMb").and_then(Value::as_u64).unwrap_or(2048) as usize * 1024 * 1024;

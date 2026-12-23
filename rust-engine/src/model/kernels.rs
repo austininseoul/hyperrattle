@@ -13,7 +13,60 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::Cell;
+
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+/// Rendering quality mode controlling exact vs. fast approximate preview paths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RenderQuality {
+    /// Exact reference math (bit-identical CPU kernels, full ray-traced soft shadows, 24-tap rays).
+    #[default]
+    Full,
+    /// Fast interactive preview (pyramid blurs for large radii, 10-tap light rays, 3-sample soft shadows).
+    Draft,
+}
+
+impl RenderQuality {
+    pub fn from_str_name(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "full" | "best" | "exact" | "final" => Some(Self::Full),
+            "draft" | "fast" | "preview" => Some(Self::Draft),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Draft => "draft",
+        }
+    }
+}
+
+thread_local! {
+    static THREAD_QUALITY: Cell<RenderQuality> = const { Cell::new(RenderQuality::Full) };
+}
+
+/// Returns the active thread-local render quality (`Full` by default).
+#[inline]
+pub fn active_quality() -> RenderQuality {
+    THREAD_QUALITY.with(|c| c.get())
+}
+
+/// Runs `f` with a thread-local [`RenderQuality`] override, restoring the previous value on exit.
+pub fn with_quality<R>(quality: RenderQuality, f: impl FnOnce() -> R) -> R {
+    struct Reset(RenderQuality);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            THREAD_QUALITY.with(|c| c.set(self.0));
+        }
+    }
+    let prev = THREAD_QUALITY.with(|c| c.replace(quality));
+    let _guard = Reset(prev);
+    f()
+}
 
 /// Out-of-bounds sampling behaviour for convolution taps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,19 +120,54 @@ pub fn convolve_separable(
     if kx.is_none() && ky.is_none() {
         return src[..total].to_vec();
     }
+    let extents = row_extents(src, w, h, ch);
+    convolve_separable_with_extents(src, w, h, ch, kx, ky, edge, &extents)
+}
+
+/// Exact separable convolution reusing precomputed [`row_extents`] (avoids scanning `src` twice
+/// when multiple blur radii share the same input buffer, such as Glow's dual-sigma halos).
+#[allow(clippy::too_many_arguments)]
+pub fn convolve_separable_with_extents(
+    src: &[f32],
+    w: usize,
+    h: usize,
+    ch: usize,
+    kx: Option<&[f32]>,
+    ky: Option<&[f32]>,
+    edge: Edge,
+    extents: &[Option<(usize, usize)>],
+) -> Vec<f32> {
+    let total = w * h * ch;
+    if total == 0 || src.len() < total {
+        return src.to_vec();
+    }
+    if kx.is_none() && ky.is_none() {
+        return src[..total].to_vec();
+    }
     let rx = kx.map_or(0, |k| k.len() / 2);
     let ry = ky.map_or(0, |k| k.len() / 2);
 
-    let mut out = vec![0.0_f32; total];
-    let extents = row_extents(src, w, h, ch);
-    let Some(b) = bounds_from_extents(&extents) else {
-        return out;
+    let Some(b) = bounds_from_extents(extents) else {
+        return vec![0.0_f32; total];
     };
     // Region that can receive non-zero output (one guard pixel beyond the kernel reach).
     let x0 = b[0].saturating_sub(rx + 1);
     let x1 = (b[2] + rx + 1).min(w);
     let y0 = b[1].saturating_sub(ry + 1);
     let y1 = (b[3] + ry + 1).min(h);
+
+    // Draft quality: downsample-blur-upsample pyramid inside ROI for large radii.
+    if active_quality() == RenderQuality::Draft && (rx >= 6 || ry >= 6) && (x1 - x0) >= 16 && (y1 - y0) >= 16 {
+        let factor = if rx >= 18 || ry >= 18 { 4usize } else { 2usize };
+        return convolve_draft_pyramid(src, w, h, ch, kx, ky, edge, [x0, y0, x1, y1], factor);
+    }
+
+    // GPU compute fast path (active when hardware GPU is available in Auto mode, or when forced).
+    if let Some(gpu_out) = crate::gpu::try_convolve_separable(src, w, h, ch, kx, ky, edge, [x0, y0, x1, y1]) {
+        return gpu_out;
+    }
+
+    let mut out = vec![0.0_f32; total];
     let cw = x1 - x0;
     let ch_rows = y1 - y0;
     let seg = cw * ch;
@@ -87,7 +175,8 @@ pub fn convolve_separable(
 
     // ---- Horizontal pass over rows y0..y1 -> tmp (ch_rows x seg, columns x0..x1) ----
     // Each row only computes the columns its own non-zero span can reach; the rest stay zero.
-    // `tmp_ext[r]` records that written span (absolute columns) for the vertical pass.
+    // Taps are unrolled 4-at-a-time in exact ascending order, cutting memory traffic 4x while
+    // remaining bit-identical to the 1-tap accumulation.
     let mut tmp = vec![0.0_f32; ch_rows * seg];
     let tmp_ext: Vec<Option<(usize, usize)>> = match kx {
         Some(k) => tmp
@@ -116,11 +205,30 @@ pub fn convolve_separable(
                 }
                 let oseg = &mut trow[(ox0 - x0) * ch..(ox1 - x0) * ch];
                 let olen = ocw * ch;
-                for (i, &wt) in k.iter().enumerate() {
+                let mut i = 0usize;
+                while i + 4 <= k.len() {
+                    let (w0, w1, w2, w3) = (k[i], k[i + 1], k[i + 2], k[i + 3]);
+                    let s0 = &pad[i * ch..i * ch + olen];
+                    let s1 = &pad[(i + 1) * ch..(i + 1) * ch + olen];
+                    let s2 = &pad[(i + 2) * ch..(i + 2) * ch + olen];
+                    let s3 = &pad[(i + 3) * ch..(i + 3) * ch + olen];
+                    for idx in 0..olen {
+                        let mut acc = oseg[idx];
+                        acc += s0[idx] * w0;
+                        acc += s1[idx] * w1;
+                        acc += s2[idx] * w2;
+                        acc += s3[idx] * w3;
+                        oseg[idx] = acc;
+                    }
+                    i += 4;
+                }
+                while i < k.len() {
+                    let wt = k[i];
                     let s = &pad[i * ch..i * ch + olen];
                     for (o, v) in oseg.iter_mut().zip(s) {
                         *o += *v * wt;
                     }
+                    i += 1;
                 }
                 Some((ox0, ox1))
             })
@@ -142,6 +250,9 @@ pub fn convolve_separable(
         Some(k) => {
             out_rows.par_chunks_mut(row_len).enumerate().for_each(|(off, orow)| {
                 let y = (y0 + off) as isize;
+                // Gather active vertical taps in exact ascending order, then process 4 at a time
+                // when they share the same horizontal span (common case for dense/bounded ROIs).
+                let mut active: Vec<(usize, usize, usize, f32)> = Vec::with_capacity(k.len());
                 for (i, &wt) in k.iter().enumerate() {
                     let mut sy = y + i as isize - ry as isize;
                     if sy < 0 || sy >= h as isize {
@@ -152,17 +263,54 @@ pub fn convolve_separable(
                     }
                     let sy = sy as usize;
                     if sy < y0 || sy >= y1 {
-                        continue; // provably all-zero row
+                        continue;
                     }
                     let Some((a, b)) = tmp_ext[sy - y0] else {
-                        continue; // all-zero tmp row
+                        continue;
                     };
-                    let base = (sy - y0) * seg;
-                    let trow = &tmp[base + (a - x0) * ch..base + (b - x0) * ch];
-                    let oseg = &mut orow[a * ch..b * ch];
-                    for (o, v) in oseg.iter_mut().zip(trow) {
-                        *o += *v * wt;
+                    active.push((sy - y0, a, b, wt));
+                }
+                let mut idx = 0usize;
+                while idx + 4 <= active.len() {
+                    let (r0, a0, b0, w0) = active[idx];
+                    let (r1, a1, b1, w1) = active[idx + 1];
+                    let (r2, a2, b2, w2) = active[idx + 2];
+                    let (r3, a3, b3, w3) = active[idx + 3];
+                    if a0 == a1 && a1 == a2 && a2 == a3 && b0 == b1 && b1 == b2 && b2 == b3 {
+                        let start = (a0 - x0) * ch;
+                        let end = (b0 - x0) * ch;
+                        let len = end - start;
+                        let t0 = &tmp[r0 * seg + start..r0 * seg + end];
+                        let t1 = &tmp[r1 * seg + start..r1 * seg + end];
+                        let t2 = &tmp[r2 * seg + start..r2 * seg + end];
+                        let t3 = &tmp[r3 * seg + start..r3 * seg + end];
+                        let oseg = &mut orow[a0 * ch..b0 * ch];
+                        for j in 0..len {
+                            let mut acc = oseg[j];
+                            acc += t0[j] * w0;
+                            acc += t1[j] * w1;
+                            acc += t2[j] * w2;
+                            acc += t3[j] * w3;
+                            oseg[j] = acc;
+                        }
+                        idx += 4;
+                        continue;
                     }
+                    let trow = &tmp[r0 * seg + (a0 - x0) * ch..r0 * seg + (b0 - x0) * ch];
+                    let oseg = &mut orow[a0 * ch..b0 * ch];
+                    for (o, v) in oseg.iter_mut().zip(trow) {
+                        *o += *v * w0;
+                    }
+                    idx += 1;
+                }
+                while idx < active.len() {
+                    let (r0, a0, b0, w0) = active[idx];
+                    let trow = &tmp[r0 * seg + (a0 - x0) * ch..r0 * seg + (b0 - x0) * ch];
+                    let oseg = &mut orow[a0 * ch..b0 * ch];
+                    for (o, v) in oseg.iter_mut().zip(trow) {
+                        *o += *v * w0;
+                    }
+                    idx += 1;
                 }
             });
         }
@@ -172,6 +320,115 @@ pub fn convolve_separable(
             });
         }
     }
+    out
+}
+
+/// Fast approximate pyramid blur used exclusively in [`RenderQuality::Draft`]:
+/// box-downsamples only the active ROI `[x0..x1, y0..y1)` by `factor` (2 or 4), convolves with
+/// subsampled/renormalised kernels, and bilinear-upsamples back into `[x0..x1, y0..y1)`.
+#[allow(clippy::too_many_arguments)]
+fn convolve_draft_pyramid(
+    src: &[f32],
+    w: usize,
+    h: usize,
+    ch: usize,
+    kx: Option<&[f32]>,
+    ky: Option<&[f32]>,
+    edge: Edge,
+    roi: [usize; 4],
+    factor: usize,
+) -> Vec<f32> {
+    let [x0, y0, x1, y1] = roi;
+    let rw = x1 - x0;
+    let rh = y1 - y0;
+    let dw = rw.div_ceil(factor).max(1);
+    let dh = rh.div_ceil(factor).max(1);
+    let mut small = vec![0.0_f32; dw * dh * ch];
+    let row_len = w * ch;
+    let drow_len = dw * ch;
+
+    small.par_chunks_mut(drow_len).enumerate().for_each(|(dy, drow)| {
+        let sy0 = y0 + dy * factor;
+        let sy1 = (sy0 + factor).min(y1);
+        for dx in 0..dw {
+            let sx0 = x0 + dx * factor;
+            let sx1 = (sx0 + factor).min(x1);
+            let cnt = ((sy1 - sy0) * (sx1 - sx0)) as f32;
+            let inv = 1.0 / cnt.max(1.0);
+            let di = dx * ch;
+            for sy in sy0..sy1 {
+                let sbase = sy * row_len;
+                for sx in sx0..sx1 {
+                    let si = sbase + sx * ch;
+                    for c in 0..ch {
+                        drow[di + c] += src[si + c];
+                    }
+                }
+            }
+            for c in 0..ch {
+                drow[di + c] *= inv;
+            }
+        }
+    });
+
+    let downsample_kernel = |k: &[f32]| -> Vec<f32> {
+        let r = k.len() / 2;
+        let dr = (r / factor).max(1);
+        let mut dk = Vec::with_capacity(2 * dr + 1);
+        let mut sum = 0.0_f32;
+        for i in -(dr as isize)..=(dr as isize) {
+            let orig_i = (r as isize + i * factor as isize).clamp(0, k.len() as isize - 1) as usize;
+            let v = k[orig_i];
+            dk.push(v);
+            sum += v;
+        }
+        if sum > 1e-8 {
+            for v in &mut dk {
+                *v /= sum;
+            }
+        }
+        dk
+    };
+
+    let dkx = kx.map(downsample_kernel);
+    let dky = ky.map(downsample_kernel);
+    let blurred_small = with_quality(RenderQuality::Full, || {
+        convolve_separable(&small, dw, dh, ch, dkx.as_deref(), dky.as_deref(), edge)
+    });
+
+    // Bilinear upsample back strictly into [x0..x1, y0..y1).
+    let mut out = vec![0.0_f32; w * h * ch];
+    let sx_scale = dw as f32 / rw as f32;
+    let sy_scale = dh as f32 / rh as f32;
+    out[y0 * row_len..y1 * row_len]
+        .par_chunks_mut(row_len)
+        .enumerate()
+        .for_each(|(off_y, orow)| {
+            let fy_full = ((off_y as f32 + 0.5) * sy_scale - 0.5).clamp(0.0, (dh - 1) as f32);
+            let sy0 = fy_full.floor() as usize;
+            let sy1 = (sy0 + 1).min(dh - 1);
+            let ty = fy_full - sy0 as f32;
+            let wy0 = 1.0 - ty;
+            let wy1 = ty;
+            let r0 = &blurred_small[sy0 * drow_len..(sy0 + 1) * drow_len];
+            let r1 = &blurred_small[sy1 * drow_len..(sy1 + 1) * drow_len];
+            for off_x in 0..rw {
+                let fx_full = ((off_x as f32 + 0.5) * sx_scale - 0.5).clamp(0.0, (dw - 1) as f32);
+                let sx0 = fx_full.floor() as usize;
+                let sx1 = (sx0 + 1).min(dw - 1);
+                let tx = fx_full - sx0 as f32;
+                let w00 = (1.0 - tx) * wy0;
+                let w10 = tx * wy0;
+                let w01 = (1.0 - tx) * wy1;
+                let w11 = tx * wy1;
+                let o = &mut orow[(x0 + off_x) * ch..(x0 + off_x + 1) * ch];
+                let i0 = sx0 * ch;
+                let i1 = sx1 * ch;
+                for c in 0..ch {
+                    o[c] = r0[i0 + c] * w00 + r0[i1 + c] * w10 + r1[i0 + c] * w01 + r1[i1 + c] * w11;
+                }
+            }
+        });
     out
 }
 
