@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>HyperRattle</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; background: #10141c; color: #e8ecf4 }
+  img { display: block; width: 100%; background: #000 }
+  input { width: 100% }
+  a { color: #8ab8ff }
+</style>
+<h1>HyperRattle</h1>
+<p>Project: <code>{{project}}</code></p>
+<p>API: <a href="/api/project"><code>http://{{host}}/api/</code></a> · live sync: <code>ws://{{host}}/ws</code></p>
+<img id="frame" src="/api/frame?t=0&amp;scale=0.5" alt="Current frame">
+<input id="time" type="range" min="0" max="0" step="0.01" value="0" aria-label="Time">
+<p id="status" role="status"></p>
+<p>No Web Studio bundle is installed. Pass its folder with <code>--studio-dir</code>.</p>
+<script>
+  const [frame, time, status] = ["frame", "time", "status"].map((id) => document.getElementById(id));
+  let revision = 0;
+  let busy = false;
+  let stale = false;
+  const draw = () => {
+    if (busy) { stale = true; return; }
+    busy = true;
+    stale = false;
+    frame.src = `/api/frame?t=${time.value}&scale=0.5&rev=${revision}`;
+  };
+  frame.onload = frame.onerror = () => { busy = false; if (stale) draw(); };
+  time.oninput = draw;
+  const connect = () => {
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+    ws.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.type === "error") status.textContent = message.error.message;
+      if (message.type !== "hello" && message.type !== "html") return;
+      revision = message.revision;
+      time.max = message.document.duration;
+      status.textContent = `Revision ${revision}`;
+      draw();
+    };
+    ws.onclose = () => { status.textContent = "Disconnected"; setTimeout(connect, 1000); };
+  };
+  connect();
+</script>
+</html>

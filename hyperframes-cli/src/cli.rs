@@ -1,0 +1,348 @@
+use std::io::Write;
+use std::net::IpAddr;
+use std::num::ParseFloatError;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::error::ErrorKind;
+use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
+use serde_json::json;
+
+use crate::output::{EXIT_USAGE, Report, emit, exit_code, usage_error};
+use crate::{commands, mcp};
+
+/// Render, inspect and edit HyperFrames HTML video projects natively: no browser, no FFmpeg.
+#[derive(Debug, Parser)]
+#[command(name = "hyperframes", version, propagate_version = true, arg_required_else_help = true)]
+pub struct Cli {
+    /// Print one JSON document on stdout
+    #[arg(long, global = true, default_value_t = false, default_missing_value = "true", num_args = 0..=1, require_equals = true, action = ArgAction::Set, hide_default_value = true, hide_possible_values = true)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Create a project: index.html, frame.md, assets/ and .mcp.json
+    Init(InitArgs),
+    /// Report composition errors with line, column and fix hint
+    #[command(visible_aliases = ["lint", "validate"])]
+    Check(PathArg),
+    /// Show dimensions, timing, variables, effects and verification status
+    Info(PathArg),
+    /// List track lanes with their clips, keyframes and effects
+    Timeline(PathArg),
+    /// Render to a video, image or Lottie file
+    Render(RenderArgs),
+    /// Render several times to PNG files and a labelled contact sheet
+    Snapshot(SnapshotArgs),
+    /// Search the effect and preset catalog
+    Effects(EffectsArgs),
+    /// Search the engine command catalog
+    Commands(CommandsArgs),
+    /// Run an engine command on a project and save the result
+    Exec(ExecArgs),
+    /// Apply HTML patch operations to a composition
+    Patch(PatchArgs),
+    /// Insert a block from the built-in catalog
+    Add(AddArgs),
+    /// Export a composition to Lottie (.json or .lottie)
+    ExportLottie(ExportLottieArgs),
+    /// Convert a Lottie file to HTML or .ecproj
+    ImportLottie(ConvertArgs),
+    /// Convert an After Effects project (.aep, .aepx) to HTML or .ecproj
+    ImportAep(ConvertArgs),
+    /// Convert between .html and .ecproj
+    Convert(ConvertArgs),
+    /// Serve the live Web Studio for a project
+    Preview(PreviewArgs),
+    /// Check the engine, GPU, encoders and optional verifiers
+    Doctor,
+    /// Run the formal verification and integrity checks
+    Verify(VerifyArgs),
+    /// Run the MCP server on stdio
+    Mcp(McpArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct PathArg {
+    /// Project directory or .html file
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Template {
+    Launch,
+    Vertical,
+    #[value(name = "vfx-3d")]
+    Vfx3d,
+    Chart,
+    Blank,
+}
+
+#[derive(Debug, Args)]
+pub struct InitArgs {
+    #[arg(default_value = ".")]
+    pub dir: PathBuf,
+    #[arg(long, value_enum, default_value = "blank")]
+    pub template: Template,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(16..=16384))]
+    pub width: Option<u32>,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(16..=16384))]
+    pub height: Option<u32>,
+    #[arg(long, allow_negative_numbers = true)]
+    pub fps: Option<f64>,
+    /// Seconds
+    #[arg(long, allow_negative_numbers = true)]
+    pub duration: Option<f64>,
+    /// Do not write .mcp.json
+    #[arg(long)]
+    pub no_mcp: bool,
+    /// Overwrite existing project files
+    #[arg(long)]
+    pub force: bool,
+}
+
+/// Maps the quality names of the reference CLI; `render_options` checks the rest.
+fn quality_name(name: &str) -> Result<String, std::convert::Infallible> {
+    let reference = ["looks", "standard", "delivery", "high"].iter().any(|n| name.eq_ignore_ascii_case(n));
+    Ok(if reference { "full" } else { name }.to_string())
+}
+
+/// Allows the space in a list such as `0, 0.5`.
+fn seconds(text: &str) -> Result<f64, ParseFloatError> {
+    text.trim().parse()
+}
+
+#[derive(Debug, Args)]
+pub struct QualityArgs {
+    /// Resolution scale: 1.0, 0.5 or 0.25
+    #[arg(long, default_value_t = 1.0, allow_negative_numbers = true)]
+    pub scale: f64,
+    /// draft or full; looks, standard, delivery and high mean full
+    #[arg(long, short, default_value = "full", value_parser = quality_name)]
+    pub quality: String,
+    /// auto, gpu or cpu
+    #[arg(long, default_value = "auto")]
+    pub backend: String,
+}
+
+#[derive(Debug, Args)]
+pub struct RenderArgs {
+    /// Project directory, .html or .ecproj file
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+    #[arg(long, short)]
+    pub output: Option<PathBuf>,
+    /// h264 (or mp4), hevc, av1, prores (or mov), webm, gif, exr, png, jpeg or lottie; default: from the output extension, else h264
+    #[arg(long)]
+    pub format: Option<String>,
+    /// Still formats: seconds
+    #[arg(long, allow_negative_numbers = true)]
+    pub time: Option<f64>,
+    /// Video formats: first second
+    #[arg(long, allow_negative_numbers = true)]
+    pub start: Option<f64>,
+    /// Video formats: end second, exclusive
+    #[arg(long, allow_negative_numbers = true)]
+    pub end: Option<f64>,
+    /// Video formats: frames per second (default: the composition's)
+    #[arg(long, short, allow_negative_numbers = true)]
+    pub fps: Option<f64>,
+    #[command(flatten)]
+    pub quality: QualityArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct SnapshotArgs {
+    /// Project directory, .html or .ecproj file
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+    /// Comma-separated seconds
+    // `allow_negative_numbers` does not know lists such as `-1,0`.
+    #[arg(long, value_delimiter = ',', value_parser = seconds, allow_hyphen_values = true, conflicts_with = "count")]
+    pub at: Vec<f64>,
+    /// Number of evenly spread frames (default 5)
+    #[arg(long, visible_alias = "frames", value_parser = clap::value_parser!(u32).range(1..=100))]
+    pub count: Option<u32>,
+    /// Contact sheet file (default: <out-dir>/contact-sheet.png)
+    #[arg(long)]
+    pub contact_sheet: Option<PathBuf>,
+    /// Directory for the frames (default: snapshots/ in the project)
+    #[arg(long, short = 'o', visible_alias = "output")]
+    pub out_dir: Option<PathBuf>,
+    #[command(flatten)]
+    pub quality: QualityArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct EffectsArgs {
+    #[arg(long)]
+    pub category: Option<String>,
+    #[arg(long)]
+    pub search: Option<String>,
+    /// Search the animation presets instead of the effects
+    #[arg(long)]
+    pub presets: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct CommandsArgs {
+    #[arg(long)]
+    pub menu: Option<String>,
+    #[arg(long)]
+    pub search: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ExecArgs {
+    /// Project directory, .html or .ecproj file
+    pub path: PathBuf,
+    pub command_id: String,
+    /// JSON object
+    #[arg(long, default_value = "{}")]
+    pub params: String,
+}
+
+#[derive(Debug, Args)]
+pub struct PatchArgs {
+    /// Project directory or .html file
+    pub path: PathBuf,
+    /// One HtmlPatchOp as JSON, or an array of them; repeatable
+    #[arg(long, required = true, action = ArgAction::Append)]
+    pub op: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AddArgs {
+    /// Block id; see --list
+    #[arg(required_unless_present = "list")]
+    pub block: Option<String>,
+    #[arg(long)]
+    pub list: bool,
+    /// Project directory or .html file
+    #[arg(long, default_value = ".")]
+    pub into: PathBuf,
+    /// Seconds
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    pub start: f64,
+    /// Seconds; default: the block's own
+    #[arg(long, allow_negative_numbers = true)]
+    pub duration: Option<f64>,
+    /// Default: a new track above the others
+    #[arg(long, allow_negative_numbers = true)]
+    pub track: Option<i32>,
+    /// Main text of the block
+    #[arg(long)]
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ExportLottieArgs {
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+    /// .json or .lottie file
+    #[arg(long, short)]
+    pub output: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct ConvertArgs {
+    pub input: PathBuf,
+    /// .html or .ecproj file
+    #[arg(long, short)]
+    pub output: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct PreviewArgs {
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+    /// 0 picks a free port
+    #[arg(long, default_value_t = 4310)]
+    pub port: u16,
+    #[arg(long, default_value = "127.0.0.1")]
+    pub host: IpAddr,
+    /// Open the browser
+    #[arg(long, default_value_t = false, default_missing_value = "true", num_args = 0..=1, require_equals = true, action = ArgAction::Set)]
+    pub open: bool,
+    /// Built Web Studio bundle (default: web-studio/dist next to the binary or the working directory)
+    #[arg(long)]
+    pub studio_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct VerifyArgs {
+    /// HyperRattle checkout (default: found from the working directory, then the binary)
+    #[arg(long)]
+    pub repo: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct McpArgs {
+    /// Project to open at start
+    #[arg(long)]
+    pub project: Option<PathBuf>,
+    /// Directory the server may read; repeatable (default: the working directory)
+    #[arg(long, action = ArgAction::Append)]
+    pub read_root: Vec<PathBuf>,
+    /// Directory the server may write; repeatable (default: the working directory)
+    #[arg(long, action = ArgAction::Append)]
+    pub write_root: Vec<PathBuf>,
+    /// WebSocket of a running preview, such as ws://127.0.0.1:4310/ws
+    #[arg(long)]
+    pub studio_ws: Option<String>,
+}
+
+pub fn main_entry() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().collect();
+    // Also wanted for argument errors, which happen before clap returns the flag.
+    let json = args
+        .iter()
+        .take_while(|a| *a != "--")
+        .filter_map(|a| a.to_str())
+        .any(|a| a == "--json" || (a.starts_with("--json=") && a != "--json=false"));
+    let cli = match Cli::try_parse_from(&args) {
+        Ok(cli) => cli,
+        Err(e) => {
+            if !json {
+                let code = if e.exit_code() == 0 { 0 } else { EXIT_USAGE };
+                return exit_code(code, e.print().and_then(|()| std::io::stdout().flush()));
+            }
+            let text = e.to_string();
+            let result = match e.kind() {
+                ErrorKind::DisplayHelp => Ok(Report::new(json!({ "help": text }), "")),
+                ErrorKind::DisplayVersion => Ok(Report::new(json!({ "version": env!("CARGO_PKG_VERSION") }), "")),
+                _ => {
+                    let message = text.lines().next().unwrap_or_default().trim_start_matches("error: ");
+                    Err(usage_error(message).with_hint("Run `hyperframes --help`"))
+                }
+            };
+            return emit(result, true);
+        }
+    };
+    let result = match cli.command {
+        Command::Init(a) => commands::init::run(&a),
+        Command::Check(a) => commands::inspect::check(&a),
+        Command::Info(a) => commands::inspect::info(&a),
+        Command::Timeline(a) => commands::inspect::timeline(&a),
+        Command::Render(a) => commands::media::render(&a),
+        Command::Snapshot(a) => commands::media::snapshot(&a),
+        Command::Effects(a) => commands::catalog::effects(&a),
+        Command::Commands(a) => commands::catalog::commands(&a),
+        Command::Exec(a) => commands::edit::exec(&a),
+        Command::Patch(a) => commands::edit::patch(&a),
+        Command::Add(a) => commands::edit::add(&a),
+        Command::ExportLottie(a) => commands::media::export_lottie(&a),
+        Command::ImportLottie(a) => commands::media::import_lottie(&a),
+        Command::ImportAep(a) => commands::media::import_aep(&a),
+        Command::Convert(a) => commands::media::convert(&a),
+        Command::Preview(a) => commands::preview::run(&a, cli.json),
+        Command::Doctor => commands::system::doctor(),
+        Command::Verify(a) => commands::system::verify(&a),
+        Command::Mcp(a) => mcp::run(&a),
+    };
+    emit(result, cli.json)
+}

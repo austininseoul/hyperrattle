@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hyperframes": {
+      "command": "hyperframes",
+      "args": ["mcp", "--project", ".", "--read-root", ".", "--write-root", "."]
+    }
+  }
+}

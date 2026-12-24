@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width={{width}}, height={{height}}" />
+    <title>Tempo launch</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-Regular.ttf"); font-weight: 100 400; }
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-Medium.ttf"); font-weight: 500; }
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-SemiBold.ttf"); font-weight: 600 900; }
+      :root { --ground: #f4efe6; --ink: #16130f; --accent: #d9481f; --meeting: #cfc6b6; --muted: #6a6257; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); }
+      #root { position: relative; width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); font-family: Inter, sans-serif; color: var(--ink); }
+      .clip { position: absolute; }
+      .display { font-weight: 900; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; }
+      .meeting { background: var(--meeting); border-radius: {{u 14}}px; }
+      .hour { left: {{x 932 108 108}}px; width: {{w 140}}px; font-size: {{u 44}}px; font-weight: 700; line-height: 1; color: var(--muted); }
+      #ground { left: 0; top: 0; width: {{width}}px; height: {{height}}px; background: var(--ground); z-index: 0; }
+
+      #hook-a { left: {{x 192 108 108}}px; top: {{y 330 385 770}}px; width: {{w 1536 864 864}}px; font-size: {{u 104 84 84}}px; z-index: 1; }
+      #hook-b { left: {{x 192 108 108}}px; top: {{y 330+120 385+96 770+96}}px; width: {{w 1536 864 864}}px; font-size: {{u 176 120 120}}px; z-index: 1; }
+      #hook-c { left: {{x 192 108 108}}px; top: {{y 330+360 385+256 770+256}}px; width: {{w 1536 864 864}}px; font-size: {{u 56 52 52}}px; font-weight: 400; line-height: 1.1; color: var(--muted); z-index: 1; }
+
+      #flood { left: 0; top: 0; width: {{width}}px; height: {{height}}px; background: var(--accent); z-index: 5; }
+      #name { left: {{x 192 108 108}}px; top: {{y 320 310 700}}px; width: {{w 1536 864 864}}px; font-size: {{u 330 256 256}}px; color: var(--ground); z-index: 6; }
+      #promise { left: {{x 210 120 120}}px; top: {{y 320+380 310+300 700+300}}px; width: {{w 1500 840 840}}px; font-size: {{u 60 60 64}}px; font-weight: 700; line-height: 1.1; color: var(--ground); z-index: 6; }
+
+      #proof-a { left: {{x 192 108 108}}px; top: {{y 360 108 270}}px; width: {{w 700 864 864}}px; font-size: {{u 84 106 110}}px; z-index: 1; }
+      #proof-b { left: {{x 192 108 108}}px; top: {{y 360+92 108+112 270+118}}px; width: {{w 700 864 864}}px; font-size: {{u 84 106 110}}px; color: var(--accent); z-index: 1; }
+      #proof-c { left: {{x 192 108 108}}px; top: {{y 360+220 108+248 270+270}}px; width: {{w 660 864 864}}px; font-size: {{u 44 44 50}}px; font-weight: 400; line-height: 1.3; color: var(--muted); z-index: 1; }
+      #hour-9 { top: {{y 200 520 780}}px; }
+      #hour-11 { top: {{y 380 624 972}}px; }
+      #hour-1 { top: {{y 560 728 1164}}px; }
+      #hour-3 { top: {{y 740 832 1356}}px; }
+      #meet-1, #meet-2, #meet-3, #meet-4 { left: {{x 1088 268 268}}px; width: {{w 640 704 704}}px; height: {{h 76 42 82}}px; z-index: 1; }
+      #meet-1 { top: {{y 200 520 780}}px; }
+      #meet-2 { top: {{y 290 572 876}}px; }
+      #meet-3 { top: {{y 380 624 972}}px; }
+      #meet-4 { top: {{y 470 676 1068}}px; }
+      #focus { left: {{x 1088 268 268}}px; top: {{y 560 728 1164}}px; width: {{w 640 704 704}}px; height: {{h 310 244 396}}px; border-radius: {{u 14}}px; background: var(--accent); z-index: 2; }
+      #focus-label { left: {{x 1088+40 268+40 268+40}}px; top: {{y 560+40 728+40 1164+40}}px; width: {{w 560 624 624}}px; font-size: {{u 72 72 96}}px; color: var(--ground); z-index: 3; }
+
+      #close-a { left: {{x 192 108 108}}px; top: {{y 330 370 760}}px; width: {{w 1536 864 864}}px; font-size: {{u 168 114 114}}px; z-index: 1; }
+      #close-b { left: {{x 192 108 108}}px; top: {{y 330+176 370+120 760+120}}px; width: {{w 1536 864 864}}px; font-size: {{u 168 114 114}}px; color: var(--accent); z-index: 1; }
+      #close-url { left: {{x 200 112 112}}px; top: {{y 330+400 370+286 760+286}}px; width: {{w 1500 850 850}}px; font-size: {{u 48 52 56}}px; font-weight: 700; line-height: 1.1; z-index: 1; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="{{duration}}" data-width="{{width}}" data-height="{{height}}" data-fps="{{fps}}">
+      <div id="ground" class="clip" data-start="0" data-duration="{{len 0 12}}" data-track-index="0" data-fx='[{"effect_id":"ec.noise.addgrain","params":{"intensity":0.25,"monochromatic":true}}]'></div>
+
+      <!-- Hook: the problem -->
+      <h1 id="hook-a" class="clip display" data-start="0" data-duration="{{len 0 3}}" data-track-index="1">Today has</h1>
+      <h1 id="hook-b" class="clip display" data-start="0" data-duration="{{len 0 3}}" data-track-index="2">nine meetings.</h1>
+      <p id="hook-c" class="clip" data-start="0" data-duration="{{len 0 3}}" data-track-index="3">And twenty minutes left to think.</p>
+
+      <!-- Reveal: the name on a colour flood that covers both cuts -->
+      <div id="flood" class="clip" data-start="{{t 3-0.5}}" data-duration="{{len 3-0.5 6+0.5}}" data-track-index="8"></div>
+      <h1 id="name" class="clip display" data-start="{{t 3}}" data-duration="{{len 3 6}}" data-track-index="1">Tempo</h1>
+      <p id="promise" class="clip" data-start="{{t 3}}" data-duration="{{len 3 6}}" data-track-index="2">The calendar that defends your focus.</p>
+
+      <!-- Proof: scattered meetings close up, focus takes the space -->
+      <h2 id="proof-a" class="clip display" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="1">Meetings move.</h2>
+      <h2 id="proof-b" class="clip display" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="2">Focus stays.</h2>
+      <p id="proof-c" class="clip" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="3">Tempo packs the morning, so the afternoon is one open&nbsp;block.</p>
+      <p id="hour-9" class="clip hour" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="4">9:00</p>
+      <p id="hour-11" class="clip hour" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="5">11:00</p>
+      <p id="hour-1" class="clip hour" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="6">1:00</p>
+      <p id="hour-3" class="clip hour" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="7">3:00</p>
+      <div id="meet-1" class="clip meeting" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="9"></div>
+      <div id="meet-2" class="clip meeting" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="10"></div>
+      <div id="meet-3" class="clip meeting" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="11"></div>
+      <div id="meet-4" class="clip meeting" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="12"></div>
+      <div id="focus" class="clip" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="13" data-fx='[{"effect_id":"ec.perspective.dropshadow","params":{"opacity":28,"distance":{{u 14}},"softness":{{u 40}}}}]'></div>
+      <h3 id="focus-label" class="clip display" data-start="{{t 6}}" data-duration="{{len 6 9.5}}" data-track-index="14">Deep work</h3>
+
+      <!-- Close: the claim and where to go -->
+      <h1 id="close-a" class="clip display" data-start="{{t 9.5}}" data-duration="{{len 9.5 12}}" data-track-index="1">Get your</h1>
+      <h1 id="close-b" class="clip display" data-start="{{t 9.5}}" data-duration="{{len 9.5 12}}" data-track-index="2">afternoon back.</h1>
+      <p id="close-url" class="clip" data-start="{{t 9.5}}" data-duration="{{len 9.5 12}}" data-track-index="3">tempo.example</p>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      tl.fromTo("#hook-a", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.3}}, ease: "power4.out" }, {{t 0+0.1}});
+      tl.fromTo("#hook-b", { opacity: 0, scale: 1.12, transformOrigin: "0% 50%" }, { opacity: 1, scale: 1, duration: {{t 0+0.7}}, ease: "expo.out" }, {{t 0+0.4}});
+      tl.fromTo("#hook-c", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.4}}, ease: "power2.out" }, {{t 1.2}});
+
+      tl.fromTo("#flood", { scaleY: 0, transformOrigin: "50% 100%" }, { scaleY: 1, duration: {{t 0+0.5}}, ease: "power2.inOut" }, {{t 3-0.5}});
+      tl.fromTo("#name", { opacity: 0, y: {{u 120}} }, { opacity: 1, y: 0, duration: {{t 0+0.8}}, ease: "expo.out" }, {{t 3+0.05}});
+      tl.fromTo("#promise", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.4}}, ease: "power2.out" }, {{t 3+0.5}});
+      tl.to("#name", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 6-0.25}});
+      tl.to("#promise", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 6-0.25}});
+      tl.to("#flood", { y: -{{height}}, duration: {{t 0+0.48}}, ease: "power2.inOut" }, {{t 6}});
+
+      tl.fromTo("#proof-a", { opacity: 0, x: -{{u 60}} }, { opacity: 1, x: 0, duration: {{t 0+0.6}}, ease: "expo.out" }, {{t 6+0.4}});
+      tl.fromTo("#meet-1", { x: {{u 90}} }, { x: 0, duration: {{t 0+0.7}}, ease: "power3.inOut" }, {{t 6+0.7}});
+      tl.fromTo("#meet-2", { y: {{h 90 52 96}} }, { y: 0, duration: {{t 0+0.7}}, ease: "power3.inOut" }, {{t 6+0.76}});
+      tl.fromTo("#meet-3", { y: {{h 210 120 224}} }, { y: 0, duration: {{t 0+0.7}}, ease: "power3.inOut" }, {{t 6+0.82}});
+      tl.fromTo("#meet-4", { y: {{h 324 186 346}} }, { y: 0, duration: {{t 0+0.7}}, ease: "power3.inOut" }, {{t 6+0.88}});
+      tl.fromTo("#focus", { scaleY: 0, transformOrigin: "50% 100%" }, { scaleY: 1, duration: {{t 0+0.7}}, ease: "expo.out" }, {{t 6+1.5}});
+      tl.fromTo("#focus-label", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.25}}, ease: "power2.out" }, {{t 6+1.9}});
+      tl.fromTo("#proof-b", { opacity: 0, x: -{{u 60}} }, { opacity: 1, x: 0, duration: {{t 0+0.6}}, ease: "expo.out" }, {{t 6+1.5}});
+      tl.fromTo("#proof-c", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.4}}, ease: "power2.out" }, {{t 6+1.9}});
+
+      tl.fromTo("#close-a", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 9.5+0.05}});
+      tl.fromTo("#close-b", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 9.5+0.2}});
+      tl.fromTo("#close-url", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.4}}, ease: "power2.out" }, {{t 9.5+0.6}});
+
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>
