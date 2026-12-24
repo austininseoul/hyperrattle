@@ -48,11 +48,15 @@ const HELP = `Usage: node benchmarks/run-hyperrattle-bench.mjs [options]
 
   --bin <path>           hyperframes binary (default: $HYPERRATTLE_BIN or target/release/hyperframes)
   --engine-bin <path>    rattlefx-cli, the showcase fallback (default: target/release/rattlefx-cli)
-  --runs <n>             timed repetitions per command (default 5)
-  --render-runs <n>      timed repetitions per MP4 render (default 3)
+  --trials <n>           timed trials for every command and render (overrides defaults for --runs and --render-runs)
+  --runs <n>             timed repetitions per command (default: --trials or 5)
+  --render-runs <n>      timed repetitions per MP4 render (default: --trials or 3)
+  --warmup <n>           discarded warmup runs for non-render commands (default 1)
+  --no-tree-pss          skip the separate untimed tree-PSS render pass
   --only <ids>           comma-separated composition or showcase ids; requires --out
   --showcase-frames <n>  render only the first n frames of each showcase MP4 (default: all); requires --out
   --out <file>           result JSON (default benchmarks/results/hyperrattle.json)
+  --frames-dir <dir>     directory for saved reference PNG frames
   --dry-run              print the commands without running them
   --help
 
@@ -65,9 +69,13 @@ function options() {
   try {
     v = parseArgs({
       options: {
-        bin: { type: "string" }, "engine-bin": { type: "string" }, runs: { type: "string" },
-        "render-runs": { type: "string" }, only: { type: "string" }, "showcase-frames": { type: "string" },
-        out: { type: "string" }, "dry-run": { type: "boolean" }, help: { type: "boolean" },
+        bin: { type: "string" }, "engine-bin": { type: "string" },
+        trials: { type: "string" }, runs: { type: "string" },
+        "render-runs": { type: "string" }, warmup: { type: "string" },
+        "no-tree-pss": { type: "boolean" },
+        only: { type: "string" }, "showcase-frames": { type: "string" },
+        out: { type: "string" }, "frames-dir": { type: "string" },
+        "dry-run": { type: "boolean" }, help: { type: "boolean" },
       },
     }).values;
   } catch (e) {
@@ -79,18 +87,27 @@ function options() {
     if (!/^[1-9]\d*$/.test(v[name])) throw new UsageError(`--${name} needs a positive integer`);
     return Number(v[name]);
   };
+  const nonNeg = (name, fallback) => {
+    if (v[name] === undefined) return fallback;
+    if (!/^\d+$/.test(v[name])) throw new UsageError(`--${name} needs a non-negative integer`);
+    return Number(v[name]);
+  };
   const out = path.resolve(v.out ?? DEFAULT_OUT);
   if ((v.only !== undefined || v["showcase-frames"]) && (!v.out || out === DEFAULT_OUT))
     throw new UsageError("--only and --showcase-frames give a partial result; pass --out with a file other than the default");
   const release = path.join(REPO_DIR, "target", "release");
+  const trials = count("trials", null);
   return {
     bin: path.resolve(v.bin ?? (process.env.HYPERRATTLE_BIN || path.join(release, "hyperframes"))),
     engineBin: path.resolve(v["engine-bin"] ?? path.join(release, "rattlefx-cli")),
-    runs: count("runs", 5),
-    renderRuns: count("render-runs", 3),
+    trials,
+    runs: count("runs", trials ?? 5),
+    renderRuns: count("render-runs", trials ?? 3),
+    warmup: nonNeg("warmup", WARMUP),
+    noTreePss: v["no-tree-pss"] ?? false,
     showcaseFrames: count("showcase-frames", null),
     out,
-    frames: framesDir(out, DEFAULT_OUT),
+    frames: v["frames-dir"] ? path.resolve(v["frames-dir"]) : framesDir(out, DEFAULT_OUT),
     dryRun: v["dry-run"] ?? false,
     only: v.only ?? null,
     ...select(v.only),
@@ -150,7 +167,7 @@ async function timed(cmd, args, { verify, ...opts }) {
 const remove = (p) => fs.rmSync(p, { recursive: true, force: true });
 
 /** `expected` is checkVideo's { times, stills, frames }. */
-async function timedRender(cmd, args, out, comp, expected, runs) {
+async function timedRender(cmd, args, out, comp, expected, runs, { noTreePss = false } = {}) {
   const opts = { timeoutMs: RENDER_TIMEOUT_MS };
   const stat = await timed(cmd, args, {
     ...opts, runs,
@@ -164,6 +181,7 @@ async function timedRender(cmd, args, out, comp, expected, runs) {
     effectiveFps: Math.round((frames / seconds) * 100) / 100,
     realtimeFactor: Math.round((frames / comp.fps / seconds) * 1000) / 1000,
   });
+  if (noTreePss) return stat;
   // Polling PSS slows the render down, so memory comes from an extra run whose time is not used.
   remove(out);
   const sampled = await runOnce(cmd, args, { ...opts, env: runEnv, sampleTree: true });
@@ -340,11 +358,11 @@ async function benchComposition(comp, opts) {
   remove(dir);
   fs.cpSync(path.join(COMPOSITIONS_DIR, comp.id), dir, { recursive: true });
 
-  const snapshot = async (time, scale, runs) => {
+  const snapshot = async (time, scale, runs, warmup) => {
     const outDir = path.join(WORK_DIR, `${comp.id}-snapshot`);
     const stat = await timed(opts.bin, argv.snapshot(dir, time, scale, outDir), {
       runs,
-      warmup: runs > 1 ? WARMUP : 0,
+      warmup,
       before: () => remove(outDir),
       verify: () => checkStill(onlyPng(outDir), comp, scale),
     });
@@ -353,18 +371,20 @@ async function benchComposition(comp, opts) {
 
   const { width, height, fps, duration } = comp;
   const result = { width, height, fps, duration, frames };
-  result.lint = await timed(opts.bin, argv.lint(dir), { runs: opts.runs, warmup: WARMUP, verify: checkReport });
-  result.check = await timed(opts.bin, argv.check(dir), { runs: opts.runs, warmup: WARMUP, verify: checkReport });
+  result.lint = await timed(opts.bin, argv.lint(dir), { runs: opts.runs, warmup: opts.warmup, verify: checkReport });
+  result.check = await timed(opts.bin, argv.check(dir), { runs: opts.runs, warmup: opts.warmup, verify: checkReport });
   const time = comp.times[0]; // Same instant as the upstream runner's timed snapshot.
   result.snapshot = { time };
   for (const [name, scale] of Object.entries(SCALES))
-    result.snapshot[name] = (await snapshot(time, scale, opts.runs)).stat;
+    result.snapshot[name] = (await snapshot(time, scale, opts.runs, opts.warmup)).stat;
   result.snapshot.ramCacheHit = await ramCacheHit(opts.bin, argv.mcp(dir), comp, time, opts.runs);
-  const { stills, fields } = await captureFrames(opts.frames, comp.id, comp.times, (t) => snapshot(t, 1, 1));
+  const { stills, fields } = await captureFrames(opts.frames, comp.id, comp.times, (t) => snapshot(t, 1, 1, 0));
   Object.assign(result, fields);
   const mp4 = path.join(WORK_DIR, `${comp.id}.mp4`);
   const expected = { times: comp.times, stills, frames };
-  result.render = await timedRender(opts.bin, argv.render(dir, mp4), mp4, comp, expected, opts.renderRuns);
+  result.render = await timedRender(opts.bin, argv.render(dir, mp4), mp4, comp, expected, opts.renderRuns, {
+    noTreePss: opts.noTreePss,
+  });
   return result;
 }
 
@@ -403,19 +423,19 @@ async function benchShowcase(show, opts) {
   const frames = frameCount(comp);
   Object.assign(result, comp, { frames });
 
-  const still = async (scale, runs) => {
+  const still = async (scale, runs, warmup) => {
     const png = path.join(WORK_DIR, `showcase-${show.id}.png`);
     const scratchProject = path.join(WORK_DIR, `showcase-${show.id}-still.ecproj`);
     const stat = await timed(bin, argv.still(show.id, scratchProject, show.time, scale, png), {
       runs,
-      warmup: runs > 1 ? WARMUP : 0,
+      warmup,
       before: () => remove(png),
       verify: () => checkStill(png, comp, scale),
     });
     return { stat, png: () => png };
   };
   result.snapshot = { time: show.time };
-  for (const [name, scale] of Object.entries(SCALES)) result.snapshot[name] = (await still(scale, opts.runs)).stat;
+  for (const [name, scale] of Object.entries(SCALES)) result.snapshot[name] = (await still(scale, opts.runs, opts.warmup)).stat;
   result.snapshot.ramCacheHit = await ramCacheHit(bin, argv.mcp(project), comp, show.time, opts.runs);
 
   let source = project;
@@ -430,11 +450,13 @@ async function benchShowcase(show, opts) {
       verify: () => { projectComp(source); },
     });
   }
-  const { stills, fields } = await captureFrames(opts.frames, show.id, [show.time], () => still(1, 1));
+  const { stills, fields } = await captureFrames(opts.frames, show.id, [show.time], () => still(1, 1, 0));
   Object.assign(result, fields);
   const mp4 = path.join(WORK_DIR, `showcase-${show.id}.mp4`);
   result.render = limited.status === "ok"
-    ? await timedRender(bin, argv.render(source, mp4), mp4, comp, { times: [show.time], stills, frames: rendered }, opts.renderRuns)
+    ? await timedRender(bin, argv.render(source, mp4), mp4, comp, { times: [show.time], stills, frames: rendered }, opts.renderRuns, {
+        noTreePss: opts.noTreePss,
+      })
     : limited;
   if (rendered !== frames) Object.assign(result.render, { partial: true, renderedFrames: rendered });
   return result;
@@ -445,6 +467,7 @@ async function benchShowcase(show, opts) {
 function printPlan(opts) {
   const show = (cmd, args) => console.log([cmd, ...args].join(" "));
   const hf = ARGV.hyperframes;
+  console.log(`# runs=${opts.runs} renderRuns=${opts.renderRuns} warmup=${opts.warmup} trials=${opts.trials ?? "none"}`);
   show(opts.bin, hf.version());
   for (const c of opts.compositions) {
     const dir = path.join(WORK_DIR, c.id);
@@ -501,7 +524,7 @@ async function bench(opts) {
   let banner;
   const version = await measure(opts.bin, ARGV.hyperframes.version(), {
     runs: opts.runs,
-    warmup: WARMUP,
+    warmup: opts.warmup,
     env: runEnv,
     verify: (r) => {
       banner = (r.stdout + r.stderr).trim();
@@ -525,7 +548,9 @@ async function bench(opts) {
       ...(opts.showcases.length ? { engineBinary: opts.engineBin, engineBinarySha256: sha256(opts.engineBin) } : {}),
     },
     settings: {
-      runs: opts.runs, renderRuns: opts.renderRuns, warmupRuns: WARMUP, renderWarmupRuns: 0,
+      trials: opts.trials,
+      runs: opts.runs, renderRuns: opts.renderRuns, warmupRuns: opts.warmup, renderWarmupRuns: 0,
+      noTreePss: opts.noTreePss,
       only: opts.only, showcaseFrames: opts.showcaseFrames,
       env: BASE_ENV,
       cold: COLD_ENV_NOTE,

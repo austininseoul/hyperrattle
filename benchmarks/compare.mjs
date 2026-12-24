@@ -4,8 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { DIFF_GAIN, comparePng, contactSheet } from "./lib/images.mjs";
+import { mergeStats } from "./lib/measure.mjs";
 import {
-  BENCH_DIR, COMPOSITIONS, REPO_DIR, RESULTS_DIR, SCHEMA_VERSION, UPSTREAM_RENDER_FLAG, repoRelative, writeJson,
+  BENCH_DIR, COMPOSITIONS, REPO_DIR, RESULTS_DIR, SCHEMA_VERSION, SCRATCH_DIR, UPSTREAM_RENDER_FLAG,
+  repoRelative, selectCompositions, writeJson,
 } from "./lib/suite.mjs";
 
 const USAGE = `Usage: node benchmarks/compare.mjs [options]
@@ -16,17 +18,23 @@ comparison.json, SUMMARY.md and contact-sheet.png.
   --upstream <file>     upstream results (default benchmarks/results/upstream-baseline.json)
   --hyperrattle <file>  HyperRattle results (default benchmarks/results/hyperrattle.json)
   --out-dir <dir>       output directory (default benchmarks/results)
-  --run                 run both runner scripts first (they write the default result files)
-  --dry-run             print SUMMARY.md to stdout; run no runners and write no files
+  --run                 run both runner scripts first
+  --trials <n>          with --run: execute n alternating trials (ABBA/ABAB order) and aggregate
+                        median, min/max range, peak RSS, and ffprobe validation (e.g. --trials 5)
+  --only <ids>          with --run: filter composition ids (requires --out-dir != benchmarks/results)
+  --upstream-dir <dir>  with --run: pass --upstream <dir> to run-upstream-baseline.mjs
+  --bin <path>          with --run: pass --bin <path> to run-hyperrattle-bench.mjs
+  --engine-bin <path>   with --run: pass --engine-bin <path> to run-hyperrattle-bench.mjs
+  --dry-run             print plan and SUMMARY.md (if inputs exist); run no runners and write no files
   --help                this text
 
 Exit codes: 0 complete, 3 pending (some composition has no measured render and frames on both
 sides; files are still written), 1 error.`;
 
-const RUNNERS = [
-  { script: "run-upstream-baseline.mjs", result: "upstream-baseline.json" },
-  { script: "run-hyperrattle-bench.mjs", result: "hyperrattle.json" },
-];
+const RUNNERS = {
+  upstream: { script: "run-upstream-baseline.mjs", result: "upstream-baseline.json" },
+  hyperrattle: { script: "run-hyperrattle-bench.mjs", result: "hyperrattle.json" },
+};
 const SPEC_KEYS = ["width", "height", "fps", "duration", "frames"];
 const METRICS = [
   { key: "lint", label: "lint", up: (c) => c.lint, hr: (c) => c.lint },
@@ -106,7 +114,11 @@ function metricRow(upStat, hrStat, { refusal, upDefect, hrDefect }) {
   const value = (stat, ok, key) => (ok ? (stat[key] ?? null) : null);
   const row = {
     upstreamMs: value(upStat, upOk, "median"),
+    upstreamMinMs: value(upStat, upOk, "min"),
+    upstreamMaxMs: value(upStat, upOk, "max"),
     hyperrattleMs: value(hrStat, hrOk, "median"),
+    hyperrattleMinMs: value(hrStat, hrOk, "min"),
+    hyperrattleMaxMs: value(hrStat, hrOk, "max"),
     speedup: reasons.length ? null : upStat.median / hrStat.median,
     ...(reasons.length ? { reason: reasons.join("; ") } : {}),
     upstreamN: value(upStat, upOk, "n"),
@@ -121,8 +133,22 @@ function metricRow(upStat, hrStat, { refusal, upDefect, hrDefect }) {
 }
 
 function renderDetails(stat, defect) {
-  if (defect) return { effectiveFps: null, realtimeFactor: null, fileBytes: null };
-  return { effectiveFps: stat.effectiveFps ?? null, realtimeFactor: stat.realtimeFactor ?? null, fileBytes: stat.output.bytes };
+  if (defect) return { effectiveFps: null, realtimeFactor: null, fileBytes: null, ffprobe: null };
+  const out = stat.output;
+  return {
+    effectiveFps: stat.effectiveFps ?? null,
+    realtimeFactor: stat.realtimeFactor ?? null,
+    fileBytes: out.bytes,
+    ffprobe: {
+      codec: out.codec,
+      pixFmt: out.pixFmt,
+      width: out.width,
+      height: out.height,
+      fps: out.fps,
+      frames: out.frames,
+      duration: out.duration,
+    },
+  };
 }
 
 function frameSide(result, composition, time) {
@@ -134,8 +160,9 @@ function frameSide(result, composition, time) {
   return { path: file };
 }
 
-function buildComparison(up, hr) {
-  const ids = [...new Set([...COMPOSITIONS.map((c) => c.id), ...Object.keys(up.compositions ?? {}), ...Object.keys(hr?.compositions ?? {})])];
+function buildComparison(up, hr, { expectedIds, alternating } = {}) {
+  const baseIds = expectedIds ?? COMPOSITIONS.map((c) => c.id);
+  const ids = [...new Set([...baseIds, ...Object.keys(up.compositions ?? {}), ...Object.keys(hr?.compositions ?? {})])];
   const differences = hr ? [...hardwareDifferences(up, hr), ...specDifferences(up, hr, ids)] : [];
   const comparable = Boolean(hr) && differences.length === 0;
   const refusal = hr && !comparable ? "not comparable (hardware or composition spec differs)" : undefined;
@@ -146,9 +173,11 @@ function buildComparison(up, hr) {
     status: "complete",
     comparable,
     differences,
+    ...(alternating ? { alternating } : {}),
     startup: {},
     compositions: {},
   };
+
   let hrRenders = 0;
   const sheetRows = [];
   const errors = [];
@@ -214,7 +243,7 @@ function buildComparison(up, hr) {
 }
 
 /** { at, reason } of every failed or unsupported Stat in a result file, plus suite entries it never measured. */
-function problems(engine, result) {
+function problems(engine, result, expectedIds) {
   if (!result) return [{ at: engine, reason: "no results file, nothing measured" }];
   const found = [];
   const walk = (node, trail) => {
@@ -229,7 +258,7 @@ function problems(engine, result) {
     }
   };
   walk({ startup: result.startup, compositions: result.compositions, snapshot: result.snapshot, showcases: result.showcases }, []);
-  for (const { id } of COMPOSITIONS) {
+  for (const id of expectedIds) {
     if (!result.compositions?.[id]) found.push({ at: `${engine} ${id}`, reason: "composition not in results" });
   }
   return found;
@@ -250,23 +279,30 @@ const mib = (kb) => (kb == null ? "n/a" : `${(kb / 1024).toFixed(0)} MiB`);
 const num = (v, digits = 2) => (v == null ? "n/a" : v.toFixed(digits));
 const times = (v) => (v == null ? "n/a" : `${v.toFixed(v < 0.1 ? 3 : 1)}x`);
 const megabytes = (bytes) => (bytes == null ? "n/a" : `${(bytes / 1e6).toFixed(2)} MB`);
-const timed = (value, n) => (value == null ? "n/a" : `${ms(value)} (n=${n ?? "?"})`);
-const statCell = (stat) => (isOk(stat) ? timed(stat.median, stat.n) : (stat?.status ?? "not measured"));
+const timedRange = (median, min, max, n) => {
+  if (median == null) return "n/a";
+  const range = min != null && max != null && (n ?? 0) > 1 ? ` [${ms(min)}..${ms(max)}]` : "";
+  return `${ms(median)}${range} (n=${n ?? "?"})`;
+};
+const statCell = (stat) =>
+  isOk(stat) ? timedRange(stat.median, stat.min, stat.max, stat.n) : (stat?.status ?? "not measured");
+const ffprobeText = (p) =>
+  p ? `${p.width}x${p.height} ${p.codec} ${p.pixFmt}, ${p.fps} fps, ${p.frames} frames (${p.duration.toFixed(2)} s)` : "n/a";
 const browser = (b) => (b && typeof b === "object" ? `${b.version} (${b.path})` : b);
 const settings = (result) => JSON.stringify({ ...result?.settings, warmSnapshotProof: undefined });
 
-const METRIC_HEAD = ["metric", "upstream", "HyperRattle", "speedup", "max RSS up / HR", "tree PSS up / HR", "why no speedup"];
+const METRIC_HEAD = ["metric", "upstream (median [min..max])", "HyperRattle (median [min..max])", "speedup", "max RSS up / HR", "tree PSS up / HR", "why no speedup"];
 const metricCells = (label, r) => [
   label,
-  timed(r.upstreamMs, r.upstreamN),
-  timed(r.hyperrattleMs, r.hyperrattleN),
+  timedRange(r.upstreamMs, r.upstreamMinMs, r.upstreamMaxMs, r.upstreamN),
+  timedRange(r.hyperrattleMs, r.hyperrattleMinMs, r.hyperrattleMaxMs, r.hyperrattleN),
   times(r.speedup),
   `${mib(r.upstreamMaxRssKb)} / ${mib(r.hyperrattleMaxRssKb)}`,
   `${mib(r.upstreamTreePeakPssKb)} / ${mib(r.hyperrattleTreePeakPssKb)}`,
   r.reason ?? "",
 ];
 
-function summary(up, hr, comparison, ids) {
+function summary(up, hr, comparison, ids, expectedIds) {
   const both = (f) => [f(up), hr ? f(hr) : "n/a"];
   const measured = ids.filter((id) => {
     const c = hr?.compositions?.[id];
@@ -285,11 +321,15 @@ function summary(up, hr, comparison, ids) {
   if (hr && !comparison.comparable) {
     out.push("**Not comparable: all speedups refused.**", "", ...comparison.differences.map((d) => `- ${d}`), "");
   }
+  if (comparison.alternating) {
+    const order = comparison.alternating.schedule.map((s) => `T${s.trial}: ${s.order.join(" -> ")}`).join("; ");
+    out.push(`**Alternating multi-trial run:** ${comparison.alternating.trials} trials (${order}).`, "");
+  }
 
   const broken = [
     ...comparison.errors.map((reason) => ({ at: "ERROR", reason })),
-    ...problems("upstream", up),
-    ...problems("hyperrattle", hr),
+    ...problems("upstream", up, expectedIds),
+    ...problems("hyperrattle", hr, expectedIds),
   ];
   for (const id of ids) {
     for (const [engine, result] of [["upstream", up], ["hyperrattle", hr]]) {
@@ -325,7 +365,7 @@ function summary(up, hr, comparison, ids) {
 
   out.push("## Startup", "", table(METRIC_HEAD, [metricCells("version", comparison.startup.version)]), "");
 
-  out.push("## Compositions", "", "Times are medians. Speedup = upstream / HyperRattle; below 1.0x means HyperRattle is slower.", "");
+  out.push("## Compositions", "", "Times are medians with `[min..max]` ranges. Speedup = upstream / HyperRattle; below 1.0x means HyperRattle is slower.", "");
   for (const id of ids) {
     const { metrics } = comparison.compositions[id];
     const spec = up.compositions?.[id] ?? hr?.compositions?.[id] ?? COMPOSITIONS.find((c) => c.id === id);
@@ -339,6 +379,7 @@ function summary(up, hr, comparison, ids) {
           ["effective fps", num(r.upstream.effectiveFps), num(r.hyperrattle.effectiveFps)],
           ["realtime factor", num(r.upstream.realtimeFactor), num(r.hyperrattle.realtimeFactor)],
           ["file size", megabytes(r.upstream.fileBytes), megabytes(r.hyperrattle.fileBytes)],
+          ["ffprobe stream", ffprobeText(r.upstream.ffprobe), ffprobeText(r.hyperrattle.ffprobe)],
         ],
       ),
       "",
@@ -402,7 +443,8 @@ function summary(up, hr, comparison, ids) {
   out.push(
     "## Methodology",
     "",
-    "- Each time is the median wall time of n runs of the command (process spawn to exit); n is shown per cell. Any discarded warm-up runs are listed in the run settings below.",
+    "- Each time is the median wall time with `[min..max]` range over n runs of the command (process spawn to exit); n is shown per cell. Any discarded warm-up runs are listed in the run settings below.",
+    "- When invoked with `--run --trials N`, trials alternate engine order (`T1: upstream -> hyperrattle`, `T2: hyperrattle -> upstream`, ...) to cancel drift and order bias, then aggregate samples across all N trials.",
     "- upstream cold: snapshot with no background server to reuse, so browser startup is included. upstream warm: snapshot served by the already running background server. Both are compared against the same HyperRattle full-resolution snapshot.",
     `- Both engines are run with identical flags and environment; a speedup is refused when the recorded flags differ. The one exception is upstream's render ${UPSTREAM_RENDER_FLAG}, which does no work: it fails instead of waiting for another render of the same user.`,
     "- Every upstream snapshot also writes a contact-sheet.jpg next to the PNG; that is included in its time.",
@@ -412,7 +454,7 @@ function summary(up, hr, comparison, ids) {
     ),
     "- max RSS: GNU time's maximum resident set size, the largest single process in the tree (not a sum). A warm server that is not a child of the timed command is not included.",
     "- tree PSS: peak of the summed proportional set size of the timed process and its descendants, polled every 100 ms in a separate run; short spikes can be missed.",
-    "- effective fps = frames / median render wall seconds.",
+    "- effective fps = frames / median render wall seconds. Every render output is validated with ffprobe (codec, pix_fmt, dimensions, fps, frame count, duration) and decoded frame PSNR.",
     `- PSNR and SSIM are computed by ffmpeg on RGB at native resolution (alpha composited over black). Different dimensions are an error, never rescaled. The contact sheet scales for display only and amplifies differences ${DIFF_GAIN}x.`,
     `- upstream run settings: \`${settings(up)}\``,
     `- HyperRattle run settings: \`${settings(hr)}\``,
@@ -457,22 +499,216 @@ function validate(result, file) {
   }
 }
 
-/** Returns false when a runner failed but still rewrote its results, which are then reported as is. */
-function runRunners() {
+/** Merges N per-trial result files from an alternating multi-trial run for one engine. */
+function mergeEngineTrials(engine, trials, schedule) {
+  const first = trials[0];
+  const last = trials.at(-1);
+  const compIds = [...new Set(trials.flatMap((t) => Object.keys(t.compositions ?? {})))];
+  const compositions = {};
+  for (const id of compIds) {
+    const entries = trials.map((t) => t.compositions?.[id]).filter(Boolean);
+    const spec = entries[0];
+    const latest = entries.at(-1);
+    const snapshot =
+      engine === "upstream"
+        ? {
+            cold: mergeStats(entries.map((e) => e.snapshot?.cold)),
+            warm: mergeStats(entries.map((e) => e.snapshot?.warm)),
+          }
+        : {
+            time: spec.snapshot?.time,
+            full: mergeStats(entries.map((e) => e.snapshot?.full)),
+            half: mergeStats(entries.map((e) => e.snapshot?.half)),
+            quarter: mergeStats(entries.map((e) => e.snapshot?.quarter)),
+            ramCacheHit: mergeStats(entries.map((e) => e.snapshot?.ramCacheHit)),
+          };
+    compositions[id] = {
+      width: spec.width,
+      height: spec.height,
+      fps: spec.fps,
+      duration: spec.duration,
+      frames: spec.frames,
+      lint: mergeStats(entries.map((e) => e.lint)),
+      check: mergeStats(entries.map((e) => e.check)),
+      snapshot,
+      referenceFrames: latest.referenceFrames ?? [],
+      ...(latest.referenceFrameErrors ? { referenceFrameErrors: latest.referenceFrameErrors } : {}),
+      render: mergeStats(entries.map((e) => e.render), { comp: spec, frames: spec.frames }),
+    };
+  }
+
+  const mergedSettings = {
+    ...first.settings,
+    trials: trials.length,
+    alternating: true,
+    trialSchedule: schedule,
+    runs: trials.length,
+    renderRuns: trials.length,
+  };
+  if (engine === "upstream") {
+    const warmProof = {};
+    for (const id of compIds) {
+      warmProof[id] = trials.flatMap((t) => t.settings?.warmSnapshotProof?.[id] ?? []);
+    }
+    mergedSettings.warmSnapshotProof = warmProof;
+  }
+
+  const merged = {
+    schemaVersion: SCHEMA_VERSION,
+    engine,
+    generatedAt: new Date().toISOString(),
+    hardware: first.hardware,
+    tool: first.tool,
+    settings: mergedSettings,
+    startup: { version: mergeStats(trials.map((t) => t.startup?.version)) },
+    compositions,
+  };
+
+  if (engine === "hyperrattle") {
+    const showIds = [...new Set(trials.flatMap((t) => Object.keys(t.showcases ?? {})))];
+    const showcases = {};
+    for (const id of showIds) {
+      const entries = trials.map((t) => t.showcases?.[id]).filter(Boolean);
+      const spec = entries[0];
+      const latest = entries.at(-1);
+      if (spec.build) {
+        showcases[id] = latest;
+        continue;
+      }
+      const renderFrames = latest.render?.renderedFrames ?? spec.frames;
+      const mergedRender = mergeStats(entries.map((e) => e.render), { comp: spec, frames: renderFrames });
+      if (latest.render?.partial && mergedRender) {
+        mergedRender.partial = true;
+        mergedRender.renderedFrames = renderFrames;
+      }
+      showcases[id] = {
+        label: spec.label,
+        via: spec.via,
+        ...(spec.viaReason ? { viaReason: spec.viaReason } : {}),
+        width: spec.width,
+        height: spec.height,
+        fps: spec.fps,
+        duration: spec.duration,
+        frames: spec.frames,
+        snapshot: {
+          time: spec.snapshot?.time,
+          full: mergeStats(entries.map((e) => e.snapshot?.full)),
+          half: mergeStats(entries.map((e) => e.snapshot?.half)),
+          quarter: mergeStats(entries.map((e) => e.snapshot?.quarter)),
+          ramCacheHit: mergeStats(entries.map((e) => e.snapshot?.ramCacheHit)),
+        },
+        referenceFrames: latest.referenceFrames ?? [],
+        ...(latest.referenceFrameErrors ? { referenceFrameErrors: latest.referenceFrameErrors } : {}),
+        render: mergedRender,
+      };
+    }
+    merged.showcases = showcases;
+  }
+  return merged;
+}
+
+function runnerArgs(engine, opts, { out, framesDir, trials, warmup, noTreePss }) {
+  const args = [path.join(BENCH_DIR, RUNNERS[engine].script)];
+  if (trials !== undefined) args.push("--trials", String(trials));
+  if (warmup !== undefined) args.push("--warmup", String(warmup));
+  if (noTreePss) args.push("--no-tree-pss");
+  if (out) args.push("--out", out);
+  if (framesDir) args.push("--frames-dir", framesDir);
+  if (opts.only) args.push("--only", opts.only);
+  if (engine === "upstream" && opts.upstreamDir) args.push("--upstream", opts.upstreamDir);
+  if (engine === "hyperrattle" && opts.bin) args.push("--bin", opts.bin);
+  if (engine === "hyperrattle" && opts.engineBin) args.push("--engine-bin", opts.engineBin);
+  return args;
+}
+
+function invokeRunner(engine, args, outFile) {
+  const mtime = () => fs.statSync(outFile, { throwIfNoEntry: false })?.mtimeMs;
+  const before = mtime();
+  const r = spawnSync(process.execPath, args, { cwd: REPO_DIR, stdio: "inherit" });
+  // 3 is "pending/unsupported", not a failure.
+  if (r.status === 0 || r.status === 3) return true;
+  if (mtime() === before) {
+    throw new Error(`${RUNNERS[engine].script} failed (exit ${r.status ?? r.signal}) without writing ${outFile}`);
+  }
+  console.error(`compare: ${RUNNERS[engine].script} exited ${r.status ?? r.signal}`);
+  return false;
+}
+
+/** Runs N alternating trials (T1: up->hr, T2: hr->up, ...) and writes merged per-engine JSONs. */
+function runAlternating(opts, { upstreamFile, hrFile, outDir }) {
+  const schedule = Array.from({ length: opts.trials }, (_, idx) => ({
+    trial: idx + 1,
+    order: idx % 2 === 0 ? ["upstream", "hyperrattle"] : ["hyperrattle", "upstream"],
+  }));
+  const targetFramesDir = path.join(outDir, "frames");
+  const scratch = path.join(SCRATCH_DIR, `alternating-${Date.now()}`);
+
+  if (opts.dryRun) {
+    console.error(`dry run: alternating ${opts.trials}-trial plan (counterbalanced order):`);
+    for (const { trial, order } of schedule) {
+      console.error(`  trial ${trial}/${opts.trials}: ${order.join(" -> ")}`);
+      for (const engine of order) {
+        const trialOut = path.join(scratch, `${engine}-trial-${trial}.json`);
+        const args = runnerArgs(engine, opts, {
+          out: trialOut,
+          framesDir: targetFramesDir,
+          trials: 1,
+          warmup: trial === 1 ? 1 : 0,
+          noTreePss: trial > 1,
+        });
+        console.error(`    node ${args.join(" ")}`);
+      }
+    }
+    return { clean: true, schedule };
+  }
+
+  fs.mkdirSync(scratch, { recursive: true });
+  const collected = { upstream: [], hyperrattle: [] };
   let clean = true;
-  for (const { script, result } of RUNNERS) {
-    const file = path.join(RESULTS_DIR, result);
-    const mtime = () => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
-    const before = mtime();
-    const r = spawnSync(process.execPath, [path.join(BENCH_DIR, script)], { cwd: REPO_DIR, stdio: "inherit" });
-    // 3 is "pending", not a failure.
-    if (r.status === 0 || r.status === 3) continue;
-    // Never compare against a previous run's file.
-    if (mtime() === before) throw new Error(`${script} failed (exit ${r.status ?? r.signal}) without writing ${result}`);
-    console.error(`compare: ${script} exited ${r.status ?? r.signal}`);
-    clean = false;
+  try {
+    for (const { trial, order } of schedule) {
+      console.error(`\n=== Alternating trial ${trial}/${opts.trials}: ${order.join(" -> ")} ===`);
+      for (const engine of order) {
+        const trialOut = path.join(scratch, `${engine}-trial-${trial}.json`);
+        const args = runnerArgs(engine, opts, {
+          out: trialOut,
+          framesDir: targetFramesDir,
+          trials: 1,
+          warmup: trial === 1 ? 1 : 0,
+          noTreePss: trial > 1,
+        });
+        if (!invokeRunner(engine, args, trialOut)) clean = false;
+        collected[engine].push(load(trialOut, engine));
+      }
+    }
+    const mergedUp = mergeEngineTrials("upstream", collected.upstream, schedule);
+    const mergedHr = mergeEngineTrials("hyperrattle", collected.hyperrattle, schedule);
+    writeJson(upstreamFile, mergedUp);
+    writeJson(hrFile, mergedHr);
+    return { clean, schedule };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function runSequential(opts, { upstreamFile, hrFile, outDir }) {
+  const targetFramesDir = path.join(outDir, "frames");
+  let clean = true;
+  for (const [engine, outFile] of [["upstream", upstreamFile], ["hyperrattle", hrFile]]) {
+    const args = runnerArgs(engine, opts, { out: outFile, framesDir: targetFramesDir });
+    if (opts.dryRun) {
+      console.error(`dry run: would run node ${args.join(" ")}`);
+      continue;
+    }
+    if (!invokeRunner(engine, args, outFile)) clean = false;
   }
   return clean;
+}
+
+function positiveInt(name, value) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`${name} must be a positive integer, got "${value}"`);
+  return n;
 }
 
 function main() {
@@ -482,6 +718,11 @@ function main() {
       hyperrattle: { type: "string" },
       "out-dir": { type: "string" },
       run: { type: "boolean" },
+      trials: { type: "string" },
+      only: { type: "string" },
+      "upstream-dir": { type: "string" },
+      bin: { type: "string" },
+      "engine-bin": { type: "string" },
       "dry-run": { type: "boolean" },
       help: { type: "boolean" },
     },
@@ -493,21 +734,53 @@ function main() {
   if (values.run && (values.upstream || values.hyperrattle)) {
     throw new Error("--run compares the files the runners write; it cannot be combined with --upstream/--hyperrattle");
   }
-  const upstreamFile = path.resolve(values.upstream ?? path.join(RESULTS_DIR, RUNNERS[0].result));
-  const hrFile = path.resolve(values.hyperrattle ?? path.join(RESULTS_DIR, RUNNERS[1].result));
+  if (values.trials !== undefined && !values.run) {
+    throw new Error("--trials requires --run");
+  }
+  if ((values.only || values["upstream-dir"] || values.bin || values["engine-bin"]) && !values.run) {
+    throw new Error("--only, --upstream-dir, --bin, and --engine-bin require --run");
+  }
+
   const outDir = path.resolve(values["out-dir"] ?? RESULTS_DIR);
+  if (values.only && outDir === RESULTS_DIR) {
+    throw new Error("--only gives a partial result; pass --out-dir other than benchmarks/results");
+  }
+  const trials = values.trials !== undefined ? positiveInt("--trials", values.trials) : null;
+  const expectedIds = values.only ? selectCompositions(values.only).map((c) => c.id) : COMPOSITIONS.map((c) => c.id);
+
+  const upstreamFile = path.resolve(values.upstream ?? path.join(outDir, RUNNERS.upstream.result));
+  const hrFile = path.resolve(values.hyperrattle ?? path.join(outDir, RUNNERS.hyperrattle.result));
+  const runOpts = {
+    trials,
+    only: values.only,
+    upstreamDir: values["upstream-dir"],
+    bin: values.bin,
+    engineBin: values["engine-bin"],
+    dryRun: Boolean(values["dry-run"]),
+  };
 
   let runnersClean = true;
-  if (values.run && values["dry-run"]) {
-    for (const { script } of RUNNERS) console.error(`dry run: would run node ${path.join(BENCH_DIR, script)}`);
+  let alternating;
+  if (values.run && trials !== null) {
+    const res = runAlternating(runOpts, { upstreamFile, hrFile, outDir });
+    runnersClean = res.clean;
+    alternating = { trials, schedule: res.schedule };
   } else if (values.run) {
-    runnersClean = runRunners();
+    runnersClean = runSequential(runOpts, { upstreamFile, hrFile, outDir });
+  }
+
+  if (values["dry-run"] && values.run && !fs.existsSync(upstreamFile)) {
+    console.error(`dry run: would write comparison.json, SUMMARY.md, contact-sheet.png to ${outDir}`);
+    return 0;
   }
 
   const up = load(upstreamFile, "upstream");
   const hr = fs.existsSync(hrFile) ? load(hrFile, "hyperrattle") : null;
-  const { comparison, sheetRows, ids } = buildComparison(up, hr);
-  const markdown = repoRelative(summary(up, hr, comparison, ids));
+  if (!alternating && up.settings?.alternating && up.settings?.trialSchedule) {
+    alternating = { trials: up.settings.trials, schedule: up.settings.trialSchedule };
+  }
+  const { comparison, sheetRows, ids } = buildComparison(up, hr, { expectedIds, alternating });
+  const markdown = repoRelative(summary(up, hr, comparison, ids, expectedIds));
 
   if (values["dry-run"]) {
     console.log(markdown);

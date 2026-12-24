@@ -15,10 +15,14 @@ import { alive, cmdline, endRun, processTree, runProcesses, sleep, startRun, sto
 const DEFAULT_OUT = path.join(RESULTS_DIR, "upstream-baseline.json");
 const HELP = `Usage: node benchmarks/run-upstream-baseline.mjs [options]
   --upstream <dir>    upstream HyperFrames checkout (env HYPERFRAMES_UPSTREAM, default /root/ref/hyperframes)
-  --runs <n>          timed runs for version/lint/check/snapshot (default 5)
-  --render-runs <n>   timed runs for render (default 3)
+  --trials <n>        timed trials for every command and render (overrides defaults for --runs and --render-runs)
+  --runs <n>          timed runs for version/lint/check/snapshot (default: --trials or 5)
+  --render-runs <n>   timed runs for render (default: --trials or 3)
+  --warmup <n>        discarded warmup runs for non-render commands (default 1)
+  --no-tree-pss       skip the separate untimed tree-PSS render pass
   --only <ids>        comma-separated composition ids or number prefixes; requires --out
   --out <file>        result JSON (default benchmarks/results/upstream-baseline.json)
+  --frames-dir <dir>  directory for saved reference PNG frames
   --dry-run           check prerequisites and print the command plan; writes nothing
   --help`;
 
@@ -28,14 +32,24 @@ const positiveInt = (name, value) => {
   return n;
 };
 
+const nonNegInt = (name, value) => {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${name} must be a non-negative integer, got "${value}"`);
+  return n;
+};
+
 function parseOptions() {
   const { values } = parseArgs({
     options: {
       upstream: { type: "string", default: process.env.HYPERFRAMES_UPSTREAM || "/root/ref/hyperframes" },
-      runs: { type: "string", default: "5" },
-      "render-runs": { type: "string", default: "3" },
+      trials: { type: "string" },
+      runs: { type: "string" },
+      "render-runs": { type: "string" },
+      warmup: { type: "string", default: "1" },
+      "no-tree-pss": { type: "boolean", default: false },
       only: { type: "string" },
       out: { type: "string" },
+      "frames-dir": { type: "string" },
       "dry-run": { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
@@ -47,11 +61,18 @@ function parseOptions() {
   }
   const compositions = selectCompositions(values.only);
   if (!compositions.length) throw new Error("no compositions selected");
+  const trials = values.trials !== undefined ? positiveInt("--trials", values.trials) : null;
+  const runs = values.runs !== undefined ? positiveInt("--runs", values.runs) : (trials ?? 5);
+  const renderRuns = values["render-runs"] !== undefined ? positiveInt("--render-runs", values["render-runs"]) : (trials ?? 3);
   return {
     upstream: path.resolve(values.upstream),
-    runs: positiveInt("--runs", values.runs),
-    renderRuns: positiveInt("--render-runs", values["render-runs"]),
+    trials,
+    runs,
+    renderRuns,
+    warmup: nonNegInt("--warmup", values.warmup),
+    noTreePss: values["no-tree-pss"],
     out,
+    framesDir: values["frames-dir"] ? path.resolve(values["frames-dir"]) : framesDir(out, DEFAULT_OUT),
     dryRun: values["dry-run"],
     compositions,
   };
@@ -119,7 +140,7 @@ function printPlan(opts, pre) {
     show(`snap cold x${opts.runs}`, cmd.snapshot(c.times[0], cmd.snapshotDir));
     show(`snap warm x${opts.runs}`, cmd.snapshot(c.times[0], cmd.snapshotDir));
     show(`render x${opts.renderRuns}`, cmd.render(cmd.mp4));
-    show("tree PSS x1", cmd.render(cmd.sampleMp4));
+    if (!opts.noTreePss) show("tree PSS x1", cmd.render(cmd.sampleMp4));
     for (const t of c.times) show(`ref t=${t}`, cmd.snapshot(t, cmd.snapshotDir));
   }
 }
@@ -230,12 +251,12 @@ async function main() {
   fs.mkdirSync(work, { recursive: true });
   const runtimeDir = startRun();
   const env = coldEnv(runtimeDir);
-  const frames = framesDir(opts.out, DEFAULT_OUT);
+  const frames = opts.framesDir;
 
   const failures = [];
   const record = (name, stat) => {
     if (stat.status !== "ok") failures.push(`${name}: ${stat.reason}`);
-    console.error(`${name}: ${stat.status === "ok" ? `median ${stat.median} ms (n=${stat.n})` : "FAILED"}`);
+    console.error(`${name}: ${stat.status === "ok" ? `median ${stat.median} ms [${stat.min}-${stat.max}] (n=${stat.n})` : "FAILED"}`);
     return stat;
   };
   const result = {
@@ -245,9 +266,10 @@ async function main() {
     hardware: hardware(),
     tool: { name: "hyperframes", version: pre.version, commit: gitCommit(opts.upstream), browser: pre.browser },
     settings: {
+      trials: opts.trials,
       runs: opts.runs,
       renderRuns: opts.renderRuns,
-      warmupRuns: { version: 1, lint: 1, check: 1, snapshotCold: 1, snapshotWarm: "1 priming run", render: 0 },
+      warmupRuns: { version: opts.warmup, lint: opts.warmup, check: opts.warmup, snapshotCold: opts.warmup, snapshotWarm: "1 priming run", render: 0 },
       env: BASE_ENV,
       cold: COLD_ENV_NOTE,
       lint: "lint --json",
@@ -261,7 +283,7 @@ async function main() {
         "server has a renderer and its process tree is CPU idle. Proof per run: that server PID exited (it served or " +
         "declined) and the client used under half the cold run's peak RSS and CPU time (so it was not declined).",
       warmSnapshotProof: {},
-      treePeakPssKb: "separate untimed render, process tree PSS polled every 100 ms",
+      treePeakPssKb: opts.noTreePss ? "skipped (--no-tree-pss)" : "separate untimed render, process tree PSS polled every 100 ms",
     },
     startup: {},
     compositions: {},
@@ -272,7 +294,7 @@ async function main() {
       "startup.version",
       await measure(process.execPath, [pre.bin, "--version"], {
         runs: opts.runs,
-        warmup: 1,
+        warmup: opts.warmup,
         env,
         verify: (r) => {
           if (r.stdout.trim() !== pre.version) throw new Error(`unexpected version output ${r.stdout}`);
@@ -283,7 +305,7 @@ async function main() {
     for (const c of opts.compositions) {
       const cmd = commandsFor(pre.bin, c, work);
       stageComposition(c, cmd.stage);
-      const timed = { runs: opts.runs, warmup: 1, env };
+      const timed = { runs: opts.runs, warmup: opts.warmup, env };
       const entry = (result.compositions[c.id] = {
         width: c.width, height: c.height, fps: c.fps, duration: c.duration, frames: frameCount(c),
       });
@@ -319,16 +341,18 @@ async function main() {
         const seconds = render.median / 1000;
         render.effectiveFps = Math.round((frameCount(c) / seconds) * 100) / 100;
         render.realtimeFactor = Math.round((c.duration / seconds) * 1000) / 1000;
-        const sampled = await runOnce(process.execPath, cmd.render(cmd.sampleMp4), {
-          env, timeoutMs: 1_800_000, sampleTree: true,
-        });
-        try {
-          if (sampled.code !== 0) throw new Error(sampled.stderr.slice(-2000));
-          checkMp4(cmd.sampleMp4);
-          if (!sampled.treePeakPssKb) throw new Error("no PSS sample");
-          render.treePeakPssKb = sampled.treePeakPssKb;
-        } catch (e) {
-          failures.push(`${c.id} render treePeakPssKb: ${e.message}`);
+        if (!opts.noTreePss) {
+          const sampled = await runOnce(process.execPath, cmd.render(cmd.sampleMp4), {
+            env, timeoutMs: 1_800_000, sampleTree: true,
+          });
+          try {
+            if (sampled.code !== 0) throw new Error(sampled.stderr.slice(-2000));
+            checkMp4(cmd.sampleMp4);
+            if (!sampled.treePeakPssKb) throw new Error("no PSS sample");
+            render.treePeakPssKb = sampled.treePeakPssKb;
+          } catch (e) {
+            failures.push(`${c.id} render treePeakPssKb: ${e.message}`);
+          }
         }
       }
       entry.render = record(`${c.id} render`, render);

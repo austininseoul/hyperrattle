@@ -197,3 +197,66 @@ export function probeVideo(file) {
     bytes: fs.statSync(file).size,
   };
 }
+
+/**
+ * Combines multiple single- or multi-trial Stat objects of the same command into one Stat.
+ * Preserves median, min, max, mean, stdev, peak maxRssKb, peak treePeakPssKb, and ffprobe output.
+ */
+export function mergeStats(stats, { comp, frames } = {}) {
+  const valid = stats.filter(Boolean);
+  if (!valid.length) return undefined;
+  const failed = valid.find((s) => s.status === "failed");
+  if (failed) return { ...failed, trials: valid.length };
+  const unsupported = valid.find((s) => s.status === "unsupported");
+  if (unsupported) return { ...unsupported, trials: valid.length };
+  const bad = valid.find((s) => s.status !== "ok");
+  if (bad) return { ...bad, trials: valid.length };
+
+  const samples = valid.flatMap((s) => (Array.isArray(s.samples) && s.samples.length ? s.samples : [s.median]));
+  const summary = summarize(samples);
+  const rss = valid.map((s) => s.maxRssKb).filter(Number.isFinite);
+  const pss = valid.map((s) => s.treePeakPssKb).filter(Number.isFinite);
+  const cpu = valid.map((s) => s.cpuSec).filter(Number.isFinite);
+  const last = valid.at(-1);
+  const merged = {
+    ...last,
+    status: "ok",
+    unit: last.unit ?? "ms",
+    command: last.command,
+    samples,
+    ...summary,
+    maxRssKb: rss.length ? Math.max(...rss) : null,
+    ...(pss.length ? { treePeakPssKb: Math.max(...pss) } : {}),
+    cpuSec: cpu.length ? summarize(cpu).median : null,
+  };
+
+  if (valid.some((s) => s.errorCount !== undefined)) {
+    merged.errorCount = Math.max(...valid.map((s) => s.errorCount ?? 0));
+    merged.warningCount = Math.max(...valid.map((s) => s.warningCount ?? 0));
+  }
+
+  const outputs = valid.map((s) => s.output).filter(Boolean);
+  if (outputs.length) {
+    const first = outputs[0];
+    for (const out of outputs.slice(1)) {
+      for (const k of ["width", "height", "frames"]) {
+        if (out[k] !== first[k]) {
+          return {
+            status: "failed",
+            command: last.command,
+            exitCode: 0,
+            reason: `ffprobe mismatch across trials: ${k} ${first[k]} vs ${out[k]}`,
+          };
+        }
+      }
+    }
+    merged.output = outputs.at(-1);
+  }
+
+  if (comp && Number.isFinite(frames) && summary.median > 0) {
+    const seconds = summary.median / 1000;
+    merged.effectiveFps = Math.round((frames / seconds) * 100) / 100;
+    merged.realtimeFactor = Math.round(((frames / comp.fps) / seconds) * 1000) / 1000;
+  }
+  return merged;
+}

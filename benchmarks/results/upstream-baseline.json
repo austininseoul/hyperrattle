@@ -1,0 +1,1404 @@
+{
+  "schemaVersion": 1,
+  "engine": "upstream",
+  "generatedAt": "2026-12-24T10:04:37.749Z",
+  "hardware": {
+    "cpu": "AMD EPYC-Genoa Processor",
+    "cores": 16,
+    "lscpu": {
+      "Architecture": "x86_64",
+      "CPU op-mode(s)": "32-bit, 64-bit",
+      "Address sizes": "40 bits physical, 57 bits virtual",
+      "Byte Order": "Little Endian",
+      "CPU(s)": "16",
+      "On-line CPU(s) list": "0-15",
+      "Vendor ID": "AuthenticAMD",
+      "BIOS Vendor ID": "QEMU",
+      "Model name": "AMD EPYC-Genoa Processor",
+      "BIOS Model name": "NotSpecified  CPU @ 2.0GHz",
+      "BIOS CPU family": "1",
+      "CPU family": "25",
+      "Model": "17",
+      "Thread(s) per core": "1",
+      "Core(s) per socket": "16",
+      "Socket(s)": "1",
+      "Stepping": "0",
+      "BogoMIPS": "4800.00",
+      "Flags": "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm rep_good nopl cpuid extd_apicid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm cmp_legacy cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw topoext perfctr_core ssbd ibrs ibpb stibp ibrs_enhanced vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves avx512_bf16 clzero xsaveerptr wbnoinvd arat avx512vbmi umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq la57 rdpid fsrm",
+      "Hypervisor vendor": "KVM",
+      "Virtualization type": "full",
+      "L1d cache": "512 KiB (16 instances)",
+      "L1i cache": "512 KiB (16 instances)",
+      "L2 cache": "16 MiB (16 instances)",
+      "L3 cache": "32 MiB (1 instance)",
+      "NUMA node(s)": "1",
+      "NUMA node0 CPU(s)": "0-15",
+      "Vulnerability Gather data sampling": "Not affected",
+      "Vulnerability Indirect target selection": "Not affected",
+      "Vulnerability Itlb multihit": "Not affected",
+      "Vulnerability L1tf": "Not affected",
+      "Vulnerability Mds": "Not affected",
+      "Vulnerability Meltdown": "Not affected",
+      "Vulnerability Mmio stale data": "Not affected",
+      "Vulnerability Reg file data sampling": "Not affected",
+      "Vulnerability Retbleed": "Not affected",
+      "Vulnerability Spec rstack overflow": "Mitigation; Safe RET",
+      "Vulnerability Spec store bypass": "Mitigation; Speculative Store Bypass disabled via prctl",
+      "Vulnerability Spectre v1": "Mitigation; usercopy/swapgs barriers and __user pointer sanitization",
+      "Vulnerability Spectre v2": "Mitigation; Enhanced / Automatic IBRS; IBPB conditional; STIBP disabled; PBRSB-eIBRS Not affected; BHI Not affected",
+      "Vulnerability Srbds": "Not affected",
+      "Vulnerability Tsx async abort": "Not affected",
+      "Vulnerability Vmscape": "Not affected"
+    },
+    "ramBytes": 32853581824,
+    "os": "Linux 6.8.0-155-generic x64",
+    "node": "v22.24.0",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "ffmpeg": "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers",
+    "loadAvg1m": 0.01
+  },
+  "tool": {
+    "name": "hyperframes",
+    "version": "0.10.68",
+    "commit": "10def708f10b225f43243c1076ce219ebb77c9b6",
+    "browser": {
+      "path": "/root/.cache/hyperframes/chrome/chrome-headless-shell/linux-158.0.8127.107/chrome-headless-shell-linux64/chrome-headless-shell",
+      "version": "Google Chrome for Testing 158.0.8127.107"
+    }
+  },
+  "settings": {
+    "trials": 5,
+    "runs": 5,
+    "renderRuns": 5,
+    "warmupRuns": {
+      "version": 1,
+      "lint": 1,
+      "check": 1,
+      "snapshotCold": 1,
+      "snapshotWarm": "1 priming run",
+      "render": 0
+    },
+    "env": {
+      "HYPERFRAMES_NO_TELEMETRY": "1",
+      "DO_NOT_TRACK": "1",
+      "HYPERFRAMES_NO_UPDATE_CHECK": "1",
+      "HYPERFRAMES_NO_AUTO_INSTALL": "1",
+      "HYPERFRAMES_SKIP_SKILLS": "1"
+    },
+    "cold": "HYPERFRAMES_NO_WARM_CHECK=1: new CLI process and new browser every run",
+    "lint": "lint --json",
+    "check": "check --no-cache --json",
+    "snapshot": "snapshot --at <first reference time> --no-end; upstream also writes contact-sheet.jpg, which is part of its time",
+    "render": "render --output <mp4> --no-wait; upstream defaults (quality looks, workers auto, composition fps, browser GPU auto). --no-wait is upstream only and does no work: it fails instead of waiting for another render of this user",
+    "snapshotWarm": "upstream warm server (private XDG_RUNTIME_DIR, CI unset, piped stdio). Before each timed run: wait until the server has a renderer and its process tree is CPU idle. Proof per run: that server PID exited (it served or declined) and the client used under half the cold run's peak RSS and CPU time (so it was not declined).",
+    "warmSnapshotProof": {
+      "01-title-card": [
+        {
+          "serverPid": 702698,
+          "serverExited": true,
+          "clientMaxRssKb": 58104,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 702917,
+          "serverExited": true,
+          "clientMaxRssKb": 58100,
+          "clientCpuSec": 0.1
+        },
+        {
+          "serverPid": 703249,
+          "serverExited": true,
+          "clientMaxRssKb": 58104,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 703577,
+          "serverExited": true,
+          "clientMaxRssKb": 58228,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 703919,
+          "serverExited": true,
+          "clientMaxRssKb": 58104,
+          "clientCpuSec": 0.09
+        }
+      ],
+      "02-lower-third": [
+        {
+          "serverPid": 719570,
+          "serverExited": true,
+          "clientMaxRssKb": 58104,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 719790,
+          "serverExited": true,
+          "clientMaxRssKb": 58100,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 720119,
+          "serverExited": true,
+          "clientMaxRssKb": 58104,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 720448,
+          "serverExited": true,
+          "clientMaxRssKb": 57972,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 720777,
+          "serverExited": true,
+          "clientMaxRssKb": 58100,
+          "clientCpuSec": 0.1
+        }
+      ],
+      "03-social-vertical": [
+        {
+          "serverPid": 737028,
+          "serverExited": true,
+          "clientMaxRssKb": 58228,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 737254,
+          "serverExited": true,
+          "clientMaxRssKb": 58104,
+          "clientCpuSec": 0.06
+        },
+        {
+          "serverPid": 737582,
+          "serverExited": true,
+          "clientMaxRssKb": 58232,
+          "clientCpuSec": 0.1
+        },
+        {
+          "serverPid": 737909,
+          "serverExited": true,
+          "clientMaxRssKb": 58228,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 738240,
+          "serverExited": true,
+          "clientMaxRssKb": 57972,
+          "clientCpuSec": 0.08
+        }
+      ],
+      "04-motion-shapes": [
+        {
+          "serverPid": 753908,
+          "serverExited": true,
+          "clientMaxRssKb": 58100,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 754129,
+          "serverExited": true,
+          "clientMaxRssKb": 57976,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 754460,
+          "serverExited": true,
+          "clientMaxRssKb": 57976,
+          "clientCpuSec": 0.1
+        },
+        {
+          "serverPid": 754788,
+          "serverExited": true,
+          "clientMaxRssKb": 58104,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 755116,
+          "serverExited": true,
+          "clientMaxRssKb": 58100,
+          "clientCpuSec": 0.09
+        }
+      ],
+      "05-heavy-timeline": [
+        {
+          "serverPid": 770856,
+          "serverExited": true,
+          "clientMaxRssKb": 58100,
+          "clientCpuSec": 0.08
+        },
+        {
+          "serverPid": 771087,
+          "serverExited": true,
+          "clientMaxRssKb": 58104,
+          "clientCpuSec": 0.07
+        },
+        {
+          "serverPid": 771417,
+          "serverExited": true,
+          "clientMaxRssKb": 58232,
+          "clientCpuSec": 0.06
+        },
+        {
+          "serverPid": 771750,
+          "serverExited": true,
+          "clientMaxRssKb": 57976,
+          "clientCpuSec": 0.08
+        },
+        {
+          "serverPid": 772140,
+          "serverExited": true,
+          "clientMaxRssKb": 58104,
+          "clientCpuSec": 0.09
+        }
+      ],
+      "06-uhd-4k": [
+        {
+          "serverPid": 787843,
+          "serverExited": true,
+          "clientMaxRssKb": 57972,
+          "clientCpuSec": 0.08
+        },
+        {
+          "serverPid": 788064,
+          "serverExited": true,
+          "clientMaxRssKb": 57972,
+          "clientCpuSec": 0.08
+        },
+        {
+          "serverPid": 788392,
+          "serverExited": true,
+          "clientMaxRssKb": 57976,
+          "clientCpuSec": 0.09
+        },
+        {
+          "serverPid": 788722,
+          "serverExited": true,
+          "clientMaxRssKb": 57972,
+          "clientCpuSec": 0.06
+        },
+        {
+          "serverPid": 789055,
+          "serverExited": true,
+          "clientMaxRssKb": 58100,
+          "clientCpuSec": 0.1
+        }
+      ]
+    },
+    "treePeakPssKb": "separate untimed render, process tree PSS polled every 100 ms"
+  },
+  "startup": {
+    "version": {
+      "status": "ok",
+      "unit": "ms",
+      "command": [
+        "/usr/bin/node",
+        "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+        "--version"
+      ],
+      "samples": [
+        88.35,
+        90.57,
+        96.79,
+        63.31,
+        89.52
+      ],
+      "n": 5,
+      "median": 89.52,
+      "min": 63.31,
+      "max": 96.79,
+      "mean": 85.71,
+      "stdev": 12.94,
+      "maxRssKb": 59380,
+      "cpuSec": 0.09
+    }
+  },
+  "compositions": {
+    "01-title-card": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "duration": 3,
+      "frames": 90,
+      "lint": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "lint",
+          "benchmarks/.out/upstream/01-title-card",
+          "--json"
+        ],
+        "samples": [
+          245.77,
+          263.21,
+          227.81,
+          270.02,
+          260.45
+        ],
+        "n": 5,
+        "median": 260.45,
+        "min": 227.81,
+        "max": 270.02,
+        "mean": 253.45,
+        "stdev": 16.85,
+        "maxRssKb": 96452,
+        "cpuSec": 0.4,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "check": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "check",
+          "benchmarks/.out/upstream/01-title-card",
+          "--no-cache",
+          "--json"
+        ],
+        "samples": [
+          2995.29,
+          2880.04,
+          2991.86,
+          2816.42,
+          2906.13
+        ],
+        "n": 5,
+        "median": 2906.13,
+        "min": 2816.42,
+        "max": 2995.29,
+        "mean": 2917.95,
+        "stdev": 76.37,
+        "maxRssKb": 214480,
+        "cpuSec": 5.26,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "snapshot": {
+        "cold": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/01-title-card",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/01-title-card-snapshot"
+          ],
+          "samples": [
+            2015.05,
+            2126.49,
+            2146.4,
+            2192.14,
+            2179.43
+          ],
+          "n": 5,
+          "median": 2146.4,
+          "min": 2015.05,
+          "max": 2192.14,
+          "mean": 2131.9,
+          "stdev": 70.32,
+          "maxRssKb": 241008,
+          "cpuSec": 3.19
+        },
+        "warm": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/01-title-card",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/01-title-card-snapshot"
+          ],
+          "samples": [
+            1421.1,
+            1419.06,
+            1334.9,
+            1362.18,
+            1322.7
+          ],
+          "n": 5,
+          "median": 1362.18,
+          "min": 1322.7,
+          "max": 1421.1,
+          "mean": 1371.99,
+          "stdev": 46.18,
+          "maxRssKb": 58228,
+          "cpuSec": 0.09
+        }
+      },
+      "referenceFrames": [
+        {
+          "time": 0.5,
+          "path": "benchmarks/results/frames/upstream/01-title-card/t0.50.png"
+        },
+        {
+          "time": 1.5,
+          "path": "benchmarks/results/frames/upstream/01-title-card/t1.50.png"
+        },
+        {
+          "time": 2.5,
+          "path": "benchmarks/results/frames/upstream/01-title-card/t2.50.png"
+        }
+      ],
+      "render": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "render",
+          "benchmarks/.out/upstream/01-title-card",
+          "--output",
+          "benchmarks/.out/upstream/01-title-card.mp4",
+          "--no-wait"
+        ],
+        "samples": [
+          6504.63,
+          7135.16,
+          7004.49,
+          7196.94,
+          6790.84
+        ],
+        "n": 5,
+        "median": 7004.49,
+        "min": 6504.63,
+        "max": 7196.94,
+        "mean": 6926.41,
+        "stdev": 282.46,
+        "maxRssKb": 598376,
+        "cpuSec": 16.46,
+        "output": {
+          "codec": "h264",
+          "pixFmt": "yuv420p",
+          "width": 1920,
+          "height": 1080,
+          "fps": 30,
+          "frames": 90,
+          "duration": 3,
+          "bytes": 545020
+        },
+        "effectiveFps": 12.85,
+        "realtimeFactor": 0.428,
+        "treePeakPssKb": 1311326
+      }
+    },
+    "02-lower-third": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "duration": 4,
+      "frames": 120,
+      "lint": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "lint",
+          "benchmarks/.out/upstream/02-lower-third",
+          "--json"
+        ],
+        "samples": [
+          301.8,
+          276.5,
+          245.81,
+          267.27,
+          312.24
+        ],
+        "n": 5,
+        "median": 276.5,
+        "min": 245.81,
+        "max": 312.24,
+        "mean": 280.72,
+        "stdev": 26.72,
+        "maxRssKb": 100336,
+        "cpuSec": 0.5,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "check": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "check",
+          "benchmarks/.out/upstream/02-lower-third",
+          "--no-cache",
+          "--json"
+        ],
+        "samples": [
+          2771.62,
+          2884.22,
+          2768.63,
+          2861.52,
+          2670.09
+        ],
+        "n": 5,
+        "median": 2771.62,
+        "min": 2670.09,
+        "max": 2884.22,
+        "mean": 2791.22,
+        "stdev": 85.38,
+        "maxRssKb": 218372,
+        "cpuSec": 4.96,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "snapshot": {
+        "cold": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/02-lower-third",
+            "--at",
+            "0.75",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/02-lower-third-snapshot"
+          ],
+          "samples": [
+            2023.91,
+            2015.95,
+            2024.8,
+            2040.02,
+            1989.27
+          ],
+          "n": 5,
+          "median": 2023.91,
+          "min": 1989.27,
+          "max": 2040.02,
+          "mean": 2018.79,
+          "stdev": 18.66,
+          "maxRssKb": 231524,
+          "cpuSec": 3.18
+        },
+        "warm": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/02-lower-third",
+            "--at",
+            "0.75",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/02-lower-third-snapshot"
+          ],
+          "samples": [
+            1287.58,
+            1297.88,
+            1264.06,
+            1256.63,
+            1260.24
+          ],
+          "n": 5,
+          "median": 1264.06,
+          "min": 1256.63,
+          "max": 1297.88,
+          "mean": 1273.28,
+          "stdev": 18.32,
+          "maxRssKb": 58104,
+          "cpuSec": 0.09
+        }
+      },
+      "referenceFrames": [
+        {
+          "time": 0.75,
+          "path": "benchmarks/results/frames/upstream/02-lower-third/t0.75.png"
+        },
+        {
+          "time": 2,
+          "path": "benchmarks/results/frames/upstream/02-lower-third/t2.00.png"
+        },
+        {
+          "time": 3.25,
+          "path": "benchmarks/results/frames/upstream/02-lower-third/t3.25.png"
+        }
+      ],
+      "render": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "render",
+          "benchmarks/.out/upstream/02-lower-third",
+          "--output",
+          "benchmarks/.out/upstream/02-lower-third.mp4",
+          "--no-wait"
+        ],
+        "samples": [
+          6912.07,
+          6983.6,
+          7344.07,
+          7218.42,
+          7075.27
+        ],
+        "n": 5,
+        "median": 7075.27,
+        "min": 6912.07,
+        "max": 7344.07,
+        "mean": 7106.69,
+        "stdev": 175.25,
+        "maxRssKb": 597680,
+        "cpuSec": 19.34,
+        "output": {
+          "codec": "h264",
+          "pixFmt": "yuv420p",
+          "width": 1920,
+          "height": 1080,
+          "fps": 30,
+          "frames": 120,
+          "duration": 4,
+          "bytes": 526777
+        },
+        "effectiveFps": 16.96,
+        "realtimeFactor": 0.565,
+        "treePeakPssKb": 1505279
+      }
+    },
+    "03-social-vertical": {
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "duration": 3,
+      "frames": 90,
+      "lint": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "lint",
+          "benchmarks/.out/upstream/03-social-vertical",
+          "--json"
+        ],
+        "samples": [
+          273.48,
+          288.37,
+          270.04,
+          260.56,
+          260.28
+        ],
+        "n": 5,
+        "median": 270.04,
+        "min": 260.28,
+        "max": 288.37,
+        "mean": 270.55,
+        "stdev": 11.53,
+        "maxRssKb": 99276,
+        "cpuSec": 0.45,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "check": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "check",
+          "benchmarks/.out/upstream/03-social-vertical",
+          "--no-cache",
+          "--json"
+        ],
+        "samples": [
+          2588.56,
+          2575.74,
+          2622.4,
+          2511.21,
+          2601.74
+        ],
+        "n": 5,
+        "median": 2588.56,
+        "min": 2511.21,
+        "max": 2622.4,
+        "mean": 2579.93,
+        "stdev": 42.11,
+        "maxRssKb": 217092,
+        "cpuSec": 4.65,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "snapshot": {
+        "cold": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/03-social-vertical",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/03-social-vertical-snapshot"
+          ],
+          "samples": [
+            2121.74,
+            2094.22,
+            2071.7,
+            2102.69,
+            2083.28
+          ],
+          "n": 5,
+          "median": 2094.22,
+          "min": 2071.7,
+          "max": 2121.74,
+          "mean": 2094.73,
+          "stdev": 19.07,
+          "maxRssKb": 235092,
+          "cpuSec": 3.28
+        },
+        "warm": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/03-social-vertical",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/03-social-vertical-snapshot"
+          ],
+          "samples": [
+            1312.58,
+            1306.79,
+            1297.93,
+            1331.53,
+            1332.6
+          ],
+          "n": 5,
+          "median": 1312.58,
+          "min": 1297.93,
+          "max": 1332.6,
+          "mean": 1316.29,
+          "stdev": 15.32,
+          "maxRssKb": 58232,
+          "cpuSec": 0.09
+        }
+      },
+      "referenceFrames": [
+        {
+          "time": 0.5,
+          "path": "benchmarks/results/frames/upstream/03-social-vertical/t0.50.png"
+        },
+        {
+          "time": 1.5,
+          "path": "benchmarks/results/frames/upstream/03-social-vertical/t1.50.png"
+        },
+        {
+          "time": 2.5,
+          "path": "benchmarks/results/frames/upstream/03-social-vertical/t2.50.png"
+        }
+      ],
+      "render": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "render",
+          "benchmarks/.out/upstream/03-social-vertical",
+          "--output",
+          "benchmarks/.out/upstream/03-social-vertical.mp4",
+          "--no-wait"
+        ],
+        "samples": [
+          6733.34,
+          6478.14,
+          6622.42,
+          6744.4,
+          6301.51
+        ],
+        "n": 5,
+        "median": 6622.42,
+        "min": 6301.51,
+        "max": 6744.4,
+        "mean": 6575.96,
+        "stdev": 187.21,
+        "maxRssKb": 600708,
+        "cpuSec": 15.13,
+        "output": {
+          "codec": "h264",
+          "pixFmt": "yuv420p",
+          "width": 1080,
+          "height": 1920,
+          "fps": 30,
+          "frames": 90,
+          "duration": 3,
+          "bytes": 475941
+        },
+        "effectiveFps": 13.59,
+        "realtimeFactor": 0.453,
+        "treePeakPssKb": 1251060
+      }
+    },
+    "04-motion-shapes": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "duration": 3,
+      "frames": 90,
+      "lint": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "lint",
+          "benchmarks/.out/upstream/04-motion-shapes",
+          "--json"
+        ],
+        "samples": [
+          266.06,
+          241.07,
+          243.69,
+          254.38,
+          240.72
+        ],
+        "n": 5,
+        "median": 243.69,
+        "min": 240.72,
+        "max": 266.06,
+        "mean": 249.18,
+        "stdev": 10.95,
+        "maxRssKb": 97160,
+        "cpuSec": 0.45,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "check": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "check",
+          "benchmarks/.out/upstream/04-motion-shapes",
+          "--no-cache",
+          "--json"
+        ],
+        "samples": [
+          2255.89,
+          2345.88,
+          2313.9,
+          2392.03,
+          2238.48
+        ],
+        "n": 5,
+        "median": 2313.9,
+        "min": 2238.48,
+        "max": 2392.03,
+        "mean": 2309.24,
+        "stdev": 63.39,
+        "maxRssKb": 183412,
+        "cpuSec": 5.11,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "snapshot": {
+        "cold": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/04-motion-shapes",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/04-motion-shapes-snapshot"
+          ],
+          "samples": [
+            1910.1,
+            1907.48,
+            1852.25,
+            1857.45,
+            1972.78
+          ],
+          "n": 5,
+          "median": 1907.48,
+          "min": 1852.25,
+          "max": 1972.78,
+          "mean": 1900.01,
+          "stdev": 48.85,
+          "maxRssKb": 211544,
+          "cpuSec": 3.26
+        },
+        "warm": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/04-motion-shapes",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/04-motion-shapes-snapshot"
+          ],
+          "samples": [
+            1125.75,
+            1096.62,
+            1131.27,
+            1098.03,
+            1093.15
+          ],
+          "n": 5,
+          "median": 1098.03,
+          "min": 1093.15,
+          "max": 1131.27,
+          "mean": 1108.96,
+          "stdev": 18.04,
+          "maxRssKb": 58104,
+          "cpuSec": 0.09
+        }
+      },
+      "referenceFrames": [
+        {
+          "time": 0.5,
+          "path": "benchmarks/results/frames/upstream/04-motion-shapes/t0.50.png"
+        },
+        {
+          "time": 1.5,
+          "path": "benchmarks/results/frames/upstream/04-motion-shapes/t1.50.png"
+        },
+        {
+          "time": 2.5,
+          "path": "benchmarks/results/frames/upstream/04-motion-shapes/t2.50.png"
+        }
+      ],
+      "render": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "render",
+          "benchmarks/.out/upstream/04-motion-shapes",
+          "--output",
+          "benchmarks/.out/upstream/04-motion-shapes.mp4",
+          "--no-wait"
+        ],
+        "samples": [
+          6234.41,
+          6313.3,
+          6607.48,
+          6152.98,
+          6539.97
+        ],
+        "n": 5,
+        "median": 6313.3,
+        "min": 6152.98,
+        "max": 6607.48,
+        "mean": 6369.63,
+        "stdev": 196.2,
+        "maxRssKb": 605980,
+        "cpuSec": 15.45,
+        "output": {
+          "codec": "h264",
+          "pixFmt": "yuv420p",
+          "width": 1920,
+          "height": 1080,
+          "fps": 30,
+          "frames": 90,
+          "duration": 3,
+          "bytes": 821817
+        },
+        "effectiveFps": 14.26,
+        "realtimeFactor": 0.475,
+        "treePeakPssKb": 1316337
+      }
+    },
+    "05-heavy-timeline": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "duration": 3,
+      "frames": 90,
+      "lint": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "lint",
+          "benchmarks/.out/upstream/05-heavy-timeline",
+          "--json"
+        ],
+        "samples": [
+          387.38,
+          360.89,
+          381.18,
+          358.35,
+          378.69
+        ],
+        "n": 5,
+        "median": 378.69,
+        "min": 358.35,
+        "max": 387.38,
+        "mean": 373.3,
+        "stdev": 12.91,
+        "maxRssKb": 125024,
+        "cpuSec": 0.77,
+        "errorCount": 0,
+        "warningCount": 1
+      },
+      "check": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "check",
+          "benchmarks/.out/upstream/05-heavy-timeline",
+          "--no-cache",
+          "--json"
+        ],
+        "samples": [
+          3680.5,
+          3615.99,
+          3593.34,
+          3560.48,
+          3418.8
+        ],
+        "n": 5,
+        "median": 3593.34,
+        "min": 3418.8,
+        "max": 3680.5,
+        "mean": 3573.82,
+        "stdev": 97.15,
+        "maxRssKb": 239836,
+        "cpuSec": 5.49,
+        "errorCount": 0,
+        "warningCount": 1
+      },
+      "snapshot": {
+        "cold": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/05-heavy-timeline",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/05-heavy-timeline-snapshot"
+          ],
+          "samples": [
+            2341.47,
+            2404.3,
+            2423.18,
+            2485.66,
+            2283.36
+          ],
+          "n": 5,
+          "median": 2404.3,
+          "min": 2283.36,
+          "max": 2485.66,
+          "mean": 2387.59,
+          "stdev": 77.71,
+          "maxRssKb": 257384,
+          "cpuSec": 3.88
+        },
+        "warm": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/05-heavy-timeline",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/05-heavy-timeline-snapshot"
+          ],
+          "samples": [
+            1485.79,
+            1529.53,
+            1517.59,
+            1442.37,
+            1439.44
+          ],
+          "n": 5,
+          "median": 1485.79,
+          "min": 1439.44,
+          "max": 1529.53,
+          "mean": 1482.94,
+          "stdev": 41.59,
+          "maxRssKb": 58232,
+          "cpuSec": 0.08
+        }
+      },
+      "referenceFrames": [
+        {
+          "time": 0.5,
+          "path": "benchmarks/results/frames/upstream/05-heavy-timeline/t0.50.png"
+        },
+        {
+          "time": 1.5,
+          "path": "benchmarks/results/frames/upstream/05-heavy-timeline/t1.50.png"
+        },
+        {
+          "time": 2.5,
+          "path": "benchmarks/results/frames/upstream/05-heavy-timeline/t2.50.png"
+        }
+      ],
+      "render": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "render",
+          "benchmarks/.out/upstream/05-heavy-timeline",
+          "--output",
+          "benchmarks/.out/upstream/05-heavy-timeline.mp4",
+          "--no-wait"
+        ],
+        "samples": [
+          8146.75,
+          8078.39,
+          7949.48,
+          8194.73,
+          7922.95
+        ],
+        "n": 5,
+        "median": 8078.39,
+        "min": 7922.95,
+        "max": 8194.73,
+        "mean": 8058.46,
+        "stdev": 119.37,
+        "maxRssKb": 599240,
+        "cpuSec": 17.74,
+        "output": {
+          "codec": "h264",
+          "pixFmt": "yuv420p",
+          "width": 1920,
+          "height": 1080,
+          "fps": 30,
+          "frames": 90,
+          "duration": 3,
+          "bytes": 1780152
+        },
+        "effectiveFps": 11.14,
+        "realtimeFactor": 0.371,
+        "treePeakPssKb": 1462039
+      }
+    },
+    "06-uhd-4k": {
+      "width": 3840,
+      "height": 2160,
+      "fps": 30,
+      "duration": 3,
+      "frames": 90,
+      "lint": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "lint",
+          "benchmarks/.out/upstream/06-uhd-4k",
+          "--json"
+        ],
+        "samples": [
+          283.78,
+          267.75,
+          301.39,
+          255.66,
+          252.62
+        ],
+        "n": 5,
+        "median": 267.75,
+        "min": 252.62,
+        "max": 301.39,
+        "mean": 272.24,
+        "stdev": 20.39,
+        "maxRssKb": 100380,
+        "cpuSec": 0.46,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "check": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "check",
+          "benchmarks/.out/upstream/06-uhd-4k",
+          "--no-cache",
+          "--json"
+        ],
+        "samples": [
+          3622.47,
+          3260.37,
+          3075.21,
+          3227.59,
+          3376.01
+        ],
+        "n": 5,
+        "median": 3260.37,
+        "min": 3075.21,
+        "max": 3622.47,
+        "mean": 3312.33,
+        "stdev": 203.93,
+        "maxRssKb": 236500,
+        "cpuSec": 5.71,
+        "errorCount": 0,
+        "warningCount": 0
+      },
+      "snapshot": {
+        "cold": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/06-uhd-4k",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/06-uhd-4k-snapshot"
+          ],
+          "samples": [
+            2520.63,
+            2603.78,
+            2722.69,
+            2636.69,
+            2564.15
+          ],
+          "n": 5,
+          "median": 2603.78,
+          "min": 2520.63,
+          "max": 2722.69,
+          "mean": 2609.59,
+          "stdev": 76.71,
+          "maxRssKb": 267636,
+          "cpuSec": 3.54
+        },
+        "warm": {
+          "status": "ok",
+          "unit": "ms",
+          "command": [
+            "/usr/bin/node",
+            "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+            "snapshot",
+            "benchmarks/.out/upstream/06-uhd-4k",
+            "--at",
+            "0.5",
+            "--no-end",
+            "--output",
+            "benchmarks/.out/upstream/06-uhd-4k-snapshot"
+          ],
+          "samples": [
+            1685.29,
+            1685.75,
+            1775.35,
+            1768.58,
+            1764.93
+          ],
+          "n": 5,
+          "median": 1764.93,
+          "min": 1685.29,
+          "max": 1775.35,
+          "mean": 1735.98,
+          "stdev": 46.22,
+          "maxRssKb": 58100,
+          "cpuSec": 0.08
+        }
+      },
+      "referenceFrames": [
+        {
+          "time": 0.5,
+          "path": "benchmarks/results/frames/upstream/06-uhd-4k/t0.50.png"
+        },
+        {
+          "time": 1.5,
+          "path": "benchmarks/results/frames/upstream/06-uhd-4k/t1.50.png"
+        },
+        {
+          "time": 2.5,
+          "path": "benchmarks/results/frames/upstream/06-uhd-4k/t2.50.png"
+        }
+      ],
+      "render": {
+        "status": "ok",
+        "unit": "ms",
+        "command": [
+          "/usr/bin/node",
+          "/root/ref/hyperframes/packages/cli/bin/hyperframes.mjs",
+          "render",
+          "benchmarks/.out/upstream/06-uhd-4k",
+          "--output",
+          "benchmarks/.out/upstream/06-uhd-4k.mp4",
+          "--no-wait"
+        ],
+        "samples": [
+          13749.58,
+          13983.28,
+          14157.84,
+          14511.93,
+          13936.91
+        ],
+        "n": 5,
+        "median": 13983.28,
+        "min": 13749.58,
+        "max": 14511.93,
+        "mean": 14067.91,
+        "stdev": 287.62,
+        "maxRssKb": 1872200,
+        "cpuSec": 35.88,
+        "output": {
+          "codec": "h264",
+          "pixFmt": "yuv420p",
+          "width": 3840,
+          "height": 2160,
+          "fps": 30,
+          "frames": 90,
+          "duration": 3,
+          "bytes": 3402729
+        },
+        "effectiveFps": 6.44,
+        "realtimeFactor": 0.215,
+        "treePeakPssKb": 3161713
+      }
+    }
+  }
+}

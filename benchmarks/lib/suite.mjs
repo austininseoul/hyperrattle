@@ -17,6 +17,8 @@ export const COMPOSITIONS = [
   { id: "02-lower-third", width: 1920, height: 1080, fps: 30, duration: 4, times: [0.75, 2, 3.25] },
   { id: "03-social-vertical", width: 1080, height: 1920, fps: 30, duration: 3, times: [0.5, 1.5, 2.5] },
   { id: "04-motion-shapes", width: 1920, height: 1080, fps: 30, duration: 3, times: [0.5, 1.5, 2.5] },
+  { id: "05-heavy-timeline", width: 1920, height: 1080, fps: 30, duration: 3, times: [0.5, 1.5, 2.5] },
+  { id: "06-uhd-4k", width: 3840, height: 2160, fps: 30, duration: 3, times: [0.5, 1.5, 2.5] },
 ];
 
 /** RattleFX-only VFX/3D projects. They have no upstream equivalent, so they get no speedup ratio. */

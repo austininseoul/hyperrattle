@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Heavy 50-layer timeline</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-Medium.ttf") format("truetype");
+        font-weight: 500;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-SemiBold.ttf") format("truetype");
+        font-weight: 600;
+        font-style: normal;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0b1220;
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: linear-gradient(135deg, #0b1220 0%, #101c34 55%, #16284a 100%);
+        font-family: "Inter";
+        color: #ffffff;
+      }
+      #heading {
+        position: absolute;
+        left: 108px;
+        top: 48px;
+        width: 1040px;
+        height: 64px;
+        font-size: 54px;
+        line-height: 64px;
+        font-weight: 600;
+        letter-spacing: -1.5px;
+        white-space: nowrap;
+        color: #ffffff;
+      }
+      #subheading {
+        position: absolute;
+        left: 108px;
+        top: 120px;
+        width: 1080px;
+        height: 44px;
+        font-size: 32px;
+        line-height: 44px;
+        font-weight: 500;
+        white-space: nowrap;
+        color: #cbd5e1;
+      }
+      #count-pill {
+        position: absolute;
+        left: 1452px;
+        top: 62px;
+        width: 360px;
+        height: 68px;
+        border-radius: 34px;
+        background: #2563eb;
+        font-size: 32px;
+        line-height: 68px;
+        font-weight: 600;
+        text-align: center;
+        white-space: nowrap;
+        color: #ffffff;
+      }
+      .clip.node {
+        position: absolute;
+        width: 156px;
+        height: 134px;
+        transform-origin: 50% 50%;
+      }
+      .glyph {
+        transform-box: fill-box;
+        transform-origin: 50% 50%;
+      }
+      .meter {
+        transform-box: fill-box;
+        transform-origin: 0% 50%;
+      }
+      #timeline-track {
+        position: absolute;
+        left: 108px;
+        top: 982px;
+        width: 1704px;
+        height: 14px;
+        border-radius: 7px;
+        background: #1e293b;
+      }
+      #timeline-fill {
+        position: absolute;
+        left: 108px;
+        top: 982px;
+        width: 1704px;
+        height: 14px;
+        border-radius: 7px;
+        background: #60a5fa;
+        transform-origin: 0% 50%;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="heavy-timeline"
+      data-start="0"
+      data-duration="3"
+      data-width="1920"
+      data-height="1080"
+      data-fps="30"
+    >
+      <div id="heading">50-Layer Telemetry Matrix</div>
+      <div id="subheading">10 tracks, 50 timed layers, 90 frames at 30 fps</div>
+      <div id="count-pill">50 active layers</div>
+
+      <svg id="layer-01" class="clip node" data-start="0" data-duration="3" data-track-index="0" style="left: 108px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-01" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#60a5fa" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-01" class="meter" x="18" y="102" width="54" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-02" class="clip node" data-start="0.04" data-duration="2.96" data-track-index="1" style="left: 280px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-02" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#60a5fa" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-02" class="meter" x="18" y="102" width="73" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-03" class="clip node" data-start="0.08" data-duration="2.92" data-track-index="2" style="left: 452px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-03" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#60a5fa" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-03" class="meter" x="18" y="102" width="92" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-04" class="clip node" data-start="0.12" data-duration="2.88" data-track-index="3" style="left: 624px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-04" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#60a5fa" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-04" class="meter" x="18" y="102" width="111" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-05" class="clip node" data-start="0.16" data-duration="2.84" data-track-index="4" style="left: 796px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-05" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#60a5fa" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-05" class="meter" x="18" y="102" width="62" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-06" class="clip node" data-start="0.2" data-duration="2.8" data-track-index="5" style="left: 968px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-06" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#60a5fa" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-06" class="meter" x="18" y="102" width="81" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-07" class="clip node" data-start="0.24" data-duration="2.76" data-track-index="6" style="left: 1140px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-07" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#60a5fa" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-07" class="meter" x="18" y="102" width="100" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-08" class="clip node" data-start="0.28" data-duration="2.72" data-track-index="7" style="left: 1312px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-08" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#60a5fa" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-08" class="meter" x="18" y="102" width="119" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-09" class="clip node" data-start="0.32" data-duration="2.68" data-track-index="8" style="left: 1484px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-09" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#60a5fa" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-09" class="meter" x="18" y="102" width="70" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-10" class="clip node" data-start="0.36" data-duration="2.64" data-track-index="9" style="left: 1656px; top: 196px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#142646" stroke="#3b82f6" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#60a5fa" /><g id="glyph-10" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#60a5fa" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-10" class="meter" x="18" y="102" width="89" height="10" rx="5" fill="#93c5fd" /></svg>
+      <svg id="layer-11" class="clip node" data-start="0" data-duration="3" data-track-index="0" style="left: 108px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-11" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#22d3ee" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-11" class="meter" x="18" y="102" width="108" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-12" class="clip node" data-start="0.06" data-duration="2.94" data-track-index="1" style="left: 280px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-12" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#22d3ee" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-12" class="meter" x="18" y="102" width="59" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-13" class="clip node" data-start="0.1" data-duration="2.9" data-track-index="2" style="left: 452px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-13" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#22d3ee" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-13" class="meter" x="18" y="102" width="78" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-14" class="clip node" data-start="0.14" data-duration="2.86" data-track-index="3" style="left: 624px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-14" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#22d3ee" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-14" class="meter" x="18" y="102" width="97" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-15" class="clip node" data-start="0.18" data-duration="2.82" data-track-index="4" style="left: 796px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-15" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#22d3ee" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-15" class="meter" x="18" y="102" width="116" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-16" class="clip node" data-start="0.22" data-duration="2.78" data-track-index="5" style="left: 968px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-16" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#22d3ee" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-16" class="meter" x="18" y="102" width="67" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-17" class="clip node" data-start="0.26" data-duration="2.74" data-track-index="6" style="left: 1140px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-17" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#22d3ee" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-17" class="meter" x="18" y="102" width="86" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-18" class="clip node" data-start="0.3" data-duration="2.7" data-track-index="7" style="left: 1312px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-18" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#22d3ee" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-18" class="meter" x="18" y="102" width="105" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-19" class="clip node" data-start="0.34" data-duration="2.66" data-track-index="8" style="left: 1484px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-19" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#22d3ee" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-19" class="meter" x="18" y="102" width="56" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-20" class="clip node" data-start="0.38" data-duration="2.62" data-track-index="9" style="left: 1656px; top: 348px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#132c3d" stroke="#06b6d4" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#22d3ee" /><g id="glyph-20" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#22d3ee" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-20" class="meter" x="18" y="102" width="75" height="10" rx="5" fill="#67e8f9" /></svg>
+      <svg id="layer-21" class="clip node" data-start="0" data-duration="3" data-track-index="0" style="left: 108px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-21" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#34d399" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-21" class="meter" x="18" y="102" width="94" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-22" class="clip node" data-start="0.08" data-duration="2.92" data-track-index="1" style="left: 280px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-22" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#34d399" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-22" class="meter" x="18" y="102" width="113" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-23" class="clip node" data-start="0.12" data-duration="2.88" data-track-index="2" style="left: 452px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-23" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#34d399" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-23" class="meter" x="18" y="102" width="64" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-24" class="clip node" data-start="0.16" data-duration="2.84" data-track-index="3" style="left: 624px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-24" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#34d399" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-24" class="meter" x="18" y="102" width="83" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-25" class="clip node" data-start="0.2" data-duration="2.8" data-track-index="4" style="left: 796px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-25" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#34d399" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-25" class="meter" x="18" y="102" width="102" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-26" class="clip node" data-start="0.24" data-duration="2.76" data-track-index="5" style="left: 968px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-26" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#34d399" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-26" class="meter" x="18" y="102" width="121" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-27" class="clip node" data-start="0.28" data-duration="2.72" data-track-index="6" style="left: 1140px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-27" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#34d399" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-27" class="meter" x="18" y="102" width="72" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-28" class="clip node" data-start="0.32" data-duration="2.68" data-track-index="7" style="left: 1312px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-28" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#34d399" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-28" class="meter" x="18" y="102" width="91" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-29" class="clip node" data-start="0.36" data-duration="2.64" data-track-index="8" style="left: 1484px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-29" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#34d399" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-29" class="meter" x="18" y="102" width="110" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-30" class="clip node" data-start="0.4" data-duration="2.6" data-track-index="9" style="left: 1656px; top: 500px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#13302c" stroke="#10b981" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#34d399" /><g id="glyph-30" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#34d399" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-30" class="meter" x="18" y="102" width="61" height="10" rx="5" fill="#6ee7b7" /></svg>
+      <svg id="layer-31" class="clip node" data-start="0" data-duration="3" data-track-index="0" style="left: 108px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-31" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#fbbf24" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-31" class="meter" x="18" y="102" width="80" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-32" class="clip node" data-start="0.1" data-duration="2.9" data-track-index="1" style="left: 280px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-32" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#fbbf24" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-32" class="meter" x="18" y="102" width="99" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-33" class="clip node" data-start="0.14" data-duration="2.86" data-track-index="2" style="left: 452px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-33" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#fbbf24" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-33" class="meter" x="18" y="102" width="118" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-34" class="clip node" data-start="0.18" data-duration="2.82" data-track-index="3" style="left: 624px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-34" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#fbbf24" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-34" class="meter" x="18" y="102" width="69" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-35" class="clip node" data-start="0.22" data-duration="2.78" data-track-index="4" style="left: 796px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-35" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#fbbf24" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-35" class="meter" x="18" y="102" width="88" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-36" class="clip node" data-start="0.26" data-duration="2.74" data-track-index="5" style="left: 968px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-36" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#fbbf24" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-36" class="meter" x="18" y="102" width="107" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-37" class="clip node" data-start="0.3" data-duration="2.7" data-track-index="6" style="left: 1140px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-37" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#fbbf24" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-37" class="meter" x="18" y="102" width="58" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-38" class="clip node" data-start="0.34" data-duration="2.66" data-track-index="7" style="left: 1312px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-38" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#fbbf24" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-38" class="meter" x="18" y="102" width="77" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-39" class="clip node" data-start="0.38" data-duration="2.62" data-track-index="8" style="left: 1484px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-39" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#fbbf24" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-39" class="meter" x="18" y="102" width="96" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-40" class="clip node" data-start="0.42" data-duration="2.58" data-track-index="9" style="left: 1656px; top: 652px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#2e2414" stroke="#f59e0b" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fbbf24" /><g id="glyph-40" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#fbbf24" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-40" class="meter" x="18" y="102" width="115" height="10" rx="5" fill="#fde68a" /></svg>
+      <svg id="layer-41" class="clip node" data-start="0" data-duration="3" data-track-index="0" style="left: 108px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-41" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#fb7185" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-41" class="meter" x="18" y="102" width="66" height="10" rx="5" fill="#fda4af" /></svg>
+      <svg id="layer-42" class="clip node" data-start="0.12" data-duration="2.88" data-track-index="1" style="left: 280px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-42" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#fb7185" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-42" class="meter" x="18" y="102" width="85" height="10" rx="5" fill="#fda4af" /></svg>
+      <svg id="layer-43" class="clip node" data-start="0.16" data-duration="2.84" data-track-index="2" style="left: 452px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-43" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#fb7185" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-43" class="meter" x="18" y="102" width="104" height="10" rx="5" fill="#fda4af" /></svg>
+      <svg id="layer-44" class="clip node" data-start="0.2" data-duration="2.8" data-track-index="3" style="left: 624px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-44" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#fb7185" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-44" class="meter" x="18" y="102" width="55" height="10" rx="5" fill="#fda4af" /></svg>
+      <svg id="layer-45" class="clip node" data-start="0.24" data-duration="2.76" data-track-index="4" style="left: 796px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-45" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#fb7185" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-45" class="meter" x="18" y="102" width="74" height="10" rx="5" fill="#fda4af" /></svg>
+      <svg id="layer-46" class="clip node" data-start="0.28" data-duration="2.72" data-track-index="5" style="left: 968px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-46" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#fb7185" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-46" class="meter" x="18" y="102" width="93" height="10" rx="5" fill="#fda4af" /></svg>
+      <svg id="layer-47" class="clip node" data-start="0.32" data-duration="2.68" data-track-index="6" style="left: 1140px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-47" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#fb7185" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-47" class="meter" x="18" y="102" width="112" height="10" rx="5" fill="#fda4af" /></svg>
+      <svg id="layer-48" class="clip node" data-start="0.36" data-duration="2.64" data-track-index="7" style="left: 1312px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-48" class="glyph"><polygon points="78,44 96,76 60,76" fill="none" stroke="#fb7185" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-48" class="meter" x="18" y="102" width="63" height="10" rx="5" fill="#fda4af" /></svg>
+      <svg id="layer-49" class="clip node" data-start="0.4" data-duration="2.6" data-track-index="8" style="left: 1484px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-49" class="glyph"><circle cx="78" cy="62" r="18" fill="none" stroke="#fb7185" stroke-width="5" stroke-dasharray="78 36" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-49" class="meter" x="18" y="102" width="82" height="10" rx="5" fill="#fda4af" /></svg>
+      <svg id="layer-50" class="clip node" data-start="0.44" data-duration="2.56" data-track-index="9" style="left: 1656px; top: 804px;" width="156" height="134" viewBox="0 0 156 134"><rect x="2" y="2" width="152" height="130" rx="14" fill="#311a26" stroke="#f43f5e" stroke-width="2" /><rect x="18" y="18" width="44" height="8" rx="4" fill="#fb7185" /><g id="glyph-50" class="glyph"><rect x="64" y="48" width="28" height="28" rx="4" fill="none" stroke="#fb7185" stroke-width="5" /></g><rect x="18" y="102" width="120" height="10" rx="5" fill="#0b1220" /><rect id="meter-50" class="meter" x="18" y="102" width="101" height="10" rx="5" fill="#fda4af" /></svg>
+
+      <div id="timeline-track"></div>
+      <div id="timeline-fill"></div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#heading", { x: -16, opacity: 1 }, { x: 0, opacity: 1, duration: 0.4, ease: "power3.out" }, 0);
+      tl.fromTo("#subheading", { opacity: 0.85 }, { opacity: 1, duration: 0.4, ease: "power2.out" }, 0);
+      tl.fromTo("#count-pill", { scale: 0.94, opacity: 1 }, { scale: 1, opacity: 1, duration: 0.4, ease: "power3.out" }, 0);
+      tl.fromTo("#timeline-fill", { scaleX: 0.04 }, { scaleX: 1, duration: 3, ease: "none" }, 0);
+
+      const specs = [["01",0,3,-8,180],["02",0.04,2.96,8,-225],["03",0.08,2.92,-8,270],["04",0.12,2.88,8,-315],["05",0.16,2.84,-8,180],["06",0.2,2.8,8,-225],["07",0.24,2.76,-8,270],["08",0.28,2.72,8,-315],["09",0.32,2.68,-8,180],["10",0.36,2.64,8,-225],["11",0,3,-8,270],["12",0.06,2.94,8,-315],["13",0.1,2.9,-8,180],["14",0.14,2.86,8,-225],["15",0.18,2.82,-8,270],["16",0.22,2.78,8,-315],["17",0.26,2.74,-8,180],["18",0.3,2.7,8,-225],["19",0.34,2.66,-8,270],["20",0.38,2.62,8,-315],["21",0,3,-8,180],["22",0.08,2.92,8,-225],["23",0.12,2.88,-8,270],["24",0.16,2.84,8,-315],["25",0.2,2.8,-8,180],["26",0.24,2.76,8,-225],["27",0.28,2.72,-8,270],["28",0.32,2.68,8,-315],["29",0.36,2.64,-8,180],["30",0.4,2.6,8,-225],["31",0,3,-8,270],["32",0.1,2.9,8,-315],["33",0.14,2.86,-8,180],["34",0.18,2.82,8,-225],["35",0.22,2.78,-8,270],["36",0.26,2.74,8,-315],["37",0.3,2.7,-8,180],["38",0.34,2.66,8,-225],["39",0.38,2.62,-8,270],["40",0.42,2.58,8,-315],["41",0,3,-8,180],["42",0.12,2.88,8,-225],["43",0.16,2.84,-8,270],["44",0.2,2.8,8,-315],["45",0.24,2.76,-8,180],["46",0.28,2.72,8,-225],["47",0.32,2.68,-8,270],["48",0.36,2.64,8,-315],["49",0.4,2.6,-8,180],["50",0.44,2.56,8,-225]];
+      for (const [num, start, duration, pulseY, rotEnd] of specs) {
+        const startOpacity = start === 0 ? 1 : 0;
+        tl.fromTo("#layer-" + num, { y: start === 0 ? 0 : 18, scale: start === 0 ? 1 : 0.86, opacity: startOpacity }, { y: 0, scale: 1, opacity: 1, duration: 0.35, ease: "power3.out" }, start);
+        tl.to("#layer-" + num, { y: pulseY, duration: 1.0, ease: "sine.inOut" }, Number((start + 0.55).toFixed(2)));
+        tl.to("#layer-" + num, { y: 0, duration: 0.9, ease: "sine.inOut" }, Number((start + 1.55).toFixed(2)));
+        tl.fromTo("#glyph-" + num, { rotation: 0 }, { rotation: rotEnd, duration, ease: "none" }, start);
+        tl.fromTo("#meter-" + num, { scaleX: 0.15 }, { scaleX: 1, duration: Number((duration * 0.85).toFixed(2)), ease: "power2.inOut" }, start);
+      }
+      window.__timelines["heavy-timeline"] = tl;
+    </script>
+  </body>
+</html>
