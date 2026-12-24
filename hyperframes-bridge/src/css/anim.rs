@@ -46,7 +46,10 @@ fn convert(name: &str, value: &str, ctx: &UnitCtx, own: (f64, f64), parent: (f64
     v.map_or_else(Vec::new, |v| canonical_property(name).into_iter().map(|n| (n, v.clone())).collect())
 }
 
-fn base_value(prop: &str, name: &str, style: &ComputedStyle, conv: &dyn Fn(&str, &str) -> Vec<(String, Value)>) -> Option<Value> {
+type PropConverter<'a> = &'a dyn Fn(&str, &str) -> Vec<(String, Value)>;
+type KeyframeTrack = (String, Vec<(f64, Value, Ease)>);
+
+fn base_value(prop: &str, name: &str, style: &ComputedStyle, conv: PropConverter<'_>) -> Option<Value> {
     if let Some((_, v)) = parts(&style.transform).iter().find(|(n, _)| *n == prop) {
         return Some(Value::from(*v));
     }
@@ -93,7 +96,7 @@ pub fn compile_css_animations(
             let Some(rule) = sheets.iter().rev().flat_map(|s| s.keyframes.iter().rev()).find(|k| k.name == anim.name) else { continue };
             let clip = clip_start(node);
             let start = clip + anim.delay;
-            let mut tracks: BTreeMap<String, (String, Vec<(f64, Value, Ease)>)> = BTreeMap::new();
+            let mut tracks: BTreeMap<String, KeyframeTrack> = BTreeMap::new();
             for (offset, decls) in &rule.frames {
                 let ease = timing(decls.iter().rev().find(|d| d.name == "animation-timing-function").map_or(&anim.timing, |d| &d.value));
                 for d in decls.iter().filter(|d| !d.name.starts_with("animation")) {

@@ -186,7 +186,6 @@ fn shape_layer(
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::*;
     use rattlefx_engine::compositor::RenderOptions;
     use rattlefx_engine::model::ImageF32;
     use rattlefx_engine::session::StudioSession;

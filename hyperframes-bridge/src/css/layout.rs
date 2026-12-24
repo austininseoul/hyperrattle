@@ -140,7 +140,6 @@ struct FlexItem {
     max: f64,
     main: f64,
     cross: f64,
-    baseline: f64,
     grow: f64,
     shrink: f64,
     align: Align,
@@ -170,22 +169,21 @@ enum Space {
 
 #[derive(Clone, Debug)]
 enum Tok {
-    Word { owner: NodeId, text: String, w: f64, break_before: bool },
+    Word { owner: NodeId, text: String, w: f64 },
     Blank { owner: NodeId, w: f64, breakable: bool, preserved: bool },
     Newline,
     Open(NodeId, f64),
-    Close(NodeId, f64),
-    Atom { node: NodeId, w: f64, min: f64, max: f64, breakable: bool },
-    Block { node: NodeId, min: f64, max: f64 },
+    Close(f64),
+    Atom { node: NodeId, w: f64, min: f64, max: f64 },
     OutOfFlow(NodeId),
 }
 
 impl Tok {
     fn is_content(&self) -> bool {
         match self {
-            Tok::Word { .. } | Tok::Newline | Tok::Atom { .. } | Tok::Block { .. } => true,
+            Tok::Word { .. } | Tok::Newline | Tok::Atom { .. } => true,
             Tok::Blank { preserved, .. } => *preserved,
-            Tok::Open(_, w) | Tok::Close(_, w) => *w != 0.0,
+            Tok::Open(_, w) | Tok::Close(w) => *w != 0.0,
             Tok::OutOfFlow(_) => false,
         }
     }
@@ -1007,7 +1005,7 @@ impl<'a> Solver<'a> {
                     }
                     if !word.is_empty() {
                         let w = measure_text(&word, s) + s.letter_spacing;
-                        out.push(Tok::Word { owner, text: std::mem::take(&mut word), w, break_before: false });
+                        out.push(Tok::Word { owner, text: std::mem::take(&mut word), w });
                     }
                     if ch == '\n' && lines {
                         out.push(Tok::Newline);
@@ -1026,11 +1024,11 @@ impl<'a> Solver<'a> {
                     out.push(Tok::Open(c, m[3] + e[3]));
                     let kids = self.flat_children(c);
                     self.toks(n, &kids, out, depth + 1);
-                    out.push(Tok::Close(c, m[1] + e[1]));
+                    out.push(Tok::Close(m[1] + e[1]));
                 }
             } else {
                 let (min, max) = self.outer_widths(n, &Kid::Elem(c));
-                out.push(Tok::Atom { node: c, w: max, min, max, breakable: true });
+                out.push(Tok::Atom { node: c, w: max, min, max });
             }
         }
     }
@@ -1044,7 +1042,7 @@ impl<'a> Solver<'a> {
         let (mut min, mut max, mut chunk, mut line) = (0.0_f64, 0.0_f64, 0.0, 0.0);
         for t in &toks {
             match t {
-                Tok::Word { w, .. } | Tok::Open(_, w) | Tok::Close(_, w) => {
+                Tok::Word { w, .. } | Tok::Open(_, w) | Tok::Close(w) => {
                     chunk += w;
                     line += w;
                 }
@@ -1082,7 +1080,6 @@ impl<'a> Solver<'a> {
                 match &toks[end] {
                     Tok::Newline => {
                         end += 1;
-                        stop = None;
                         break;
                     }
                     Tok::Blank { w: b, breakable, .. } => {
@@ -1101,7 +1098,7 @@ impl<'a> Solver<'a> {
                         }
                         x += b;
                     }
-                    Tok::Open(_, b) | Tok::Close(_, b) => x += b,
+                    Tok::Open(_, b) | Tok::Close(b) => x += b,
                     _ => {}
                 }
                 end += 1;
@@ -1147,7 +1144,7 @@ impl<'a> Solver<'a> {
                         pieces.push(Piece::Atom { node: *node, x, solved, size: (bw, solved.h), margin: m });
                         x += outer.min(bw + m[1] + m[3]);
                     }
-                    Tok::Open(_, b) | Tok::Close(_, b) => x += b,
+                    Tok::Open(_, b) | Tok::Close(b) => x += b,
                     _ => {}
                 }
             }
@@ -1239,7 +1236,7 @@ impl<'a> Solver<'a> {
             }
             used += outer + gap;
             if let Some(line) = lines.last_mut() {
-                line.push(FlexItem { kid, margin, auto, base, min, max, main: hypo, cross: width, baseline: 0.0,
+                line.push(FlexItem { kid, margin, auto, base, min, max, main: hypo, cross: width,
                     grow: ks.map_or(0.0, |k| k.flex_grow), shrink: ks.map_or(1.0, |k| k.flex_shrink), align });
             }
         }

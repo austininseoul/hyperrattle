@@ -549,4 +549,23 @@ mod tests {
         let mp4 = render_html_to_bytes(&html(""), Some(&d), ExportFormat::Mp4H264, ExportOptions::default()).expect("mp4");
         assert!(mp4.windows(4).any(|w| w == b"soun"));
     }
+
+    #[test]
+    fn hidden_or_transparent_audio_stays_audible() {
+        let d = dir("audio-hidden");
+        std::fs::write(d.join("a.wav"), wav(1)).expect("write");
+        for body in [
+            r#"<audio id="a" src="a.wav" data-start="0" data-duration="1" style="display:none"></audio>"#,
+            r#"<audio id="a" src="a.wav" data-start="0" data-duration="1" style="opacity:0"></audio>"#,
+            r#"<div style="display:none"><audio id="a" src="a.wav" data-start="0" data-duration="1"></audio></div>"#,
+        ] {
+            let html = format!(
+                r#"<div data-composition-id="t" data-width="64" data-height="64" data-duration="1" data-fps="10">{body}</div>"#
+            );
+            let (_, p) = compile_html_to_project(&html, Some(&d)).expect("compiles");
+            let comp = p.active_comp_id.expect("comp");
+            let mix = mix_comp_audio(&p, comp, 0.0, 1.0, 8_000).expect("audible");
+            assert!((mix.samples[4_000 * 2] - 0.5).abs() < 0.02, "{body}");
+        }
+    }
 }

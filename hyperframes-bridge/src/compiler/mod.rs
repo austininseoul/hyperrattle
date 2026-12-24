@@ -177,6 +177,9 @@ fn compositing_free(l: &Layer) -> bool {
 /// Shortens a layer to where its opacity can be non-zero, as the engine renders fully transparent layers too.
 /// `false` when it never shows.
 fn trim_transparent(l: &mut Layer) -> bool {
+    if !l.enabled && l.audio_enabled {
+        return true;
+    }
     let p = &l.transform.opacity;
     if p.expression.is_some() {
         return true;
@@ -563,7 +566,9 @@ impl Compiler<'_> {
     fn emit(&mut self, i: usize, scope: &Scope) -> Vec<Layer> {
         let doc = self.doc;
         let (Some(el), Some(style)) = (doc.elements.get(i), self.styles.get(i).cloned()) else { return Vec::new() };
-        if matches!(el.kind, HfElementKind::Camera | HfElementKind::Light) || style.display == Display::None {
+        if matches!(el.kind, HfElementKind::Camera | HfElementKind::Light)
+            || (style.display == Display::None && el.kind != HfElementKind::Audio)
+        {
             return Vec::new();
         }
         if scope.depth >= MAX_DEPTH {

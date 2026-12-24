@@ -164,7 +164,8 @@ pub(super) fn install(it: &mut Interp) {
         ("isFinite", |it, _, a| Ok(Value::Bool(it.to_number(&arg(a, 0))?.is_finite()))),
     ]);
     let m = it.new_object();
-    let unary: [(&str, fn(f64) -> f64); 27] = [
+    type UnaryMathOp = (&'static str, fn(f64) -> f64);
+    let unary: [UnaryMathOp; 27] = [
         ("abs", f64::abs), ("floor", f64::floor), ("ceil", f64::ceil), ("trunc", f64::trunc), ("sqrt", f64::sqrt),
         ("cbrt", f64::cbrt), ("sin", f64::sin), ("cos", f64::cos), ("tan", f64::tan), ("asin", f64::asin),
         ("acos", f64::acos), ("atan", f64::atan), ("sinh", f64::sinh), ("cosh", f64::cosh), ("tanh", f64::tanh),
@@ -178,7 +179,8 @@ pub(super) fn install(it: &mut Interp) {
         let f = it.native(name, move |it, _, a| Ok(Value::Num(op(it.to_number(&arg(a, 0))?))));
         put(&m, name, f);
     }
-    let folds: [(&str, f64, fn(f64, f64) -> f64); 3] = [
+    type FoldMathOp = (&'static str, f64, fn(f64, f64) -> f64);
+    let folds: [FoldMathOp; 3] = [
         ("max", f64::NEG_INFINITY, |a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }),
         ("min", f64::INFINITY, |a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }),
         ("hypot", 0.0, f64::hypot),

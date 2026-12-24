@@ -436,7 +436,9 @@ const PROTO: &[(&str, Method)] = &[
     }),
 ];
 
-const TYPED: [(&str, f64, fn(f64) -> f64); 9] = [
+type TypedArraySpec = (&'static str, f64, fn(f64) -> f64);
+
+const TYPED: [TypedArraySpec; 9] = [
     ("Float32Array", 4.0, |n| f64::from(n as f32)),
     ("Float64Array", 8.0, |n| n),
     ("Int8Array", 1.0, |n| f64::from(wrap(n) as u8 as i8)),

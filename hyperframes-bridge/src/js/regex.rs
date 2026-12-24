@@ -133,7 +133,9 @@ impl Regex {
                 slots[1] = end;
                 return Some(
                     slots[..empty]
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|p| (p[0] != usize::MAX && p[1] != usize::MAX).then(|| (p[0], p[1])))
                         .collect(),
                 );

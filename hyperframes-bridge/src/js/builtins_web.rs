@@ -214,7 +214,8 @@ fn search_params(it: &mut Interp) {
 
 /// Typed arrays are plain arrays with a class prototype; element writes are not clamped or wrapped.
 fn typed_arrays(it: &mut Interp) {
-    let kinds: [(&str, u32, fn(f64) -> f64); 9] = [
+    type TypedArrayKind = (&'static str, u32, fn(f64) -> f64);
+    let kinds: [TypedArrayKind; 9] = [
         ("Int8Array", 1, |n| f64::from(n as i64 as i8)),
         ("Uint8Array", 1, |n| f64::from(n as i64 as u8)),
         ("Uint8ClampedArray", 1, |n| f64::from(n.round_ties_even() as u8)),

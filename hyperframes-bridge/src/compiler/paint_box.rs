@@ -678,7 +678,7 @@ fn shadows(cx: &mut PaintCx<'_>, el: &HfElement, style: &ComputedStyle, geom: &G
                     for at in 0..style_props(&mut style).len() {
                         let map = |v: &Value| {
                             let mut now = parse_shadows(v.as_str()?, &ctx).get(i).cloned().unwrap_or_else(|| {
-                                let mut gone = s.clone();
+                                let mut gone = *s;
                                 gone.color[3] = 0.0;
                                 gone
                             });
