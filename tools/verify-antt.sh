@@ -39,9 +39,7 @@ XDG_CACHE_HOME="$TMP/cache" ANTT_CACHE_DIR="$TMP/cache" "$ANTT" check "$TMP/proj
 
 # Each suite is one value that uses its theorems. antt-core checks the value and all that it uses.
 SUITES=(
-  rattlecraft.All.rattlecraft_verified_suite
-  rattlecraft.Complete.rattlecraft_remaining_suite
-  rattlecraft.StudioV5.studio_v5_suite
+  rattlefx.All.rattlefx_verified_suite
 )
 status=0
 for suite in "${SUITES[@]}"; do

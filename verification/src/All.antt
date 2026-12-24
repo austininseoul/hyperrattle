@@ -92,7 +92,7 @@ pub from rattlefx.Surface use
     pixel_flip_v_involution, pixel_idx, rgba_buf_size, rgba_byte_offset, rgba_offset_in_bounds,
     rgba_size_no_overflow_16k, row_stride_4_aligned
 pub from rattlefx.Vector use
-    MAX_REPEATER_COPIES, MAX_STROKE_WIDTH, TRIM_SCALE, bbox_contains_point, bbox_union_comm_max,
+    MAX_REPEATER_COPIES, MAX_STROKE_WIDTH, RECT_PATH_VERTS, TRIM_SCALE, bbox_contains_point, bbox_union_comm_max,
     bbox_union_comm_min, bbox_union_covers_left, bbox_union_covers_right, bbox_union_max,
     bbox_union_min, bbox_union_preserves_order, bbox_union_widens, bbox_width, edge_count_closed,
     edge_count_open, edge_count_open_lt_closed, polystar_verts, polystar_verts_even,
@@ -481,7 +481,7 @@ pub record RattleFXProofSuite : Type 0 where
   pub edge_count_open_lt_closed : (n : ℕ) → 0 < n → edge_count_open n < edge_count_closed n
   pub polystar_verts_ge_6 : (pts : ℕ) → 6 ≤ polystar_verts pts
   pub polystar_verts_even : (pts : ℕ) → polystar_verts pts % 2 ≡ 0
-  pub rect_path_verts_4 : 4 ≡ 4
+  pub rect_path_verts_4 : RECT_PATH_VERTS ≡ 4
   pub bbox_contains_point : (x x_min x_max : ℕ) → x_min ≤ x → x ≤ x_max →
     x - x_min ≤ bbox_width x_min x_max
   pub bbox_union_covers_left : (a b : ℕ) → (bbox_union_min a b ≤ a) × (bbox_union_min a b ≤ b)
