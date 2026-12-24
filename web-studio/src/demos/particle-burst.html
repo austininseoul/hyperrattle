@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Particle Burst</title>
+</head>
+<body style="margin:0">
+  <div id="stage" data-composition-id="particle-burst" data-width="1920" data-height="1080" data-duration="5" data-fps="30"
+       style="position:relative;width:1920px;height:1080px;overflow:hidden;background:#06080d">
+    <div id="night" data-name="Night backdrop" data-label="15"
+      style="position:absolute;left:0px;top:0px;width:1920px;height:1080px;background:#06080d"
+      data-vfx='[{"effect_id":"ec.generate.gradientramp","params":{"start_of_ramp":[0.5,0.44],"start_color":[0.05,0.09,0.13,1],"end_of_ramp":[0.5,1.05],"end_color":[0.012,0.016,0.028,1],"ramp_shape":1}}]'></div>
+    <div id="ring-inner" data-name="Inner ring" data-label="14"
+      style="position:absolute;left:750px;top:270px;width:420px;height:420px;border:2px solid #4a6070;border-radius:210px"
+      data-keyframes='[{"property":"scale","time":0,"value":0.7,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"scale","time":1.8,"value":1}]'></div>
+    <div id="ring-outer" data-name="Outer ring" data-label="14"
+      style="position:absolute;left:580px;top:100px;width:760px;height:760px;border:2px solid #22303c;border-radius:380px"
+      data-keyframes='[{"property":"scale","time":0,"value":0.82,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"scale","time":2.4,"value":1.06}]'></div>
+    <div id="particles" data-name="Particle emitter" data-label="11"
+      style="position:absolute;left:0px;top:0px;width:1920px;height:1080px;background:#000000;mix-blend-mode:screen"
+      data-vfx='[{"effect_id":"ec.sim.ccparticleworld","params":{"birth_rate":130,"longevity":2.4,"position_x":0,"position_y":-0.06,"radius_x":0.07,"radius_y":0.07,"radius_z":0.07,"animation":0,"velocity":1.3,"gravity":0.2,"resistance":0.14,"floor_y":0.8,"floor_action":0,"particle_type":0,"birth_size":16,"death_size":3,"birth_color":[2.2,1.4,0.5,1],"death_color":[0.9,0.25,0.08,0],"composite_on_original":false}}]'></div>
+    <div id="core" data-name="Energy core" data-label="11"
+      style="position:absolute;left:890px;top:410px;width:140px;height:140px;background:#ffb45c;border-radius:70px"
+      data-vfx='[{"effect_id":"ec.stylize.glow","params":{"glow_threshold":30,"glow_radius":36,"glow_intensity":1.2}}]'
+      data-expressions='{"position":"wiggle(3, 8)"}'
+      data-keyframes='[{"property":"scale","time":0,"value":0.6,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"scale","time":0.7,"value":1.15,"easing":"ease"},{"property":"scale","time":2.2,"value":0.85}]'></div>
+    <div id="title" data-name="Title"
+      style="position:absolute;left:360px;top:846px;width:1200px;height:110px;font-family:Inter;font-size:84px;font-weight:600;color:#f3efe8;text-align:center;line-height:1.2;white-space:nowrap;letter-spacing:-0.02em;"
+      data-keyframes='[{"property":"y","time":0,"value":870,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":1.2,"value":846},{"property":"opacity","time":0,"value":0.3,"easing":"ease"},{"property":"opacity","time":1.0,"value":1}]'>Particle burst</div>
+    <div id="title-rule" data-name="Title rule" data-label="11"
+      style="position:absolute;left:900px;top:958px;width:120px;height:3px;background:#ffb45c"
+      data-keyframes='[{"property":"scale_x","time":0,"value":0.2,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"scale_x","time":1.4,"value":1}]'></div>
+    <div id="caption" data-name="Caption"
+      style="position:absolute;left:560px;top:968px;width:800px;height:40px;font-family:JetBrains Mono;font-size:24px;font-weight:400;color:#8b98a5;text-align:center;line-height:1.2;white-space:nowrap;">one emitter, five seconds</div>
+  </div>
+</body>
+</html>

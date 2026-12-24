@@ -1,0 +1,59 @@
+@font-face { font-family: Inter; font-weight: 400 450; src: url("/fonts/Inter-Regular.ttf"); font-display: block; }
+@font-face { font-family: Inter; font-weight: 500; src: url("/fonts/Inter-Medium.ttf"); font-display: block; }
+@font-face { font-family: Inter; font-weight: 600 700; src: url("/fonts/Inter-SemiBold.ttf"); font-display: block; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMono-Regular.ttf"); font-display: block; }
+
+/* docs/UI_DESIGN.md section 2 */
+:root, :root[data-theme="dark"] {
+  color-scheme: dark;
+  --stage: #131417; --chrome: #1a1b1f; --panel: #202227; --raised: #272a30; --control: #2c2f36; --control-hover: #363a42;
+  --hover: rgb(255 255 255 / 5.5%); --press: rgb(255 255 255 / 9.5%); --selection: rgb(74 158 255 / 20%);
+  --line: rgb(255 255 255 / 7.5%); --line-strong: rgb(255 255 255 / 14%);
+  --text: #ededf0; --text2: #b8bcc6; --text3: #959aa6;
+  --accent: #4a9eff; --accent-hover: #64adff; --accent-text: #8bc2ff; --on-accent: #0b1524;
+  --danger: #f08580; --ok: #68c996; --warn: #e8bc5b; --primary: #ededf0; --primary-hover: #fff; --on-primary: #15161a;
+  --knob: #f2f4f8; --track: #3b3f48; --shadow: rgb(0 0 0 / 48%); --scrim: rgb(0 0 0 / 46%);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --stage: #d4d6dc; --chrome: #f2f3f6; --panel: #f9fafb; --raised: #fff; --control: #ebedf0; --control-hover: #e0e3e8;
+  --hover: rgb(0 0 0 / 4.5%); --press: rgb(0 0 0 / 8.5%); --selection: rgb(47 107 221 / 13%);
+  --line: rgb(0 0 0 / 9%); --line-strong: rgb(0 0 0 / 15%);
+  --text: #18191d; --text2: #484b54; --text3: #626670;
+  --accent: #2b66d9; --accent-hover: #2155bc; --accent-text: #2052b5; --on-accent: #fff;
+  --danger: #b5322c; --ok: #1f6c47; --warn: #885605; --primary: #1a1b1f; --primary-hover: #000; --on-primary: #fafafa;
+  --knob: #fff; --track: #cdd0d6; --shadow: rgb(0 0 0 / 18%); --scrim: rgb(0 0 0 / 24%);
+}
+:root {
+  --axis-x: #ef5350; --axis-y: #66bb6a; --axis-z: #42a5f5; --keyframe: #f5c542;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--chrome); color: var(--text); font: 450 12px/16px Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+.icon { display: block; flex: none; }
+.mono, .num-input { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--control); font-weight: 500; cursor: default; white-space: nowrap; }
+.btn:hover { background: var(--control-hover); }
+.btn.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.btn.primary:hover { background: var(--primary-hover); }
+.btn:disabled, .ibtn:disabled { opacity: .4; pointer-events: none; }
+.ibtn { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--text2); cursor: default; }
+.ibtn:hover { background: var(--hover); color: var(--text); }
+.ibtn:active { background: var(--press); }
+.ibtn[aria-pressed="true"] { background: var(--selection); color: var(--accent-text); }
+.field, .select { height: 24px; padding: 0 7px; border: 1px solid transparent; border-radius: 5px; background: var(--control); min-width: 0; }
+.field:hover, .select:hover { background: var(--control-hover); }
+.field::placeholder { color: var(--text3); }
+.num { display: inline-flex; align-items: center; height: 24px; min-width: 0; padding: 0 6px; border-radius: 5px; background: var(--control); }
+.num:hover { background: var(--control-hover); }
+.num.scrubbing { background: var(--selection); }
+.num-input { width: 100%; min-width: 0; border: 0; padding: 0; background: none; font-size: 11px; color: var(--accent-text); cursor: ew-resize; outline: none; }
+.num-input:focus { cursor: text; color: var(--text); }
+.num:focus-within { outline: 1.5px solid var(--accent); }
+.num-unit { padding-left: 3px; color: var(--text3); font-size: 11px; }
+* { scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

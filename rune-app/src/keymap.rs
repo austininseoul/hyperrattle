@@ -9,6 +9,7 @@
 use rune::{Key, KeyEvent, Tx};
 use serde_json::json;
 
+use crate::hyperframes::HfCommand;
 use crate::state::{AppState, DialogKind, PanelId, RevealKind, ToolId};
 
 /// Global keyboard dispatcher invoked by Rune when no text input has focus.
@@ -53,7 +54,7 @@ pub fn on_key(st: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
     // Command/Ctrl shortcuts (also handle Rune's Key::Command(char)).
     if let Key::Command(c) = ev.key {
-        return handle_cmd_char(st, c.to_ascii_lowercase(), m.shift, m.alt);
+        return handle_cmd_char(st, c.to_ascii_lowercase(), m.shift, m.alt, tx);
     }
 
     match &ev.key {
@@ -124,7 +125,7 @@ pub fn on_key(st: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             let lc = ch.to_ascii_lowercase();
 
             if cmd {
-                return handle_cmd_char(st, lc, m.shift, m.alt);
+                return handle_cmd_char(st, lc, m.shift, m.alt, tx);
             }
 
             // Alt+Shift+A/P/S/R/T adds a keyframe at CTI for that transform property.
@@ -269,8 +270,12 @@ pub fn on_key(st: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-fn handle_cmd_char(st: &mut AppState, ch: char, shift: bool, alt: bool) -> bool {
+fn handle_cmd_char(st: &mut AppState, ch: char, shift: bool, alt: bool, tx: &mut Tx) -> bool {
     match ch {
+        'o' if shift => {
+            st.run_hyperframes(HfCommand::Open, tx);
+            true
+        }
         'z' => {
             if shift {
                 st.redo();
@@ -330,7 +335,7 @@ fn handle_cmd_char(st: &mut AppState, ch: char, shift: bool, alt: bool) -> bool 
             true
         }
         's' => {
-            st.notify("Project saved");
+            st.run_hyperframes(if shift { HfCommand::SaveAs } else { HfCommand::Save }, tx);
             true
         }
         'e' if alt => {

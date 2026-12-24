@@ -1,0 +1,16 @@
+.fx { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--panel); }
+.fx-tabs { display: flex; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+.fx-tab { height: 28px; padding: 0 8px; border: 0; border-bottom: 1.5px solid transparent; background: none; color: var(--text2); font-weight: 500; cursor: default; }
+.fx-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.fx-top { display: flex; align-items: center; gap: 6px; padding: 4px 8px; color: var(--text3); }
+.fx-search { flex: 1; color: var(--text); }
+.fx-hint { padding: 0 10px 4px; color: var(--text3); font-size: 11px; }
+.fx-hint[hidden] { display: none; }
+.fx-list { flex: 1; min-height: 0; overflow: auto; }
+.fx-group[hidden], .fx-group > [hidden], .fx-row[hidden] { display: none; }
+.fx-cat { display: flex; align-items: center; gap: 4px; width: 100%; height: 24px; padding: 0 8px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-weight: 500; cursor: default; }
+.fx-count { margin-left: auto; color: var(--text3); font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+.fx-row { display: block; width: 100%; height: 24px; padding: 0 8px 0 26px; border: 0; background: none; color: var(--text2); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; content-visibility: auto; contain-intrinsic-size: auto 24px; }
+.fx-row:hover { background: var(--hover); color: var(--text); }
+.fx-row.active { background: var(--selection); color: var(--text); }
+.fx-row[aria-disabled="true"] { color: var(--text3); }

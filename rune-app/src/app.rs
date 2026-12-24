@@ -71,6 +71,7 @@ impl AppState {
 
         let mut st = Self {
             session,
+            hyperframes: Default::default(),
             palette: Palette::Dark,
             workspace: WorkspaceKind::Default,
             dock: DockLayout::for_workspace(WorkspaceKind::Default),
@@ -116,6 +117,7 @@ impl AppState {
 
     /// Loads one of the 4 flagship interactive showcases and renders the initial frame.
     pub fn open_showcase(&mut self, kind: ShowcaseKind) {
+        self.hyperframes.unlink();
         self.session = StudioSession::with_showcase(kind);
         self.session.resolution_scale = 0.5;
         self.session.current_time = match kind {
@@ -150,6 +152,7 @@ impl AppState {
 
     /// Creates a clean blank project with one 1920x1080 30fps composition.
     pub fn new_blank_project(&mut self) {
+        self.hyperframes.unlink();
         self.session = StudioSession::new();
         self.session.resolution_scale = 0.5;
         self.home = false;
@@ -565,7 +568,7 @@ impl AppState {
     /// Periodic poll callback driven by Rune's event loop for RAM preview playback & toast expiry.
     pub fn poll(st: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         st.clock = now;
-        let mut changed = false;
+        let mut changed = crate::hyperframes::poll(st, now, tx);
 
         if let Some((_, until)) = &st.toast
             && now >= *until

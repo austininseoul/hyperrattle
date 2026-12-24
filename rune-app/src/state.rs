@@ -1118,6 +1118,7 @@ impl Default for GradientWidgetState {
 /// Root RattleFX application state passed into Rune's `AppSpec` and every UI handler.
 pub struct AppState {
     pub session: StudioSession,
+    pub hyperframes: crate::hyperframes::HfState,
     pub palette: Palette,
     pub workspace: WorkspaceKind,
     pub dock: DockLayout,

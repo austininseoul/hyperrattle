@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>hyperframes-player</title>
+    <link rel="stylesheet" href="/src/styles/tokens.css" />
+    <script>
+      try {
+        var t = localStorage.getItem("hr.theme");
+        if (t === "light") document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <script type="module" src="/src/player/demo.ts"></script>
+  </body>
+</html>

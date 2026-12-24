@@ -17,9 +17,12 @@ struct ShortcutEntry {
     default_keys: &'static str,
 }
 
-const CATEGORIES: [&str; 6] = ["All", "Tools", "Timeline", "Keyframes", "Playback", "Composition"];
+const CATEGORIES: [&str; 7] = ["All", "Tools", "Timeline", "Keyframes", "Playback", "Composition", "File"];
 
 const SHORTCUTS: &[ShortcutEntry] = &[
+    ShortcutEntry { category: "File", command_id: "hyperframes.open", action: "Open HyperFrames HTML", default_keys: "Ctrl+Shift+O" },
+    ShortcutEntry { category: "File", command_id: "hyperframes.save", action: "Save HyperFrames HTML", default_keys: "Ctrl+S" },
+    ShortcutEntry { category: "File", command_id: "hyperframes.saveAs", action: "Save HyperFrames HTML As", default_keys: "Ctrl+Shift+S" },
     ShortcutEntry { category: "Playback", command_id: "playback.toggle", action: "Play / Pause Preview", default_keys: "Space" },
     ShortcutEntry { category: "Playback", command_id: "time.prevFrame", action: "Previous Frame (Shift: -10)", default_keys: "PageUp" },
     ShortcutEntry { category: "Playback", command_id: "time.nextFrame", action: "Next Frame (Shift: +10)", default_keys: "PageDown" },

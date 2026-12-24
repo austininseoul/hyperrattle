@@ -2,9 +2,10 @@
 //! `Effect`, `Animation`, `View`, `Window`, `Help`) and dropdown popovers.
 
 use rattlefx_engine::showcase::ShowcaseKind;
-use rune::{Cursor, El, col, el, row, text};
+use rune::{Cursor, El, Tx, col, el, row, text};
 use serde_json::json;
 
+use crate::hyperframes::HfCommand;
 use crate::state::{AppState, DialogKind, PanelId, WorkspaceKind};
 use crate::ui::kit::{Ui, scroll};
 use crate::ui::measure;
@@ -39,6 +40,7 @@ enum MenuAction {
     Workspace(WorkspaceKind),
     Showcase(ShowcaseKind),
     ApplyEffect(&'static str),
+    HyperFrames(HfCommand),
     Sep,
 }
 
@@ -60,12 +62,21 @@ const fn item(label: &'static str, shortcut: &'static str, action: MenuAction) -
 
 const SEP: MenuItem = MenuItem { label: "", shortcut: "", action: MenuAction::Sep };
 
+const fn hf(command: HfCommand) -> MenuItem {
+    item(command.label(), command.shortcut(), MenuAction::HyperFrames(command))
+}
+
 const TOP_MENUS: &[TopMenu] = &[
     TopMenu {
         label: "File",
         items: &[
             item("Home Screen", "", MenuAction::Cmd("ui.home")),
             item("New Project", "", MenuAction::Cmd("ui.newProject")),
+            SEP,
+            hf(HfCommand::Open),
+            hf(HfCommand::Save),
+            hf(HfCommand::SaveAs),
+            hf(HfCommand::ToggleLive),
             SEP,
             item("Showcase: Animated Title", "", MenuAction::Showcase(ShowcaseKind::AnimatedTitle)),
             item("Showcase: 3D Particle Burst", "", MenuAction::Showcase(ShowcaseKind::ParticleBurst)),
@@ -257,6 +268,15 @@ pub fn view(ui: &Ui<'_>) -> Option<El> {
 
     let mut list = col().w(menu_w - 10.0);
     for (row_i, item) in menu.items.iter().enumerate() {
+        let mut label = item.label;
+        if let MenuAction::HyperFrames(command) = item.action {
+            if !HfCommand::ALL.contains(&command) {
+                continue;
+            }
+            if command == HfCommand::ToggleLive {
+                label = if ui.s.hyperframes.live { "HyperFrames Live Sync: On" } else { "HyperFrames Live Sync: Off" };
+            }
+        }
         if matches!(item.action, MenuAction::Sep) {
             list = list.child(
                 el().w(menu_w - 10.0)
@@ -279,11 +299,14 @@ pub fn view(ui: &Ui<'_>) -> Option<El> {
                 .hover(t.selection)
                 .cursor(Cursor::Pointer)
                 .hit()
-                .on_press(move |st: &mut AppState| {
+                .on_press(move |st: &mut AppState, tx: &mut Tx| {
                     st.menus.close();
-                    run_menu_action(st, action);
+                    match action {
+                        MenuAction::HyperFrames(command) => st.run_hyperframes(command, tx),
+                        _ => run_menu_action(st, action),
+                    }
                 })
-                .child(text(item.label.to_string()).font(TY).color(t.text))
+                .child(text(label.to_string()).font(TY).color(t.text))
                 .child(text(item.shortcut.to_string()).font(TY_SMALL).color(t.text3)),
         );
     }
@@ -318,7 +341,8 @@ pub fn view(ui: &Ui<'_>) -> Option<El> {
 
 fn run_menu_action(st: &mut AppState, action: MenuAction) {
     match action {
-        MenuAction::Sep => {}
+        // HyperFrames commands need `Tx` and are dispatched by the row's press handler.
+        MenuAction::Sep | MenuAction::HyperFrames(_) => {}
         MenuAction::Cmd("viewer.toggleSafeMargins") => st.viewer.safe_margins = !st.viewer.safe_margins,
         MenuAction::Cmd("viewer.toggleGrid") => st.viewer.grid = !st.viewer.grid,
         MenuAction::Cmd("viewer.toggleRulers") => st.viewer.rulers = !st.viewer.rulers,
