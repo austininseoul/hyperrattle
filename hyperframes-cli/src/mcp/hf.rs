@@ -1,10 +1,12 @@
 //! The `hf_*` tools: edit, check and render the open HTML project.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hyperframes_bridge::{ExportFormat, HfElementKind, HtmlPatchOp};
-use hyperframes_server::render::{self, RenderRequest, render_options};
-use hyperframes_server::store::denied;
+use hyperframes_server::guard::{parse_ops, write_output};
+use hyperframes_server::render::{self, NO_ELEMENTS, RenderRequest, render_options};
+use hyperframes_server::store::bridge_can_patch;
 use hyperframes_server::{Change, HfError, ProjectStore, inspect, lint};
 use rattlefx_engine::export::encode_png;
 use rattlefx_engine::mcp::base64_encode;
@@ -32,7 +34,7 @@ impl Server {
                 json!({ "html": s.html(), "path": s.path().map(|p| p.display().to_string()), "revision": s.revision() })
             }),
             "hf_patch_html" => {
-                let ops = parse_ops(&args["ops"]).map_err(|e| invalid(&e))?;
+                let ops = parse_ops(args["ops"].clone()).map_err(|e| invalid(&e.message))?;
                 self.project().map(|_| ()).and_then(|()| self.apply(&ops)).map(|c| json!(c))
             }
             "hf_lint" => self.project().map(|s| json!(lint::lint(s.html(), s.base_dir()))),
@@ -121,7 +123,7 @@ impl Server {
             vec![num_arg(args, "time").unwrap_or(0.0)]
         };
         let started = std::time::Instant::now();
-        let images = render::render_frames(store.project(), &times, &options)?;
+        let images = render::render_frames(store.project(), &times, &options, Some(&*self.cancel))?;
         let render_ms = started.elapsed().as_secs_f64() * 1000.0;
         let (png, width, height) = match images.as_slice() {
             [frame] => {
@@ -131,7 +133,8 @@ impl Server {
             }
             _ => render::contact_sheet(&images, &times, max_side)?,
         };
-        let written = output.map(|p| self.io.write_bytes(p, &png).map_err(denied)).transpose()?;
+        let warnings: &[&str] = if bridge_can_patch() { &[] } else { &[NO_ELEMENTS] };
+        let written = output.map(|p| self.write(p, &png)).transpose()?;
         let meta = json!({
             "times": times,
             "width": width,
@@ -139,6 +142,7 @@ impl Server {
             "bytes": png.len(),
             "renderMs": render_ms,
             "outputPath": written.map(|p| p.display().to_string()),
+            "warnings": warnings,
         });
         Ok(json!({
             "content": [
@@ -153,13 +157,15 @@ impl Server {
         self.project()?;
         self.check_output(args)?;
         let output = str_arg(args, "output_path").unwrap_or_default();
-        let extension = Path::new(output).extension().and_then(|e| e.to_str());
-        let name = str_arg(args, "format").or(extension).unwrap_or_default();
-        let format = ExportFormat::parse(name).ok_or_else(|| {
-            HfError::new("invalid-format", format!("Unknown format '{name}'"))
-                .with_hint("Give output_path an extension such as .mp4, .webm, .mov or .gif, or set format")
-        })?;
+        let (format, lottie_json) = render_format(str_arg(args, "format"), output)?;
+        let unread = !bridge_can_patch();
+        if unread && matches!(format, ExportFormat::Lottie | ExportFormat::Ecproj) {
+            return Err(HfError::new("bridge-unavailable", "This build's HTML bridge does not read HTML elements")
+                .with_hint("Use a build with the full hyperframes-bridge; `hyperframes doctor` reports its status"));
+        }
         let request = RenderRequest {
+            lottie_json,
+            cancel: Some(Arc::clone(&self.cancel)),
             time: num_arg(args, "time"),
             start: num_arg(args, "start"),
             end: num_arg(args, "end"),
@@ -176,11 +182,13 @@ impl Server {
         let mut out = render::render_project(store.project(), &request)?;
         if format == ExportFormat::Html {
             out.bytes = store.html().as_bytes().to_vec();
+        } else if unread {
+            out.warnings.push(NO_ELEMENTS.to_string());
         }
         if render::is_video(format) && has_audio(store) {
             out.warnings.push("Audio elements are not mixed into the export; the file has no sound".to_string());
         }
-        let written = self.io.write_bytes(output, &out.bytes).map_err(denied)?;
+        let written = self.write(output, &out.bytes)?;
         Ok(json!({
             "output": written.display().to_string(),
             "format": render::format_name(format),
@@ -193,6 +201,34 @@ impl Server {
             "warnings": out.warnings,
         }))
     }
+
+    fn write(&self, output: &str, bytes: &[u8]) -> Result<PathBuf, HfError> {
+        // Encoding cannot be interrupted, so the cancellation may have come after the last frame.
+        if self.is_cancelled() {
+            return Err(HfError::new("cancelled", "The request was cancelled"));
+        }
+        write_output(&self.io, Path::new(output), bytes)
+    }
+}
+
+/// The format of a render, and whether Lottie goes into plain JSON. As in the CLI, the format and
+/// the file extension must agree.
+fn render_format(name: Option<&str>, output: &str) -> Result<(ExportFormat, bool), HfError> {
+    let ext = Path::new(output).extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    let wanted = name.unwrap_or(&ext);
+    let format = ExportFormat::parse(wanted).ok_or_else(|| {
+        HfError::new("invalid-format", format!("Unknown format '{wanted}'")).with_hint(
+            "Give output_path an extension such as .mp4, .webm, .mov or .gif, or set format; \
+             a .json file needs the format lottie",
+        )
+    })?;
+    let usual = render::extension(format);
+    if !ext.is_empty() && !render::extension_fits(format, &ext) {
+        let message = format!("The format {} does not go into a .{ext} file", render::format_name(format));
+        return Err(HfError::new("format-mismatch", message)
+            .with_hint(format!("Name output_path *.{usual}, or change format")));
+    }
+    Ok((format, ext == "json"))
 }
 
 fn has_audio(store: &ProjectStore) -> bool {
@@ -205,26 +241,6 @@ fn str_arg<'a>(args: &'a Args, key: &str) -> Option<&'a str> {
 
 fn num_arg(args: &Args, key: &str) -> Option<f64> {
     args.get(key)?.as_f64()
-}
-
-fn parse_ops(ops: &Value) -> Result<Vec<HtmlPatchOp>, String> {
-    let parse = |(i, raw): (usize, &Value)| {
-        let op: HtmlPatchOp = serde_json::from_value(raw.clone()).map_err(|e| format!("ops[{i}]: {e}"))?;
-        // Serde drops unknown keys, so a misspelt optional field would do nothing without a word.
-        let known = serde_json::to_value(&op).map_err(|e| format!("ops[{i}]: {e}"))?;
-        match unknown_key(raw, &known) {
-            Some(key) => Err(format!("Unknown parameter key '{key}' in ops[{i}]")),
-            None => Ok(op),
-        }
-    };
-    ops.as_array().into_iter().flatten().enumerate().map(parse).collect()
-}
-
-fn unknown_key<'a>(raw: &'a Value, known: &Value) -> Option<&'a str> {
-    raw.as_object()?.iter().find_map(|(key, value)| match known.get(key) {
-        None => Some(key.as_str()),
-        Some(known) => unknown_key(value, known),
-    })
 }
 
 fn tool(name: &str, description: &str, required: &[&str], properties: Value) -> Value {
@@ -332,7 +348,8 @@ pub(super) fn tools() -> Value {
                 "output_path": { "type": "string", "description": "File inside the write roots, such as out.mp4" },
                 "format": {
                     "type": "string",
-                    "description": "h264, hevc, av1, prores, webm, gif, png, jpeg, exr, lottie, ecproj or html",
+                    "description": "h264, hevc, av1, prores, webm, gif, png, jpeg, exr, lottie (.lottie or .json), \
+                        ecproj or html; must agree with the extension of output_path",
                 },
                 "start": { "type": "number", "minimum": 0, "description": "Video formats: start in seconds" },
                 "end": { "type": "number", "minimum": 0, "description": "Video formats: end in seconds" },

@@ -2,12 +2,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, QueryRejection};
 use axum::extract::{FromRequest, Query, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hyperframes_bridge::ExportFormat;
 use serde::Deserialize;
@@ -16,9 +17,9 @@ use serde_json::{Value, json};
 
 use super::{ApiError, App};
 use crate::error::HfError;
-use crate::guard::parse_ops;
-use crate::render::{RenderOutput, RenderRequest, extension, format_name, mime, render_html, render_options, render_project};
-use crate::store::{Change, ProjectStore, denied};
+use crate::guard::{parse_ops, write_output};
+use crate::render::{NO_ELEMENTS, RenderOutput, RenderRequest, extension, format_name, mime, render_html, render_options, render_project};
+use crate::store::{Change, ProjectStore, bridge_can_patch, denied};
 use crate::{inspect, lint as linter};
 
 type Reply = Result<Response, ApiError>;
@@ -26,7 +27,8 @@ type AppState = State<Arc<App>>;
 type Params<T> = Result<Query<T>, QueryRejection>;
 
 pub async fn health(State(app): AppState) -> Reply {
-    let revision = app.run(|a| Ok(a.lock().store.revision())).await?;
+    // Not from the store: an edit that waits for another process holds it.
+    let revision = app.published.load(Ordering::Acquire);
     ok(json!({ "version": env!("CARGO_PKG_VERSION"), "revision": revision }))
 }
 
@@ -202,6 +204,7 @@ pub struct Frame {
     pub mime: &'static str,
     pub bytes: Vec<u8>,
     pub render_ms: f64,
+    pub warnings: Vec<String>,
 }
 
 /// Renders the compiled project, which also shows engine changes the HTML cannot express.
@@ -219,8 +222,11 @@ pub fn render_frame(app: &App, spec: &FrameSpec, default_format: ExportFormat) -
         let shared = app.lock();
         (shared.store.project().clone(), shared.store.revision())
     };
-    let out = render_project(&project, &request)?;
-    Ok(Frame { revision, t: spec.t, mime: mime(format), bytes: out.bytes, render_ms: out.timings.render_ms })
+    let mut out = render_project(&project, &request)?;
+    if !bridge_can_patch() {
+        out.warnings.push(NO_ELEMENTS.to_string());
+    }
+    Ok(Frame { revision, t: spec.t, mime: mime(format), bytes: out.bytes, render_ms: out.timings.render_ms, warnings: out.warnings })
 }
 
 pub async fn frame(State(app): AppState, query: Params<FrameSpec>) -> Reply {
@@ -232,7 +238,26 @@ pub async fn frame(State(app): AppState, query: Params<FrameSpec>) -> Reply {
         ("x-render-ms", format!("{:.2}", frame.render_ms)),
         ("x-revision", frame.revision.to_string()),
     ];
-    Ok((headers, frame.bytes).into_response())
+    Ok(with_warnings((headers, frame.bytes).into_response(), &frame.warnings))
+}
+
+/// Image and video bytes have no place for warnings, so each gets an `X-Warning` header.
+fn with_warnings(mut response: Response, warnings: &[String]) -> Response {
+    for warning in warnings {
+        if let Ok(value) = HeaderValue::try_from(warning.replace(char::is_control, " ")) {
+            response.headers_mut().append("x-warning", value);
+        }
+    }
+    response
+}
+
+/// Stops the render of a client that is gone, so that it does not hold up the next export.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 #[derive(Deserialize)]
@@ -259,6 +284,7 @@ fn auto_backend() -> String {
 pub async fn export(State(app): AppState, JsonBody(body): JsonBody<ExportBody>) -> Reply {
     let format =
         ExportFormat::parse(&body.format).ok_or_else(|| HfError::new("invalid-format", format!("Unknown export format '{}'", body.format)))?;
+    let cancel = CancelOnDrop(Arc::default());
     let request = RenderRequest {
         format,
         time: body.time,
@@ -266,10 +292,17 @@ pub async fn export(State(app): AppState, JsonBody(body): JsonBody<ExportBody>) 
         end: body.end,
         fps: body.fps,
         lottie_json: body.output.as_deref().and_then(Path::extension).is_some_and(|e| e.eq_ignore_ascii_case("json")),
-        cancel: None,
+        cancel: Some(Arc::clone(&cancel.0)),
         options: render_options(body.scale, &body.quality, &body.backend)?,
     };
-    let (out, output) = app.run(move |a| render_export(a, &request, body.output)).await?;
+    let turn = Arc::clone(&app.exports).acquire_owned().await.map_err(super::internal)?;
+    let (out, output) = app
+        .run(move |a| {
+            // The render goes on for a moment after its client is gone, and so must its turn.
+            let _turn = turn;
+            render_export(a, &request, body.output)
+        })
+        .await?;
     if let Some(path) = output {
         return ok(json!({
             "output": path.display().to_string(),
@@ -285,7 +318,7 @@ pub async fn export(State(app): AppState, JsonBody(body): JsonBody<ExportBody>) 
     }
     let headers =
         [("content-type", mime(format).to_string()), ("content-disposition", format!("attachment; filename=\"export.{}\"", extension(format)))];
-    Ok((headers, out.bytes).into_response())
+    Ok(with_warnings((headers, out.bytes).into_response(), &out.warnings))
 }
 
 fn render_export(app: &App, request: &RenderRequest, output: Option<PathBuf>) -> Result<(RenderOutput, Option<PathBuf>), HfError> {
@@ -299,7 +332,7 @@ fn render_export(app: &App, request: &RenderRequest, output: Option<PathBuf>) ->
         return Err(HfError::new("invalid-output", "The export would overwrite the project's own HTML file"));
     }
     let out = render_html(&html, Some(&app.project_dir), request)?;
-    let output = output.map(|p| io.write_bytes(p, &out.bytes).map_err(denied)).transpose()?;
+    let output = output.map(|p| write_output(&io, &p, &out.bytes)).transpose()?;
     Ok((out, output))
 }
 

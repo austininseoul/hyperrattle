@@ -156,6 +156,11 @@ fn a_refused_render_leaves_the_old_file() -> TestResult {
         (&["-o", "old.mp4", "--format", "nope"], "invalid-format"),
         (&["-o", "x.avi"], "unsupported-output"),
         (&["-o", "x.html"], "invalid-format"),
+        (&["-o", "old.png", "--time", "-1"], "invalid-time"),
+        (&["-o", "old.mp4", "--start", "-1"], "invalid-range"),
+        (&["-o", "old.mp4", "--end", "-0.5"], "invalid-range"),
+        (&["-o", "old.mp4", "-f", "-5"], "invalid-fps"),
+        (&["-o", "old.mp4", "-q", "nope"], "invalid-quality"),
         (&["-o", "x.lottie", "--time", "0"], "usage_error"),
         (&["-o", "."], "invalid-output"),
     ] {
@@ -184,6 +189,71 @@ fn never_replaces_media_that_the_project_uses() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn outputs_replace_only_plain_writable_files() -> TestResult {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
+    let dir = Dir::new("outputs")?;
+    dir.ok(&["export-lottie", "p.ecproj", "-o", "in.json"])?;
+    let commands: [(&[&str], &str); 4] = [
+        (&["render", "p.ecproj"], "png"),
+        (&["export-lottie", "p.ecproj"], "json"),
+        (&["import-lottie", "in.json"], "ecproj"),
+        (&["snapshot", "p.ecproj", "--count", "1", "--contact-sheet"], "png"),
+    ];
+    for (i, (command, ext)) in commands.into_iter().enumerate() {
+        let write = |name: &str| -> Vec<String> {
+            let mut args: Vec<String> = command.iter().map(ToString::to_string).collect();
+            if command[0] != "snapshot" {
+                args.push("-o".to_string());
+            }
+            args.push(name.to_string());
+            args
+        };
+        let run = |name: &str| dir.run(&write(name).iter().map(String::as_str).collect::<Vec<_>>());
+
+        let fifo = format!("fifo{i}.{ext}");
+        assert!(Command::new("mkfifo").arg(dir.path(&fifo)).status()?.success());
+        let (code, v) = run(&fifo)?;
+        assert_eq!((code, v["error"]["code"].as_str()), (1, Some("invalid-output")), "{command:?}: {v}");
+        assert!(fs::metadata(dir.path(&fifo))?.file_type().is_fifo());
+
+        let (file, link) = (format!("file{i}.{ext}"), format!("link{i}.{ext}"));
+        fs::write(dir.path(&file), "old")?;
+        symlink(&file, dir.path(&link))?;
+        fs::set_permissions(dir.path(&file), fs::Permissions::from_mode(0o444))?;
+        let (code, v) = run(&file)?;
+        assert_eq!((code, v["error"]["code"].as_str()), (1, Some("io-error")), "{command:?}: {v}");
+        assert_eq!(fs::read(dir.path(&file))?, b"old");
+
+        fs::set_permissions(dir.path(&file), fs::Permissions::from_mode(0o600))?;
+        let (code, v) = run(&link)?;
+        assert_eq!(code, 0, "{command:?}: {v}");
+        assert!(fs::symlink_metadata(dir.path(&link))?.is_symlink());
+        assert_ne!(fs::read(dir.path(&file))?, b"old");
+        assert_eq!(fs::metadata(dir.path(&file))?.permissions().mode() & 0o777, 0o600);
+    }
+    Ok(())
+}
+
+#[test]
+fn accepts_the_names_of_the_reference_cli() -> TestResult {
+    let dir = Dir::new("reference")?;
+    for quality in ["looks", "standard", "delivery", "high", "draft", "full"] {
+        dir.ok(&["render", "p.ecproj", "-o", "q.png", "-q", quality])?;
+    }
+    for (name, format, codec) in [("a.mp4", "mp4", "h264"), ("a.mov", "mov", "prores")] {
+        let v = dir.ok(&["render", "p.ecproj", "-o", name, "--format", format, "-f", "5"])?;
+        assert_eq!((v["format"].as_str(), v["fps"].as_f64()), (Some(codec), Some(5.0)));
+    }
+    for (args, out_dir) in [(&["--frames", "2", "-o", "s"][..], "s"), (&["--at", "0, 0.5", "--output", "t", "-q", "high"], "t")] {
+        let v = dir.ok(&[&["snapshot", "p.ecproj"], args].concat())?;
+        assert_eq!((v["outDir"].as_str(), v["frames"].as_array().map(Vec::len)), (Some(out_dir), Some(2)));
+        assert_eq!(v["warnings"], Value::Array(Vec::new()));
+    }
+    dir.fails(&["snapshot", "p.ecproj", "--at", "-1, 0"], "invalid-time")
+}
+
 #[test]
 fn renders_an_html_project_directory() -> TestResult {
     let dir = Dir::new("html")?;
@@ -197,6 +267,8 @@ fn renders_an_html_project_directory() -> TestResult {
     } else {
         assert_eq!(warnings.len(), 1, "a blank render must not look like success: {v}");
     }
+    let v = dir.ok(&["snapshot", ".", "--count", "1", "--scale", "0.25"])?;
+    assert_eq!(v["warnings"].as_array().map(Vec::len), Some(usize::from(!bridge_can_patch())), "{v}");
     Ok(())
 }
 

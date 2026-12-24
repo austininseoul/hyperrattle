@@ -12,8 +12,8 @@ colors:
   muted: "#c9b59b"
 
 typography:
-  numeral: { fontFamily: "Inter", fontSize: "{{u 400}}px", fontWeight: 900, lineHeight: 1, color: "{colors.accent}" }
-  hero: { fontFamily: "Inter", fontSize: "{{u 190}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
+  numeral: { fontFamily: "Inter", fontSize: "{{u 340 340 400}}px", fontWeight: 900, lineHeight: 1, color: "{colors.accent}" }
+  hero: { fontFamily: "Inter", fontSize: "{{u 240 220 220}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
   step: { fontFamily: "Inter", fontSize: "{{u 112}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
   note: { fontFamily: "Inter", fontSize: "{{u 54}}px", fontWeight: 400, lineHeight: 1.25, color: "{colors.muted}" }
 

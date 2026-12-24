@@ -4,6 +4,7 @@
 //! through [`ProjectStore`], which writes the HTML back to disk before it reports success.
 
 use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -16,10 +17,15 @@ use rattlefx_engine::session::StudioSession;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::compare::is_saved;
+use crate::css::css_urls;
 use crate::error::HfError;
 use crate::guard::{guard_outputs, html_path, lock_project, write_output};
 
 const HISTORY_LIMIT: usize = 100;
+/// For undo and redo together; the newest step is always kept.
+const HISTORY_BYTES: usize = 256 << 20;
+const DISK_EDIT: &str = "Edit on disk";
 
 /// Engine commands that swap the whole project. Run against an HTML project they would replace
 /// `index.html` with an unrelated document.
@@ -53,6 +59,8 @@ pub fn resolve_html_path(path: &Path) -> Result<PathBuf, HfError> {
     }
 }
 
+pub const UNREAD_HTML: &str = "This build's HTML bridge does not read HTML elements; its facts about the document are placeholders";
+
 /// Whether the linked `hyperframes-bridge` edits HTML at all.
 ///
 /// The bridge is developed separately; a build that carries only its frozen API returns every
@@ -84,6 +92,37 @@ struct Snapshot {
     label: String,
     html: String,
     project: Project,
+    bytes: usize,
+}
+
+impl Snapshot {
+    fn new(label: &str, html: String, project: Project) -> Self {
+        let mut size = ByteCount(html.len());
+        // The serialized size stands in for the size in memory; it only has to grow with it.
+        let _ = serde_json::to_writer(&mut size, &project);
+        Self { label: label.to_string(), html, project, bytes: size.0 }
+    }
+}
+
+struct ByteCount(usize);
+
+impl Write for ByteCount {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The state right after an external edit, which another edit may have replaced since.
+pub struct DiskEdit {
+    pub revision: u64,
+    pub label: &'static str,
+    pub html: String,
+    pub doc: CompositionDocument,
 }
 
 pub struct ProjectStore {
@@ -95,18 +134,21 @@ pub struct ProjectStore {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     revision: u64,
+    disk_edit: Option<DiskEdit>,
 }
 
 impl ProjectStore {
     /// Opens a project directory or HTML file. Reads and later write-backs obey `io`.
     pub fn open(path: &Path, io: IoPolicy) -> Result<Self, HfError> {
-        let checked = io.check_read(path).map_err(denied)?;
-        let html_path = io.check_read(html_path(&checked)?).map_err(denied)?;
-        let html_path = fs::canonicalize(&html_path)
-            .map_err(|e| HfError::new("not-found", format!("Cannot open {}: {e}", html_path.display())))?;
+        io.check_read(path).map_err(denied)?;
+        // A confined policy looks for relative paths in its roots.
+        let named = io.read_roots().iter().map(|root| root.join(path)).find(|p| p.exists());
+        let named = html_path(&named.unwrap_or_else(|| path.to_path_buf()))?;
+        let html_path = canonical(&io.check_read(&named).map_err(denied)?)?;
         let html = read_text(&io, &html_path)?;
-        let base_dir = html_path.parent().map(Path::to_path_buf);
-        Self::build(html, Some(html_path), base_dir, io)
+        // Assets belong to the directory the user named, also if the file in it is a link.
+        let base_dir = io.check_read(project_dir(&named)?).map_err(denied)?;
+        Self::build(html, Some(html_path), Some(base_dir), io)
     }
 
     /// Opens an in-memory document; edits are not written anywhere.
@@ -123,7 +165,7 @@ impl ProjectStore {
         let (doc, project) = compile(&html, base_dir.as_deref(), &io)?;
         let mut session = StudioSession::with_io(io);
         session.project = project;
-        Ok(Self { session, html, doc, path, base_dir, undo: Vec::new(), redo: Vec::new(), revision: 1 })
+        Ok(Self { session, html, doc, path, base_dir, undo: Vec::new(), redo: Vec::new(), revision: 1, disk_edit: None })
     }
 
     pub fn html(&self) -> &str {
@@ -167,6 +209,12 @@ impl ProjectStore {
         self.redo.last().map(|s| s.label.as_str())
     }
 
+    /// The external edit that the store took in since the last call. An operation takes in at most
+    /// one, before its own change.
+    pub fn take_disk_edit(&mut self) -> Option<DiskEdit> {
+        self.disk_edit.take()
+    }
+
     /// The project's `frame.md`, if it has one.
     pub fn frame_md(&self) -> Option<String> {
         let path = self.base_dir.as_ref()?.join("frame.md");
@@ -197,12 +245,65 @@ impl ProjectStore {
     /// Replaces the whole document.
     pub fn set_html(&mut self, html: String, label: &str) -> Result<Change, HfError> {
         let _lock = self.lock()?;
-        // A document that no longer compiles, or is gone, must not block its own replacement.
-        if self.ingest_disk().is_err() && html == self.html {
-            self.write_disk(&html)?;
-            return Ok(self.unchanged(label));
+        if self.ingest_disk().is_ok() {
+            return self.replace(html, label);
         }
-        self.replace(html, label)
+        // A document that no longer compiles, or is gone, must not block its own replacement.
+        let compiled = if html == self.html { None } else { Some(self.compile(&html)?) };
+        let backup = self.back_up_disk()?;
+        if let Err(e) = self.write_disk(&html) {
+            if let Some(backup) = backup {
+                let _ = fs::remove_file(backup);
+            }
+            return Err(e);
+        }
+        let mut change = match compiled {
+            Some(compiled) => self.install(html, compiled, label),
+            None => {
+                self.revision += 1;
+                Change { changed: true, html_changed: true, ..self.unchanged(label) }
+            }
+        };
+        change.warnings.extend(backup.map(|b| {
+            format!("The file on disk was not a readable project; its old content is saved as {}", b.display())
+        }));
+        Ok(change)
+    }
+
+    /// Copies the file to a new name next to it. `None` if there is no file.
+    fn back_up_disk(&self) -> Result<Option<PathBuf>, HfError> {
+        let Some(path) = &self.path else { return Ok(None) };
+        let failed = |e: std::io::Error| {
+            HfError::new("backup-failed", format!("{} is not a readable project and cannot be backed up: {e}", path.display()))
+                .with_hint("Move the file away, then try again")
+        };
+        let source = self.session.io.check_read(path).map_err(denied)?;
+        let bytes = match fs::read(&source) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(failed(e)),
+        };
+        let mode = fs::metadata(&source).map_err(failed)?.permissions();
+        let mut number = 1;
+        loop {
+            let mut name = path.clone().into_os_string();
+            name.push(format!(".backup-{number}"));
+            let backup = self.session.io.check_write(PathBuf::from(name)).map_err(denied)?;
+            let mut file = match File::options().write(true).create_new(true).open(&backup) {
+                Ok(file) => file,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    number += 1;
+                    continue;
+                }
+                Err(e) => return Err(failed(e)),
+            };
+            let copied = file.set_permissions(mode).and_then(|()| file.write_all(&bytes)).and_then(|()| file.sync_all());
+            if let Err(e) = copied {
+                let _ = fs::remove_file(&backup);
+                return Err(failed(e));
+            }
+            return Ok(Some(backup));
+        }
     }
 
     /// Runs one engine command and writes its result back to the HTML.
@@ -227,8 +328,9 @@ impl ProjectStore {
 
     /// Runs `f` against the compiled session and writes any project change back to the HTML.
     ///
-    /// If the HTML cannot express the change, [`Change::changed`] is set without
-    /// [`Change::html_changed`] and a warning says so; the next HTML edit recompiles it away.
+    /// If the HTML cannot express all of the change, a warning says so; the next HTML edit
+    /// recompiles the rest away. The composition of the HTML always stays the active one, because
+    /// the bridge writes the active one.
     pub fn with_session<R>(
         &mut self,
         label: &str,
@@ -236,21 +338,36 @@ impl ProjectStore {
     ) -> Result<(R, Change), HfError> {
         let _lock = self.lock()?;
         self.ingest_disk()?;
-        let before = self.session.project.clone();
+        let mut before = self.session.project.clone();
+        let html_comp = before.active_comp().map(|c| c.id);
         let result = f(&mut self.session);
-        if self.session.project == before {
-            return Ok((result, self.unchanged(label)));
+        // The store has its own history; the engine's would only use memory.
+        self.session.history.clear();
+        let project = &mut self.session.project;
+        if html_comp.is_some_and(|id| project.comp_by_id(id).is_none()) {
+            *project = before;
+            return Err(HfError::new("command-refused", format!("'{label}' would delete the composition of the HTML project"))
+                .with_hint("Delete elements instead, or open another project"));
         }
-        let written = project_to_html(&self.session.project, Some(&self.html))
-            .map_err(HfError::from)
-            .and_then(|html| Ok((parse_html(&html, self.base_dir.as_deref())?, html)))
-            .and_then(|(doc, html)| {
-                if html != self.html {
-                    self.write_disk(&html)?;
-                }
-                Ok((doc, html))
-            });
-        let (doc, html) = match written {
+        let mut warnings = Vec::new();
+        if project.active_comp().map(|c| c.id) != html_comp {
+            warnings.push("The composition of the HTML project stays the active one".to_string());
+        }
+        project.active_comp_id = before.active_comp_id;
+        // Saving a copy sets the path, and a counter alone is no change either.
+        before.file_path.clone_from(&project.file_path);
+        before.next_uid = project.next_uid;
+        if *project == before {
+            return Ok((result, Change { warnings, ..self.unchanged(label) }));
+        }
+        let written = project_to_html(&self.session.project, Some(&self.html)).map_err(HfError::from).and_then(|html| {
+            let compiled = self.compile(&html)?;
+            if html != self.html {
+                self.write_disk(&html)?;
+            }
+            Ok((compiled, html))
+        });
+        let ((doc, compiled), html) = match written {
             Ok(v) => v,
             Err(e) => {
                 self.session.project = before;
@@ -258,16 +375,16 @@ impl ProjectStore {
             }
         };
         let html_changed = html != self.html;
+        if !is_saved(&self.session.project, &doc, &compiled) {
+            warnings.push(if html_changed {
+                format!("'{label}' changed the HTML, but the HTML does not hold everything in the compiled project; the rest is not saved")
+            } else {
+                format!("'{label}' changed the compiled project, but the HTML did not capture the change; it is not saved")
+            });
+        }
         let old_html = std::mem::replace(&mut self.html, html);
         self.doc = doc;
-        self.record(Snapshot { label: label.to_string(), html: old_html, project: before });
-        let warnings = if html_changed {
-            Vec::new()
-        } else {
-            vec![format!(
-                "'{label}' changed the compiled project, but the HTML did not capture the change; it is not saved"
-            )]
-        };
+        self.record(Snapshot::new(label, old_html, before));
         Ok((
             result,
             Change { label: label.to_string(), revision: self.revision, changed: true, html_changed, warnings },
@@ -301,11 +418,11 @@ impl ProjectStore {
             }
         };
         let html_changed = target.html != self.html;
-        let current = Snapshot {
-            label: target.label.clone(),
-            html: std::mem::replace(&mut self.html, target.html),
-            project: std::mem::replace(&mut self.session.project, target.project),
-        };
+        let current = Snapshot::new(
+            &target.label,
+            std::mem::replace(&mut self.html, target.html),
+            std::mem::replace(&mut self.session.project, target.project),
+        );
         self.doc = doc;
         if back { self.redo.push(current) } else { self.undo.push(current) }
         self.revision += 1;
@@ -330,7 +447,11 @@ impl ProjectStore {
         if disk == self.html {
             return Ok(None);
         }
-        self.adopt(disk, "Edit on disk").map(Some)
+        let compiled = self.compile(&disk)?;
+        let change = self.install(disk, compiled, DISK_EDIT);
+        self.disk_edit =
+            Some(DiskEdit { revision: self.revision, label: DISK_EDIT, html: self.html.clone(), doc: self.doc.clone() });
+        Ok(Some(change))
     }
 
     fn replace(&mut self, html: String, label: &str) -> Result<Change, HfError> {
@@ -338,23 +459,22 @@ impl ProjectStore {
             return Ok(self.unchanged(label));
         }
         // Compile first: a document the bridge rejects must never reach the disk.
-        let compiled = compile(&html, self.base_dir.as_deref(), &self.session.io)?;
+        let compiled = self.compile(&html)?;
         self.write_disk(&html)?;
         Ok(self.install(html, compiled, label))
     }
 
-    fn adopt(&mut self, html: String, label: &str) -> Result<Change, HfError> {
-        let compiled = compile(&html, self.base_dir.as_deref(), &self.session.io)?;
-        Ok(self.install(html, compiled, label))
+    fn compile(&self, html: &str) -> Result<(CompositionDocument, Project), HfError> {
+        compile(html, self.base_dir.as_deref(), &self.session.io)
     }
 
     fn install(&mut self, html: String, compiled: (CompositionDocument, Project), label: &str) -> Change {
         let (doc, project) = compiled;
-        let before = Snapshot {
-            label: label.to_string(),
-            html: std::mem::replace(&mut self.html, html),
-            project: std::mem::replace(&mut self.session.project, project),
-        };
+        let before = Snapshot::new(
+            label,
+            std::mem::replace(&mut self.html, html),
+            std::mem::replace(&mut self.session.project, project),
+        );
         self.doc = doc;
         // The old selection names layers of the replaced project.
         self.session.selected_layers.clear();
@@ -370,11 +490,12 @@ impl ProjectStore {
     }
 
     fn record(&mut self, before: Snapshot) {
-        if self.undo.len() == HISTORY_LIMIT {
-            self.undo.remove(0);
-        }
         self.undo.push(before);
         self.redo.clear();
+        let mut bytes: usize = self.undo.iter().map(|s| s.bytes).sum();
+        while self.undo.len() > 1 && (self.undo.len() > HISTORY_LIMIT || bytes > HISTORY_BYTES) {
+            bytes -= self.undo.remove(0).bytes;
+        }
         self.revision += 1;
     }
 
@@ -422,7 +543,7 @@ pub fn check_assets(doc: &CompositionDocument, base: Option<&Path>, io: &IoPolic
     let Some(base) = base.filter(|_| io.is_confined()) else { return Ok(()) };
     for e in &doc.elements {
         let styles = e.style.css_raw.values().chain(&e.style.background).flat_map(|css| css_urls(css));
-        for reference in e.src.as_deref().into_iter().chain(styles) {
+        for reference in e.src.clone().into_iter().chain(styles) {
             let path = reference.trim();
             let lower = path.to_ascii_lowercase();
             if lower.is_empty() || ["http:", "https:", "data:", "blob:", "#"].iter().any(|s| lower.starts_with(s)) {
@@ -440,8 +561,13 @@ pub fn check_assets(doc: &CompositionDocument, base: Option<&Path>, io: &IoPolic
     Ok(())
 }
 
-fn css_urls(css: &str) -> impl Iterator<Item = &str> {
-    css.split("url(").skip(1).filter_map(|rest| rest.split(')').next()).map(|u| u.trim().trim_matches(['"', '\'']))
+/// The canonical directory that holds `file`; a link at `file` itself is not followed.
+pub(crate) fn project_dir(file: &Path) -> Result<PathBuf, HfError> {
+    canonical(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))
+}
+
+pub(crate) fn canonical(path: &Path) -> Result<PathBuf, HfError> {
+    fs::canonicalize(path).map_err(|e| HfError::new("not-found", format!("Cannot open {}: {e}", path.display())))
 }
 
 fn read_text(io: &IoPolicy, path: &Path) -> Result<String, HfError> {

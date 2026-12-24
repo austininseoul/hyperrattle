@@ -19,12 +19,17 @@ use serde::Serialize;
 
 use crate::error::HfError;
 use crate::store::bridge_can_patch;
+use crate::webm;
 
 /// Used when the system does not report its available memory.
 const DEFAULT_FRAME_BUDGET: u64 = 8 << 30;
 
+/// One frame a minute and less is allowed; far below that the MP4 durations overflow.
+const MIN_FPS: f64 = 0.01;
+const MAX_FPS: f64 = 240.0;
+
 /// Callers that render frames without [`render_html`] must pass this on when the bridge is a stub.
-pub const NO_ELEMENTS: &str = "This build's HTML bridge does not read HTML elements; the output shows an empty composition";
+pub const NO_ELEMENTS: &str = "This build's HTML bridge does not read HTML elements; they are missing from the output";
 
 #[derive(Clone, Debug)]
 pub struct RenderRequest {
@@ -100,6 +105,12 @@ pub fn extension(format: ExportFormat) -> &'static str {
         ExportFormat::Ecproj => "ecproj",
         ExportFormat::Html => "html",
     }
+}
+
+/// Whether files of the format may have this lower-case extension.
+pub fn extension_fits(format: ExportFormat, ext: &str) -> bool {
+    ext == extension(format)
+        || matches!((format, ext), (ExportFormat::Jpeg, "jpeg") | (ExportFormat::Lottie, "json") | (ExportFormat::Html, "htm"))
 }
 
 /// The name users give the format, for example with `--format`.
@@ -213,7 +224,16 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
             let times = if is_still(req.format) {
                 vec![still_time(req, duration)?]
             } else {
-                let fps = positive_fps(req.fps.unwrap_or(comp_fps))?;
+                let mut fps = check_fps(req.fps.unwrap_or(comp_fps))?;
+                if req.format == ExportFormat::Gif {
+                    let wanted = fps;
+                    fps = gif_fps(wanted);
+                    if (fps - wanted).abs() > 1e-9 {
+                        out.warnings.push(format!(
+                            "GIF cannot hold {wanted} fps; the file has {fps:.3} fps, the nearest rate that plays correctly"
+                        ));
+                    }
+                }
                 out.fps = fps;
                 frame_times(req, duration, fps)?
             };
@@ -224,6 +244,8 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
             let images = render_times(project, comp_id, &times, &req.options, req.cancel.as_deref())?;
             out.timings.render_ms = ms_since(render_started);
 
+            // Encoding a long video takes seconds and cannot be interrupted.
+            check_cancel(req.cancel.as_deref())?;
             let encode_started = Instant::now();
             out.bytes = encode(req.format, &images, out.fps)?;
             out.timings.encode_ms = ms_since(encode_started);
@@ -241,19 +263,28 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
 }
 
 /// Renders the active composition at each time.
-pub fn render_frames(project: &Project, times: &[f64], options: &RenderOptions) -> Result<Vec<ImageF32>, HfError> {
+pub fn render_frames(
+    project: &Project,
+    times: &[f64],
+    options: &RenderOptions,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<ImageF32>, HfError> {
     let comp = project.active_comp().ok_or_else(|| HfError::new("no-comp", "The project has no active composition"))?;
     for &t in times {
         check_time(t, comp.duration)?;
     }
     let scale = f64::from(options.resolution_scale);
     check_memory(times.len(), f64::from(comp.width) * scale, f64::from(comp.height) * scale)?;
-    render_times(project, comp.id, times, options, None)
+    render_times(project, comp.id, times, options, cancel)
 }
 
 /// Tiles frames into one PNG, each labelled with its time.
 pub fn contact_sheet(images: &[ImageF32], times: &[f64], max_side: u32) -> Result<(Vec<u8>, u32, u32), HfError> {
-    let labels: Vec<String> = times.iter().map(|t| format!("{t:.2}s")).collect();
+    let label = |digits: usize| times.iter().map(|t| format!("{t:.digits$}s")).collect::<Vec<_>>();
+    let mut labels = label(2);
+    if labels.windows(2).any(|pair| pair[0] == pair[1]) {
+        labels = label(3);
+    }
     let (sheet, ..) = build_contact_sheet(images, None, Some(&labels), max_side).map_err(encode_err)?;
     let png = encode_png(&sheet).map_err(encode_err)?;
     Ok((png, sheet.width, sheet.height))
@@ -276,12 +307,17 @@ fn render_times(
     times
         .iter()
         .map(|&t| {
-            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                return Err(HfError::new("cancelled", "The render was cancelled"));
-            }
+            check_cancel(cancel)?;
             session.render_frame_at(comp_id, t, options).map(|f| f.color).map_err(|e| HfError::new("render-error", e))
         })
         .collect()
+}
+
+fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), HfError> {
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err(HfError::new("cancelled", "The render was cancelled"));
+    }
+    Ok(())
 }
 
 fn encode(format: ExportFormat, images: &[ImageF32], fps: f64) -> Result<Vec<u8>, HfError> {
@@ -294,7 +330,8 @@ fn encode(format: ExportFormat, images: &[ImageF32], fps: f64) -> Result<Vec<u8>
         ExportFormat::Mp4Hevc => encode_mp4_hevc(images, None, fps),
         ExportFormat::Mp4Av1 => encode_mp4_av1(images, None, fps),
         ExportFormat::MovProRes => encode_mov_prores(images, None, fps, false),
-        ExportFormat::WebmVp9 => encode_webm(images, None, fps, WebmVideoCodec::Vp9),
+        ExportFormat::WebmVp9 => encode_webm(images, None, fps, WebmVideoCodec::Vp9)
+            .and_then(|file| webm::retime(&file, fps).ok_or_else(|| "The WebM file has an unexpected layout".to_string())),
         ExportFormat::Gif => encode_gif(images, &GifOptions { fps, ..GifOptions::default() }),
         ExportFormat::Lottie | ExportFormat::Ecproj | ExportFormat::Html => {
             Err(format!("{format:?} has no frames to encode"))
@@ -321,12 +358,19 @@ fn still_time(req: &RenderRequest, duration: f64) -> Result<f64, HfError> {
     Ok(t)
 }
 
-fn positive_fps(fps: f64) -> Result<f64, HfError> {
-    if fps.is_finite() && fps > 0.0 && fps <= 240.0 {
+fn check_fps(fps: f64) -> Result<f64, HfError> {
+    if (MIN_FPS..=MAX_FPS).contains(&fps) {
         Ok(fps)
     } else {
-        Err(HfError::new("invalid-fps", format!("Frame rate must be above 0 and at most 240, got {fps}")))
+        Err(HfError::new("invalid-fps", format!("Frame rate must be from {MIN_FPS} to {MAX_FPS}, got {fps}")))
     }
+}
+
+/// A GIF frame lasts whole centiseconds, and browsers slow down frames of one centisecond.
+fn gif_fps(fps: f64) -> f64 {
+    let shorter = (100.0 / fps).floor().max(2.0);
+    let (faster, slower) = (100.0 / shorter, 100.0 / (shorter + 1.0));
+    if (faster - fps).abs() <= (fps - slower).abs() { faster } else { slower }
 }
 
 fn frame_times(req: &RenderRequest, duration: f64, fps: f64) -> Result<Vec<f64>, HfError> {
@@ -342,8 +386,11 @@ fn frame_times(req: &RenderRequest, duration: f64, fps: f64) -> Result<Vec<f64>,
             format!("Range {start} to {end} s must be increasing and inside the composition (0 to {duration} s)"),
         ));
     }
+    let frames = (end - start) * fps;
+    // The rate of a GIF is not the project's, so the nearest count comes closest to the duration.
     // The epsilon keeps 0.1 s at 30 fps at 3 frames despite 3.0000000000000004.
-    let count = (((end - start) * fps - 1e-6).ceil() as usize).max(1);
+    let count = if req.format == ExportFormat::Gif { frames.round() } else { (frames - 1e-6).ceil() };
+    let count = (count as usize).max(1);
     Ok((0..count).map(|i| start + i as f64 / fps).collect())
 }
 
@@ -374,4 +421,27 @@ fn encode_err(message: String) -> HfError {
 
 fn ms_since(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_rates_stay_in_what_the_formats_hold() -> Result<(), HfError> {
+        for (wanted, held) in [(30.0, 100.0 / 3.0), (60.0, 50.0), (240.0, 50.0), (23.976, 25.0), (10.0, 10.0), (40.0, 100.0 / 3.0)] {
+            assert_eq!(gif_fps(wanted), held, "{wanted}");
+        }
+        let request = RenderRequest::new(ExportFormat::Gif);
+        for wanted in [30.0, 23.976, 60.0, 7.0, 0.5] {
+            let fps = gif_fps(wanted);
+            let played = frame_times(&request, 10.0, fps)?.len() as f64 / fps;
+            assert!((played - 10.0).abs() <= 0.5 / fps + 1e-9, "{wanted}: {played} s");
+        }
+        assert!(check_fps(1.0 / 60.0).is_ok());
+        for bad in [0.0, 1e-9, -1.0, 241.0, f64::NAN] {
+            assert_eq!(check_fps(bad).map_err(|e| e.code), Err("invalid-fps".to_string()), "{bad}");
+        }
+        Ok(())
+    }
 }

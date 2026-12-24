@@ -65,6 +65,8 @@ Each `exec` opens the project again. Give `layer` in each command. Read `htmlCha
 | `camera.setAperture` | `layer`, `aperture` |
 | `light.settings` | `layer`, `kind`, `intensity`, `color`, `castsShadows`, `shadowDarkness`, `shadowDiffusion` |
 | `light.setConeAngle` | `layer`, `angle` in degrees |
+| `light.setConeFeather` | `layer`, `feather` in percent |
+| `prop.set` | `layer`, `path`, `value`. For example, `Transform.Position` with `[960,560,0]`, `Transform.X Rotation` with `90`, or `Material Options.Casts Shadows` with `1` |
 
 ## Coordinates
 
@@ -76,7 +78,7 @@ Each `exec` opens the project again. Give `layer` in each command. Read `htmlCha
 
 The z sign is opposite. If the depth order is wrong in a snapshot, change the sign.
 
-The `document` JSON of the studio API shows the parsed fields of each element: `is_3d`, `pos_z`, `rot_xyz` (degrees, x, y, z), `casts_shadows` and `accepts_shadows`. Use these fields to verify the result. You cannot write them. No patch operation sets them.
+The `document` JSON of the studio API shows the parsed fields of each element: `is_3d`, `pos_z`, `rot_xyz` (degrees, x, y, z), `casts_shadows` and `accepts_shadows`. Use these fields to verify the result. No patch operation sets them. Use `layer.toggle3d` and `prop.set` to set the related layer properties.
 
 ## Camera
 
@@ -110,11 +112,26 @@ Use this set. It comes from the 3D showcase of the engine, at 1920×1080:
 | Camera | zoom 1550, approximately 1150 px in front of the cards |
 | Floor | A large layer, rotated 90 degrees on x, below the cards |
 
-A shadow needs three conditions:
+A shadow needs four conditions:
 
-1. The light casts shadows. The default is off.
-2. The card casts shadows. The default is off.
-3. Another 3D layer, such as a floor or a wall, accepts shadows. The default is on.
+1. The card and the floor are 3D layers. Use `layer.toggle3d`.
+2. The light casts shadows. The default is off. Set `castsShadows` in `layer.newLight` or `light.settings`.
+3. The card casts shadows. The default is off. Use `prop.set`, because the `light.*` commands do not accept a card.
+4. Another 3D layer, such as a floor or a wall, accepts shadows. The default is on.
+
+This example puts light and a shadow in a 1920×1080 `.ecproj` project that has the 3D layers `Card` and `Floor`:
+
+```bash
+hyperframes exec scene.ecproj layer.newLight --params '{"name":"Key","kind":"Spot","intensity":145,"castsShadows":true}' --json
+hyperframes exec scene.ecproj prop.set --params '{"layer":"Key","path":"Transform.Position","value":[500,-100,-700]}' --json
+hyperframes exec scene.ecproj light.setConeAngle --params '{"layer":"Key","angle":82}' --json
+hyperframes exec scene.ecproj light.setConeFeather --params '{"layer":"Key","feather":45}' --json
+hyperframes exec scene.ecproj light.settings --params '{"layer":"Key","shadowDarkness":82,"shadowDiffusion":16}' --json
+hyperframes exec scene.ecproj prop.set --params '{"layer":"Card","path":"Material Options.Casts Shadows","value":1}' --json
+hyperframes exec scene.ecproj layer.newLight --params '{"name":"Fill","kind":"Ambient","intensity":34}' --json
+```
+
+In the scene for these values, the card is at `[960,560,0]`. The floor is at `[960,760,0]`, with an X rotation of 90. The camera is at `[960,300,-1300]`, with a zoom of 1550. The shadow falls on the floor behind the card and to its right. Keep the camera above the floor. If not, the shadow is not visible. The spot light makes only a part of the floor bright. The ambient light shows the remainder.
 
 If the frame is dark, increase the ambient intensity first. If the shadow has a hard edge, increase the diffusion.
 

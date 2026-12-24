@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use hyperframes_bridge::{CompositionDocument, DiagnosticSeverity, parse_html};
-use hyperframes_server::{HfError, inspect, lint, store};
+use hyperframes_server::{HfError, guard, inspect, lint};
 use serde_json::{Value, json};
 
 use crate::cli::PathArg;
@@ -10,7 +10,7 @@ use crate::output::{CmdResult, Report};
 
 /// The HTML file, its text and the directory its assets are relative to.
 fn read(path: &Path) -> Result<(PathBuf, String, PathBuf), HfError> {
-    let file = store::resolve_html_path(path)?;
+    let file = guard::html_path(path)?;
     let html = std::fs::read_to_string(&file)
         .map_err(|e| HfError::new("io-error", format!("Cannot read {}: {e}", file.display())))?;
     let base = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();

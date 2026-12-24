@@ -6,6 +6,9 @@
     <title>Winter bike trips</title>
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-Regular.ttf"); font-weight: 100 400; }
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-Medium.ttf"); font-weight: 500; }
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-SemiBold.ttf"); font-weight: 600 900; }
       :root { --ground: #f7f8f5; --ink: #14231d; --accent: #0a7d55; --bar: #b9c6bd; --muted: #55645c; }
       * { margin: 0; padding: 0; box-sizing: border-box; }
       html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); }
@@ -13,33 +16,35 @@
       .clip { position: absolute; }
       .display { font-weight: 900; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; }
       #ground { left: 0; top: 0; width: {{width}}px; height: {{height}}px; background: var(--ground); z-index: 0; }
-      #ask-a { left: {{x 192}}px; top: {{y 360}}px; width: {{w 1536}}px; font-size: {{u 168}}px; z-index: 2; }
-      #ask-b { left: {{x 192}}px; top: {{y 540}}px; width: {{w 1536}}px; font-size: {{u 168}}px; z-index: 2; }
-      #ask-c { left: {{x 192}}px; top: {{y 760}}px; width: {{w 1400}}px; font-size: {{u 48}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
-      #chart-title { left: {{x 192}}px; top: {{y 130}}px; width: {{w 1536}}px; font-size: {{u 72}}px; z-index: 2; }
-      #chart-unit { left: {{x 192}}px; top: {{y 222}}px; width: {{w 1200}}px; font-size: {{u 34}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
-      #baseline { left: {{x 192}}px; top: {{y 850}}px; width: {{w 1536}}px; height: {{u 4}}px; background: var(--ink); z-index: 3; }
-      #bar-2020 { left: {{x 192}}px; top: {{y 680}}px; width: {{w 216}}px; height: {{h 170}}px; background: var(--bar); z-index: 2; }
-      #value-2020 { left: {{x 192}}px; top: {{y 608}}px; width: {{w 216}}px; font-size: {{u 60}}px; text-align: center; z-index: 2; }
-      #year-2020 { left: {{x 192}}px; top: {{y 876}}px; width: {{w 216}}px; font-size: {{u 34}}px; text-align: center; font-weight: 700; line-height: 1.2; z-index: 2; }
-      #bar-2021 { left: {{x 456}}px; top: {{y 625}}px; width: {{w 216}}px; height: {{h 225}}px; background: var(--bar); z-index: 2; }
-      #value-2021 { left: {{x 456}}px; top: {{y 553}}px; width: {{w 216}}px; font-size: {{u 60}}px; text-align: center; z-index: 2; }
-      #year-2021 { left: {{x 456}}px; top: {{y 876}}px; width: {{w 216}}px; font-size: {{u 34}}px; text-align: center; font-weight: 700; line-height: 1.2; z-index: 2; }
-      #bar-2022 { left: {{x 720}}px; top: {{y 560}}px; width: {{w 216}}px; height: {{h 290}}px; background: var(--bar); z-index: 2; }
-      #value-2022 { left: {{x 720}}px; top: {{y 488}}px; width: {{w 216}}px; font-size: {{u 60}}px; text-align: center; z-index: 2; }
-      #year-2022 { left: {{x 720}}px; top: {{y 876}}px; width: {{w 216}}px; font-size: {{u 34}}px; text-align: center; font-weight: 700; line-height: 1.2; z-index: 2; }
-      #bar-2023 { left: {{x 984}}px; top: {{y 535}}px; width: {{w 216}}px; height: {{h 315}}px; background: var(--bar); z-index: 2; }
-      #value-2023 { left: {{x 984}}px; top: {{y 463}}px; width: {{w 216}}px; font-size: {{u 60}}px; text-align: center; z-index: 2; }
-      #year-2023 { left: {{x 984}}px; top: {{y 876}}px; width: {{w 216}}px; font-size: {{u 34}}px; text-align: center; font-weight: 700; line-height: 1.2; z-index: 2; }
-      #bar-2024 { left: {{x 1248}}px; top: {{y 455}}px; width: {{w 216}}px; height: {{h 395}}px; background: var(--bar); z-index: 2; }
-      #value-2024 { left: {{x 1248}}px; top: {{y 383}}px; width: {{w 216}}px; font-size: {{u 60}}px; text-align: center; z-index: 2; }
-      #year-2024 { left: {{x 1248}}px; top: {{y 876}}px; width: {{w 216}}px; font-size: {{u 34}}px; text-align: center; font-weight: 700; line-height: 1.2; z-index: 2; }
-      #bar-2025 { left: {{x 1512}}px; top: {{y 330}}px; width: {{w 216}}px; height: {{h 520}}px; background: var(--accent); z-index: 2; }
-      #value-2025 { left: {{x 1512}}px; top: {{y 258}}px; width: {{w 216}}px; font-size: {{u 68}}px; text-align: center; color: var(--accent); z-index: 2; }
-      #year-2025 { left: {{x 1512}}px; top: {{y 876}}px; width: {{w 216}}px; font-size: {{u 34}}px; text-align: center; font-weight: 700; line-height: 1.2; z-index: 2; }
-      #sum-number { left: {{x 192}}px; top: {{y 270}}px; width: {{w 1536}}px; font-size: {{u 380}}px; color: var(--accent); z-index: 2; }
-      #sum-a { left: {{x 204}}px; top: {{y 690}}px; width: {{w 1500}}px; font-size: {{u 84}}px; z-index: 2; }
-      #sum-b { left: {{x 204}}px; top: {{y 800}}px; width: {{w 1500}}px; font-size: {{u 46}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
+      #ask-a { left: {{x 192 108 108}}px; top: {{y 300 270 660}}px; width: {{w 1536 864 864}}px; font-size: {{u 190 172 172}}px; z-index: 2; }
+      #ask-b { left: {{x 192 108 108}}px; top: {{y 300+194 270+176 660+176}}px; width: {{w 1536 864 864}}px; font-size: {{u 190 172 172}}px; z-index: 2; }
+      #ask-c { left: {{x 192 108 108}}px; top: {{y 300+434 270+404 660+404}}px; width: {{w 1400 760 760}}px; font-size: {{u 52 52 56}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
+      #chart-title { left: {{x 192 108 108}}px; top: {{y 110 108 240}}px; width: {{w 1536 864 864}}px; font-size: {{u 88 92 92}}px; white-space: normal; z-index: 2; }
+      #chart-unit { left: {{x 192 108 108}}px; top: {{y 110+116 108+204 240+204}}px; width: {{w 1200 864 864}}px; font-size: {{u 44}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
+      #baseline { left: {{x 192 108 108}}px; top: {{y 850 900 1480}}px; width: {{w 1536 864 864}}px; height: {{u 4}}px; background: var(--ink); z-index: 3; }
+      #bar-2020 { left: {{x 192 108 108}}px; top: {{y 680 772.5 1208}}px; width: {{w 216 124 124}}px; height: {{h 170 127.5 272}}px; background: var(--bar); z-index: 2; }
+      #bar-2021 { left: {{x 456 256 256}}px; top: {{y 625 731.25 1120}}px; width: {{w 216 124 124}}px; height: {{h 225 168.75 360}}px; background: var(--bar); z-index: 2; }
+      #bar-2022 { left: {{x 720 404 404}}px; top: {{y 560 682.5 1016}}px; width: {{w 216 124 124}}px; height: {{h 290 217.5 464}}px; background: var(--bar); z-index: 2; }
+      #bar-2023 { left: {{x 984 552 552}}px; top: {{y 535 663.75 976}}px; width: {{w 216 124 124}}px; height: {{h 315 236.25 504}}px; background: var(--bar); z-index: 2; }
+      #bar-2024 { left: {{x 1248 700 700}}px; top: {{y 455 603.75 848}}px; width: {{w 216 124 124}}px; height: {{h 395 296.25 632}}px; background: var(--bar); z-index: 2; }
+      #bar-2025 { left: {{x 1512 848 848}}px; top: {{y 330 510 648}}px; width: {{w 216 124 124}}px; height: {{h 520 390 832}}px; background: var(--accent); z-index: 2; }
+      #value-2020, #value-2021, #value-2022, #value-2023, #value-2024, #value-2025 { width: {{w 216 124 124}}px; font-size: {{u 68 64 68}}px; text-align: center; z-index: 2; }
+      #value-2020 { left: {{x 192 108 108}}px; top: {{y 680-80 772.5-72 1208-80}}px; }
+      #value-2021 { left: {{x 456 256 256}}px; top: {{y 625-80 731.25-72 1120-80}}px; }
+      #value-2022 { left: {{x 720 404 404}}px; top: {{y 560-80 682.5-72 1016-80}}px; }
+      #value-2023 { left: {{x 984 552 552}}px; top: {{y 535-80 663.75-72 976-80}}px; }
+      #value-2024 { left: {{x 1248 700 700}}px; top: {{y 455-80 603.75-72 848-80}}px; }
+      #value-2025 { left: {{x 1512 848 848}}px; top: {{y 330-80 510-72 648-80}}px; color: var(--accent); }
+      #year-2020, #year-2021, #year-2022, #year-2023, #year-2024, #year-2025 { top: {{y 850+24 900+20 1480+24}}px; width: {{w 216 124 124}}px; font-size: {{u 44}}px; text-align: center; font-weight: 700; line-height: 1.2; z-index: 2; }
+      #year-2020 { left: {{x 192 108 108}}px; }
+      #year-2021 { left: {{x 456 256 256}}px; }
+      #year-2022 { left: {{x 720 404 404}}px; }
+      #year-2023 { left: {{x 984 552 552}}px; }
+      #year-2024 { left: {{x 1248 700 700}}px; }
+      #year-2025 { left: {{x 1512 848 848}}px; }
+      #sum-number { left: {{x 192 108 108}}px; top: {{y 210 200 580}}px; width: {{w 1536 864 864}}px; font-size: {{u 400 360 360}}px; color: var(--accent); z-index: 2; }
+      #sum-a { left: {{x 204 108 108}}px; top: {{y 210+430 200+390 580+390}}px; width: {{w 1500 864 864}}px; font-size: {{u 110 82 82}}px; z-index: 2; }
+      #sum-b { left: {{x 204 108 108}}px; top: {{y 210+568 200+498 580+498}}px; width: {{w 1500 864 864}}px; font-size: {{u 50}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
     </style>
   </head>
   <body>
@@ -51,7 +56,7 @@
       <h1 id="ask-b" class="clip display" data-start="{{t 0}}" data-duration="{{len 0 2.4}}" data-track-index="2">in winter?</h1>
       <p id="ask-c" class="clip" data-start="{{t 0}}" data-duration="{{len 0 2.4}}" data-track-index="3">City bike trips in January, 2020 to 2025</p>
 
-      <!-- Chart: 5 px per thousand trips, so a bar of 104 is 520 px high -->
+      <!-- Chart: {{h 5 3.75 8}} px per thousand trips, so a bar of 104 is {{h 520 390 832}} px high -->
       <h2 id="chart-title" class="clip display" data-start="{{t 2.4}}" data-duration="{{len 2.4 7.5}}" data-track-index="1">Winter trips tripled in five years</h2>
       <p id="chart-unit" class="clip" data-start="{{t 2.4}}" data-duration="{{len 2.4 7.5}}" data-track-index="2">Thousand trips in January. Sample data.</p>
       <div id="baseline" class="clip" data-start="{{t 2.4}}" data-duration="{{len 2.4 7.5}}" data-track-index="3"></div>

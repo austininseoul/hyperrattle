@@ -471,3 +471,147 @@ fn static_files_stay_inside_their_roots() -> Res {
     }
     Ok(())
 }
+
+#[test]
+fn each_revision_carries_its_own_origin() -> Res {
+    let studio = Studio::start(false)?;
+    let (mut client, _) = studio.connect()?;
+    for i in 0..10u64 {
+        let (disk, api) = (page(&format!("disk {i}")), page(&format!("api {i}")));
+        replace_file(&studio.html_path(), &disk)?;
+        studio.post("/api/html", &json!({ "html": api }))?;
+        for (offset, origin, html) in [(2, "disk", disk), (3, "api", api)] {
+            let event = client.wait("html")?;
+            assert_eq!((&event["revision"], &event["origin"], &event["html"]), (&json!(2 * i + offset), &json!(origin), &json!(html)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn own_requests_are_answered_during_a_burst() -> Res {
+    let studio = Studio::start(false)?;
+    let (mut client, _) = studio.connect()?;
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let filler = "x".repeat(50_000);
+    thread::scope(|scope| -> Res {
+        for writer in 0..3 {
+            let (studio, done, filler) = (&studio, &done, &filler);
+            scope.spawn(move || {
+                let mut i = 0;
+                while !done.load(Ordering::Relaxed) {
+                    let _ = studio.post("/api/html", &json!({ "html": page(&format!("{writer} {i} {filler}")) }));
+                    i += 1;
+                }
+            });
+        }
+        let mut talk = || -> Res {
+            let mut seen = 0;
+            for (request, reply) in [("ping", "pong"), ("undo", "ack"), ("frame", "frame")] {
+                client.send(&json!({ "type": request, "scale": 0.1 }))?;
+                let started = Instant::now();
+                loop {
+                    thread::sleep(Duration::from_millis(5));
+                    let message = client.next()?;
+                    assert!(started.elapsed() < Duration::from_secs(8), "no {reply}");
+                    let revision = message["revision"].as_u64().unwrap_or(seen);
+                    if message["type"] == "html" {
+                        assert!(revision > seen, "{revision} after {seen}");
+                        seen = revision;
+                    } else if message["type"] == reply {
+                        assert!(revision <= seen.max(1), "{reply} {revision} came before its change; at {seen}");
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        };
+        let result = talk();
+        done.store(true, Ordering::Relaxed);
+        result
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replacement_with_the_same_time_and_size_is_seen() -> Res {
+    let studio = Studio::start(false)?;
+    let (mut client, _) = studio.connect()?;
+    thread::sleep(Duration::from_millis(500));
+    let next = studio.dir.0.join("project/next");
+    fs::write(&next, page("two"))?;
+    fs::File::options().write(true).open(&next)?.set_modified(fs::metadata(studio.html_path())?.modified()?)?;
+    fs::rename(next, studio.html_path())?;
+    assert_eq!(client.next()?["html"], page("two"));
+    Ok(())
+}
+
+#[test]
+fn health_answers_while_an_edit_waits() -> Res {
+    let studio = Studio::start(false)?;
+    let lock = hyperframes_server::guard::lock_project(&studio.html_path())?;
+    thread::scope(|scope| -> Res {
+        let edit = scope.spawn(|| studio.post("/api/html", &json!({ "html": page("two") })).map(|r| r.status).map_err(|e| e.to_string()));
+        thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        let status = studio.get("/api/health").map(|r| r.status);
+        let elapsed = started.elapsed();
+        drop(lock);
+        assert_eq!(status?, 200);
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        assert_eq!(edit.join().map_err(|_| "edit thread failed")??, 200);
+        Ok(())
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_assets_and_project_files() -> Res {
+    use std::os::unix::fs::symlink;
+    let studio = Studio::start(false)?;
+    fs::rename(studio.assets(), studio.dir.0.join("project/media"))?;
+    fs::write(studio.dir.0.join("project/media/a.txt"), "A")?;
+    symlink("media", studio.assets())?;
+    assert_eq!(studio.get("/assets/a.txt")?.body, b"A");
+    fs::remove_file(studio.assets())?;
+    symlink(&studio.dir.0, studio.assets())?;
+    studio.get("/assets/secret.txt")?.refused(404, "not-found")?;
+
+    let linked = studio.dir.0.join("linked");
+    fs::create_dir(&linked)?;
+    symlink(studio.html_path(), linked.join("index.html"))?;
+    let bind = |project: PathBuf| -> Res<Option<String>> {
+        let config = ServeConfig { project, host: IpAddr::V4(Ipv4Addr::LOCALHOST), port: 0, studio_dir: None };
+        Ok(tokio::runtime::Runtime::new()?.block_on(Server::bind(config)).err().map(|e| e.code))
+    };
+    assert_eq!(bind(linked.clone())?.as_deref(), Some("access-denied"));
+    fs::remove_file(linked.join("index.html"))?;
+    fs::create_dir(linked.join("pages"))?;
+    fs::write(linked.join("pages/main.html"), page("inside"))?;
+    symlink("pages/main.html", linked.join("index.html"))?;
+    assert_eq!(bind(linked)?, None);
+    Ok(())
+}
+
+#[test]
+fn a_stub_bridge_is_named_in_every_answer() -> Res {
+    let studio = Studio::start(false)?;
+    let stub = !bridge_can_patch();
+    let (mut client, _) = studio.connect()?;
+    client.send(&json!({ "type": "frame", "scale": 0.1 }))?;
+    let warned = |list: &Value| list.as_array().map(|w| !w.is_empty());
+    assert_eq!(warned(&client.wait("frame")?["warnings"]), Some(stub));
+    assert_eq!(studio.get("/api/frame?scale=0.1")?.head.contains("x-warning: "), stub);
+    let still = studio.post("/api/export", &json!({ "format": "png", "scale": 0.1 }))?;
+    assert_eq!(still.head.contains("x-warning: "), stub);
+    let project = studio.get("/api/project")?.json()?;
+    assert_eq!((warned(&project["info"]["warnings"]), warned(&project["timeline"]["warnings"])), (Some(stub), Some(stub)));
+    let lint = studio.get("/api/lint")?.json()?;
+    assert_eq!(lint["findings"].to_string().contains("bridge-unavailable"), stub);
+    let lottie = studio.post("/api/export", &json!({ "format": "lottie" }))?;
+    if stub {
+        return lottie.refused(501, "bridge-unavailable");
+    }
+    assert_eq!(lottie.status, 200);
+    Ok(())
+}

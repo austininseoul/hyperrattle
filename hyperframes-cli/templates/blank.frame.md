@@ -11,7 +11,7 @@ colors:
   accent: "#1f4bd8"
 
 typography:
-  display: { fontFamily: "Inter", fontSize: "{{u 136}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
+  display: { fontFamily: "Inter", fontSize: "{{u 160 116 116}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
 
 spacing:
   title-safe: "10% of the frame on every side"

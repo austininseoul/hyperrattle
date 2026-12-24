@@ -72,13 +72,16 @@ pub fn guard_outputs(io: &IoPolicy, project: &Path, params: &Value) -> Result<()
     for value in nested {
         guard_outputs(io, project, value)?;
     }
-    let hit = OUTPUT_PARAMS.iter().filter_map(|k| params.get(*k)?.as_str()).any(|p| {
-        // A denied path is reported by the write itself.
-        io.check_write(p).is_ok_and(|p| fs::canonicalize(&p).unwrap_or(p) == project)
-    });
-    if hit {
-        return Err(HfError::new("output-is-project", format!("{} is the open project", project.display()))
-            .with_hint("Edits are saved to it automatically; choose another path for other output"));
+    // A denied path is reported by the write itself.
+    for path in OUTPUT_PARAMS.iter().filter_map(|k| io.check_write(params.get(*k)?.as_str()?).ok()) {
+        if fs::canonicalize(&path).is_ok_and(|p| p == project) {
+            return Err(HfError::new("output-is-project", format!("{} is the open project", project.display()))
+                .with_hint("Edits are saved to it automatically; choose another path for other output"));
+        }
+        // The engine would replace a device or pipe with a regular file. A directory may be an input.
+        if fs::metadata(&path).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
+            return Err(not_a_file(&path, "not a regular file"));
+        }
     }
     Ok(())
 }
@@ -89,13 +92,16 @@ pub fn guard_outputs(io: &IoPolicy, project: &Path, params: &Value) -> Result<()
 /// regular file, ignore a read-only bit and reset the file mode.
 pub fn write_output(io: &IoPolicy, path: &Path, bytes: &[u8]) -> Result<PathBuf, HfError> {
     let target = io.check_write(path).map_err(denied)?;
-    let target = fs::canonicalize(&target).unwrap_or(target);
+    let target = match fs::canonicalize(&target) {
+        Ok(target) => target,
+        Err(_) if target.is_symlink() => return Err(not_a_file(&target, "a link to a missing file")),
+        Err(_) => target,
+    };
     let existing = fs::metadata(&target).ok();
     if let Some(meta) = &existing {
         if !meta.is_file() {
             let kind = if meta.is_dir() { "a directory" } else { "not a regular file" };
-            return Err(HfError::new("invalid-output", format!("{} is {kind}", target.display()))
-                .with_hint("Name a file to create or replace"));
+            return Err(not_a_file(&target, kind));
         }
         if meta.permissions().readonly() {
             return Err(HfError::new("io-error", format!("{} is read-only", target.display())));
@@ -107,6 +113,10 @@ pub fn write_output(io: &IoPolicy, path: &Path, bytes: &[u8]) -> Result<PathBuf,
         let _ = fs::set_permissions(&written, meta.permissions());
     }
     Ok(written)
+}
+
+fn not_a_file(path: &Path, kind: &str) -> HfError {
+    HfError::new("invalid-output", format!("{} is {kind}", path.display())).with_hint("Name a file to create or replace")
 }
 
 /// Serializes read-modify-write cycles between processes; the lock ends when the file is dropped.

@@ -14,6 +14,10 @@ const FONT: &str = "Inter, sans-serif";
 const SAFE: f64 = 0.8;
 /// Smallest readable text for a 1080 px short side.
 const MIN_FONT: f64 = 24.0;
+/// The WCAG AA contrast for text.
+const MIN_CONTRAST: f64 = 4.5;
+const LIGHT: &str = "#ffffff";
+const DARK: &str = "#0f172a";
 
 /// Where and how to insert a block.
 #[derive(Clone, Debug, Default)]
@@ -203,6 +207,8 @@ pub fn plan(id: &str, doc: &CompositionDocument, at: &Placement) -> Result<Block
             start,
             duration,
             track,
+            ink: legible(&doc.background, &[LIGHT, DARK]),
+            soft_ink: legible(&doc.background, &["#cbd5e1", "#334155", LIGHT, DARK]),
             prefix: if n == 1 { id.to_string() } else { format!("{id}-{n}") },
             ids: Vec::new(),
             ops: Vec::new(),
@@ -231,6 +237,9 @@ struct Builder {
     start: f64,
     duration: f64,
     track: i32,
+    /// Colours for main and secondary text that stands directly on the document's background.
+    ink: &'static str,
+    soft_ink: &'static str,
     prefix: String,
     ids: Vec<String>,
     ops: Vec<HtmlPatchOp>,
@@ -341,6 +350,13 @@ impl Builder {
     fn shadow(&mut self, id: &str, opacity: f64, distance: f64, softness: f64) {
         let (distance, softness) = (self.px(distance), self.px(softness));
         self.effect(id, "ec.perspective.dropshadow", &[("opacity", json!(opacity)), ("distance", json!(distance)), ("softness", json!(softness))]);
+    }
+
+    /// A black shadow lifts light text off its background, but smears dark text.
+    fn text_shadow(&mut self, id: &str, opacity: f64, distance: f64, softness: f64) {
+        if self.ink == LIGHT {
+            self.shadow(id, opacity, distance, softness);
+        }
     }
 
     fn glow(&mut self, id: &str, threshold: f64, radius: f64, intensity: f64) {
@@ -461,9 +477,9 @@ fn kinetic_title(b: &mut Builder, text: Option<&str>) -> Result<(), HfError> {
         let part = if i == 0 { String::new() } else { format!("row-{}", i + 1) };
         let rect = b.row(top + height * i as f64, height);
         let id = b.add(&part, i as i32, rect, Content::Text(row))?;
-        b.type_style(&id, size, 800, "center", "#ffffff");
+        b.type_style(&id, size, 800, "center", b.ink);
         b.style(&id, "letter-spacing", "-0.02em");
-        b.shadow(&id, 45.0, 6.0, 24.0);
+        b.text_shadow(&id, 45.0, 6.0, 24.0);
         let delay = b.stagger(i, rows.len());
         b.fade(&id, delay);
         b.arrive(&id, "y", delay, size * 0.7, 0.0, "power4.out");
@@ -550,8 +566,8 @@ fn animated_captions(b: &mut Builder, text: Option<&str>) -> Result<(), HfError>
         let part = if i == 0 { String::new() } else { format!("group-{}", i + 1) };
         let rect = b.row(y, height);
         let id = b.add_timed(Item { part: &part, lane: 0, rect, content: Content::Text(group), from, to })?;
-        b.type_style(&id, size, 800, "center", "#ffffff");
-        b.shadow(&id, 85.0, 3.0, 10.0);
+        b.type_style(&id, size, 800, "center", b.ink);
+        b.text_shadow(&id, 85.0, 3.0, 10.0);
         let enter = ((to - from) * 0.25).min(0.18);
         let exit = ((to - from) * 0.15).min(0.1);
         b.keys(&id, "opacity", &[(from, 0.0, "none"), (from + enter, 1.0, "power2.out"), (to - exit, 1.0, "none"), (to, 0.0, "power2.in")]);
@@ -599,7 +615,7 @@ fn hdr_glow_title(b: &mut Builder, text: Option<&str>) -> Result<(), HfError> {
     let (size, lines) = fit(b, text.unwrap_or("Brilliant"), b.w * SAFE, b.h * 0.5, max)?;
     let height = lines.len() as f64 * size * 1.2;
     let id = b.add("", 0, b.row((b.h - height) / 2.0, height), Content::Text(&lines.join(" ")))?;
-    b.type_style(&id, size, 800, "center", "#e0f2fe");
+    b.type_style(&id, size, 800, "center", if b.ink == LIGHT { "#e0f2fe" } else { b.ink });
     b.effect(&id, "ec.color.exposure", &[("master_exposure", json!(1.0))]);
     b.glow(&id, 35.0, 48.0, 1.6);
     b.fade(&id, 0.0);
@@ -645,7 +661,7 @@ fn animated_bar_chart(b: &mut Builder, text: Option<&str>) -> Result<(), HfError
     let title = text.unwrap_or("Weekly Growth");
     let (size, _) = fit(b, title, b.w * SAFE, title_h, b.px(64.0))?;
     let id = b.add("", 0, b.row(top, title_h), Content::Text(title))?;
-    b.type_style(&id, size, 700, "center", "#ffffff");
+    b.type_style(&id, size, 700, "center", b.ink);
     b.fade(&id, 0.0);
     b.arrive(&id, "y", 0.0, b.px(30.0), 0.0, "power3.out");
 
@@ -670,13 +686,13 @@ fn animated_bar_chart(b: &mut Builder, text: Option<&str>) -> Result<(), HfError
 
         let rect = HfRect { x, y: base - height - row * 1.3, width: slot, height: row * 1.2 };
         let id = b.add(&format!("value-{n}"), lane + 1, rect, Content::Text(&value.to_string()))?;
-        b.type_style(&id, b.px(36.0), 700, "center", "#ffffff");
+        b.type_style(&id, b.px(36.0), 700, "center", b.ink);
         b.fade(&id, delay);
         b.arrive(&id, "y", delay, height, 0.0, "power3.out");
 
         let rect = HfRect { x, y: base + row * 0.2, width: slot, height: row * 1.2 };
         let id = b.add(&format!("label-{n}"), lane + 2, rect, Content::Text(label))?;
-        b.type_style(&id, b.px(30.0), 500, "center", "#cbd5e1");
+        b.type_style(&id, b.px(30.0), 500, "center", b.soft_ink);
         b.fade(&id, delay);
     }
     Ok(())
@@ -718,3 +734,138 @@ fn lottie_badge(b: &mut Builder, text: Option<&str>) -> Result<(), HfError> {
     b.arrive(&id, "scale", 0.0, 0.5, 1.0, "back.out");
     Ok(())
 }
+
+/// The first option that reads well on every colour of the document's background, else the best
+/// of them. A background that names no colour counts as black, which is what video shows where
+/// nothing is drawn.
+fn legible(background: &str, options: &[&'static str]) -> &'static str {
+    let mut behind = css_luminances(background);
+    if behind.is_empty() {
+        behind.push(0.0);
+    }
+    let worst = |ink: &str| {
+        let ink = css_luminances(ink).first().copied().unwrap_or_default();
+        behind.iter().map(|b| (ink.max(*b) + 0.05) / (ink.min(*b) + 0.05)).fold(f64::INFINITY, f64::min)
+    };
+    let good = options.iter().find(|o| worst(o) >= MIN_CONTRAST);
+    good.or_else(|| options.iter().max_by(|a, b| worst(a).total_cmp(&worst(b)))).copied().unwrap_or(LIGHT)
+}
+
+/// The relative luminance of every mostly opaque colour in a CSS value, so gradients, `var()`
+/// fallbacks and layered backgrounds count with all their colours.
+fn css_luminances(css: &str) -> Vec<f64> {
+    let css = css.to_ascii_lowercase();
+    let mut found = Vec::new();
+    let mut rest = css.as_str();
+    while let Some(start) = rest.find(|c: char| c == '#' || c == '-' || c.is_ascii_alphanumeric()) {
+        rest = &rest[start..];
+        let end = rest[1..].find(|c: char| c != '-' && !c.is_ascii_alphanumeric()).map_or(rest.len(), |i| i + 1);
+        let (word, after) = rest.split_at(end);
+        rest = after;
+        let arguments = after.strip_prefix('(').and_then(|a| a.split_once(')'));
+        match (word, arguments) {
+            ("url", Some((_, after))) => rest = after,
+            ("rgb" | "rgba" | "hsl" | "hsla" | "hwb" | "lab" | "lch" | "oklab" | "oklch" | "color", Some((arguments, after))) => {
+                found.extend(function_luminance(word, arguments));
+                rest = after;
+            }
+            _ => found.extend(word.strip_prefix('#').map_or_else(|| named_luminance(word), hex_luminance)),
+        }
+    }
+    found
+}
+
+fn hex_luminance(hex: &str) -> Option<f64> {
+    let digits: Vec<f64> = hex.chars().map(|c| c.to_digit(16).map(f64::from)).collect::<Option<_>>()?;
+    let channels: Vec<f64> = match digits.len() {
+        3 | 4 => digits.iter().map(|d| d / 15.0).collect(),
+        6 | 8 => digits.chunks(2).map(|d| d.iter().fold(0.0, |sum, digit| sum * 16.0 + digit) / 255.0).collect(),
+        _ => return None,
+    };
+    match channels.as_slice() {
+        [r, g, b] => Some(luminance([*r, *g, *b])),
+        [r, g, b, alpha] if *alpha >= 0.5 => Some(luminance([*r, *g, *b])),
+        _ => None,
+    }
+}
+
+fn function_luminance(name: &str, arguments: &str) -> Option<f64> {
+    // `none` is a missing component, which counts as 0.
+    let number = |word: &str| -> Option<f64> {
+        let unit = word.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+'));
+        let value: f64 = word.strip_suffix(unit)?.parse().ok()?;
+        Some(match unit {
+            "%" => value / 100.0,
+            "turn" => value * 360.0,
+            "rad" => value.to_degrees(),
+            "grad" => value * 0.9,
+            _ => value,
+        })
+    };
+    let parts: Vec<&str> = arguments.split([' ', ',', '/', '\t', '\n']).filter(|p| !p.is_empty()).collect();
+    let parts = if name == "color" { parts.get(1..)? } else { &parts[..] };
+    let component = |i: usize| parts.get(i).and_then(|p| if *p == "none" { Some(0.0) } else { number(p) });
+    let (a, b, c) = (component(0)?, component(1)?, component(2)?);
+    if parts.len() > 3 && component(3)? < 0.5 {
+        return None;
+    }
+    // Old and new syntax write shares with and without a percent sign.
+    let share = |i: usize, value: f64| if parts.get(i).is_some_and(|p| p.ends_with('%')) { value } else { value / 100.0 };
+    let hue = |s: f64, l: f64| {
+        [0.0, 8.0, 4.0].map(|n| {
+            let k = (n + a / 30.0).rem_euclid(12.0);
+            l - s * l.min(1.0 - l) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+        })
+    };
+    Some(match name {
+        "rgb" | "rgba" => {
+            let channel = |i: usize, v: f64| if parts.get(i).is_some_and(|p| p.ends_with('%')) { v } else { v / 255.0 };
+            luminance([channel(0, a), channel(1, b), channel(2, c)])
+        }
+        "hsl" | "hsla" => luminance(hue(share(1, b), share(2, c))),
+        "hwb" => {
+            let (white, black) = (share(1, b), share(2, c));
+            let gray = (white + black).max(1.0);
+            luminance(hue(1.0, 0.5).map(|v| (v * (1.0 - white - black).max(0.0) + white) / gray))
+        }
+        // Lightness alone gives the luminance: exactly in Lab, closely in Oklab.
+        "lab" | "lch" => ((share(0, a) * 100.0 + 16.0) / 116.0).powi(3).clamp(0.0, 1.0),
+        "oklab" | "oklch" => a.powi(3).clamp(0.0, 1.0),
+        _ => luminance([a, b, c]),
+    })
+}
+
+fn named_luminance(name: &str) -> Option<f64> {
+    let name = name.replace("grey", "gray");
+    let hex = NAMED_COLORS.split_whitespace().find_map(|entry| entry.strip_prefix(name.as_str())?.strip_prefix('#'))?;
+    hex_luminance(hex)
+}
+
+fn luminance(srgb: [f64; 3]) -> f64 {
+    let [r, g, b] = srgb.map(|v| v.clamp(0.0, 1.0)).map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+const NAMED_COLORS: &str = "aliceblue#f0f8ff antiquewhite#faebd7 aqua#00ffff aquamarine#7fffd4 azure#f0ffff beige#f5f5dc \
+    bisque#ffe4c4 black#000000 blanchedalmond#ffebcd blue#0000ff blueviolet#8a2be2 brown#a52a2a burlywood#deb887 \
+    cadetblue#5f9ea0 chartreuse#7fff00 chocolate#d2691e coral#ff7f50 cornflowerblue#6495ed cornsilk#fff8dc \
+    crimson#dc143c cyan#00ffff darkblue#00008b darkcyan#008b8b darkgoldenrod#b8860b darkgray#a9a9a9 darkgreen#006400 \
+    darkkhaki#bdb76b darkmagenta#8b008b darkolivegreen#556b2f darkorange#ff8c00 darkorchid#9932cc darkred#8b0000 \
+    darksalmon#e9967a darkseagreen#8fbc8f darkslateblue#483d8b darkslategray#2f4f4f darkturquoise#00ced1 \
+    darkviolet#9400d3 deeppink#ff1493 deepskyblue#00bfff dimgray#696969 dodgerblue#1e90ff firebrick#b22222 \
+    floralwhite#fffaf0 forestgreen#228b22 fuchsia#ff00ff gainsboro#dcdcdc ghostwhite#f8f8ff gold#ffd700 \
+    goldenrod#daa520 gray#808080 green#008000 greenyellow#adff2f honeydew#f0fff0 hotpink#ff69b4 indianred#cd5c5c \
+    indigo#4b0082 ivory#fffff0 khaki#f0e68c lavender#e6e6fa lavenderblush#fff0f5 lawngreen#7cfc00 lemonchiffon#fffacd \
+    lightblue#add8e6 lightcoral#f08080 lightcyan#e0ffff lightgoldenrodyellow#fafad2 lightgray#d3d3d3 lightgreen#90ee90 \
+    lightpink#ffb6c1 lightsalmon#ffa07a lightseagreen#20b2aa lightskyblue#87cefa lightslategray#778899 \
+    lightsteelblue#b0c4de lightyellow#ffffe0 lime#00ff00 limegreen#32cd32 linen#faf0e6 magenta#ff00ff maroon#800000 \
+    mediumaquamarine#66cdaa mediumblue#0000cd mediumorchid#ba55d3 mediumpurple#9370db mediumseagreen#3cb371 \
+    mediumslateblue#7b68ee mediumspringgreen#00fa9a mediumturquoise#48d1cc mediumvioletred#c71585 midnightblue#191970 \
+    mintcream#f5fffa mistyrose#ffe4e1 moccasin#ffe4b5 navajowhite#ffdead navy#000080 oldlace#fdf5e6 olive#808000 \
+    olivedrab#6b8e23 orange#ffa500 orangered#ff4500 orchid#da70d6 palegoldenrod#eee8aa palegreen#98fb98 \
+    paleturquoise#afeeee palevioletred#db7093 papayawhip#ffefd5 peachpuff#ffdab9 peru#cd853f pink#ffc0cb plum#dda0dd \
+    powderblue#b0e0e6 purple#800080 rebeccapurple#663399 red#ff0000 rosybrown#bc8f8f royalblue#4169e1 \
+    saddlebrown#8b4513 salmon#fa8072 sandybrown#f4a460 seagreen#2e8b57 seashell#fff5ee sienna#a0522d silver#c0c0c0 \
+    skyblue#87ceeb slateblue#6a5acd slategray#708090 snow#fffafa springgreen#00ff7f steelblue#4682b4 tan#d2b48c \
+    teal#008080 thistle#d8bfd8 tomato#ff6347 turquoise#40e0d0 violet#ee82ee wheat#f5deb3 white#ffffff \
+    whitesmoke#f5f5f5 yellow#ffff00 yellowgreen#9acd32";

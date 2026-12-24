@@ -7,6 +7,8 @@ use hyperframes_bridge::{
 };
 use serde::Serialize;
 
+use crate::store::{UNREAD_HTML, bridge_can_patch};
+
 /// Text must stay inside this share of the frame, centred.
 const TITLE_SAFE: f64 = 0.8;
 const ACTION_SAFE: f64 = 0.9;
@@ -43,6 +45,16 @@ pub fn lint(html: &str, base_dir: Option<&Path>) -> LintReport {
     let mut diagnostics = lint_html(html, base_dir);
     if let Ok(doc) = parse_html(html, base_dir) {
         layout_checks(&doc, &mut diagnostics);
+    }
+    if !bridge_can_patch() {
+        diagnostics.push(HfDiagnostic {
+            severity: DiagnosticSeverity::Warning,
+            code: "bridge-unavailable".to_string(),
+            message: UNREAD_HTML.to_string(),
+            element_id: None,
+            attribute: None,
+            span: None,
+        });
     }
     let findings: Vec<Finding> = diagnostics.into_iter().map(|d| locate(html, d)).collect();
     let count = |s: DiagnosticSeverity| findings.iter().filter(|f| f.severity == s).count();
@@ -103,6 +115,9 @@ fn find_tag(html: &str, id: &str) -> Option<usize> {
 fn fix_hint(d: &HfDiagnostic) -> String {
     let code = d.code.to_ascii_lowercase();
     let subject = d.element_id.as_deref().map_or_else(|| "the element".to_string(), |id| format!("#{id}"));
+    if code == "bridge-unavailable" {
+        return "Check the project again with a build that has the full hyperframes-bridge".to_string();
+    }
     if code.contains("empty") {
         return "Start from a template: `hyperframes init <dir>`".to_string();
     }
@@ -134,11 +149,7 @@ fn layout_checks(doc: &CompositionDocument, out: &mut Vec<HfDiagnostic>) {
     let (w, h) = (f64::from(doc.width), f64::from(doc.height));
     for e in &doc.elements {
         // A moving or 3D element's authored rect does not say where it is seen.
-        let static_position = !e.is_3d
-            && e.keyframes.is_empty()
-            && e.expressions.is_empty()
-            && e.rect.width > 0.0
-            && e.rect.height > 0.0;
+        let static_position = has_known_rect(e);
         if static_position && e.kind == HfElementKind::Text {
             if !inside(e, w, h, ACTION_SAFE) {
                 out.push(warning(e, "text-outside-action-safe", "Text extends outside the 90% action-safe area"));
@@ -156,9 +167,9 @@ fn layout_checks(doc: &CompositionDocument, out: &mut Vec<HfDiagnostic>) {
         }
         if e.kind == HfElementKind::Text
             && let Some(fg) = e.style.color.as_deref().and_then(parse_hex)
-            && let Some(bg) = parse_hex(e.style.background.as_deref().unwrap_or(&doc.background))
+            && let Some(backdrops) = backdrops(doc, e)
         {
-            let ratio = contrast(fg, bg);
+            let ratio = backdrops.into_iter().map(|bg| contrast(fg, bg)).fold(0.0, f64::max);
             if ratio < MIN_CONTRAST {
                 out.push(warning(
                     e,
@@ -168,6 +179,71 @@ fn layout_checks(doc: &CompositionDocument, out: &mut Vec<HfDiagnostic>) {
             }
         }
     }
+}
+
+fn has_known_rect(e: &HfElement) -> bool {
+    !e.is_3d && e.keyframes.is_empty() && e.expressions.is_empty() && e.rect.width > 0.0 && e.rect.height > 0.0
+}
+
+/// Every color that may lie behind the text, `None` if one of them is not known.
+///
+/// The document does not say which element is in front, so text counts as illegible only when it
+/// is illegible on all of them.
+fn backdrops(doc: &CompositionDocument, text: &HfElement) -> Option<Vec<[f64; 3]>> {
+    match own_fill(text) {
+        Fill::Color(color) => return Some(vec![color]),
+        Fill::Unknown => return None,
+        Fill::Nothing => {}
+    }
+    let mut colors = vec![parse_hex(&doc.background)?];
+    for other in doc.elements.iter().filter(|o| o.id != text.id && may_overlap(o, text)) {
+        match own_fill(other) {
+            Fill::Color(color) => colors.push(color),
+            Fill::Unknown => return None,
+            Fill::Nothing => {}
+        }
+    }
+    Some(colors)
+}
+
+enum Fill {
+    Nothing,
+    Color([f64; 3]),
+    Unknown,
+}
+
+fn own_fill(e: &HfElement) -> Fill {
+    match e.kind {
+        HfElementKind::Audio | HfElementKind::Camera | HfElementKind::Light | HfElementKind::Null => return Fill::Nothing,
+        HfElementKind::Text | HfElementKind::Shape => {}
+        _ => return Fill::Unknown,
+    }
+    let image = e.style.css_raw.get("background-image").is_some_and(|v| v.trim() != "none");
+    let background = e.style.background.as_deref().or(e.style.css_raw.get("background-color").map(String::as_str));
+    match background.map(str::trim) {
+        _ if image => Fill::Unknown,
+        None | Some("" | "none" | "transparent") => Fill::Nothing,
+        Some(css) => match parse_hex(css) {
+            // Text stays opaque on its own color, but another element can let its backdrop through.
+            Some(color) if e.kind == HfElementKind::Text || is_plain(e) => Fill::Color(color),
+            _ => Fill::Unknown,
+        },
+    }
+}
+
+fn is_plain(e: &HfElement) -> bool {
+    e.vfx_effects.is_empty()
+        && e.mask_path.is_none()
+        && e.track_matte.is_none()
+        && e.style.opacity.is_none_or(|o| o >= 1.0)
+        && e.style.blend_mode.as_deref().is_none_or(|m| m == "normal")
+}
+
+fn may_overlap(a: &HfElement, b: &HfElement) -> bool {
+    let share_time = a.start < b.start + b.duration && b.start < a.start + a.duration;
+    let (p, q) = (&a.rect, &b.rect);
+    let share_area = p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
+    share_time && (share_area || !has_known_rect(a) || !has_known_rect(b))
 }
 
 fn inside(e: &HfElement, w: f64, h: f64, share: f64) -> bool {
@@ -218,4 +294,41 @@ fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
     };
     let (la, lb) = (luminance(a), luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn element(id: &str, kind: &str, x: f64, color: &str, background: Option<&str>) -> serde_json::Value {
+        json!({
+            "id": id, "hf_id": id, "tag": "div", "kind": kind, "name": id, "start": 0.0, "duration": 1.0, "track_index": 0,
+            "rect": { "x": x, "y": 400.0, "width": 200.0, "height": 100.0 },
+            "style": { "color": color, "background": background },
+        })
+    }
+
+    /// Built by hand because the stub bridge finds no elements in any HTML.
+    #[test]
+    fn contrast_is_judged_only_on_a_known_backdrop() -> Result<(), Box<dyn std::error::Error>> {
+        let title = || element("title", "text", 600.0, "#ffffff", None);
+        for (name, others, low) in [
+            ("page only", vec![], true),
+            ("dark panel", vec![element("panel", "shape", 550.0, "", Some("#101010"))], false),
+            ("panel like the page", vec![element("panel", "shape", 550.0, "", Some("#f8f8f8"))], true),
+            ("panel elsewhere", vec![element("panel", "shape", 1200.0, "", Some("#101010"))], true),
+            ("translucent panel", vec![element("panel", "shape", 550.0, "", Some("rgba(0,0,0,0.6)"))], false),
+            ("photo", vec![element("photo", "image", 550.0, "", None)], false),
+            ("empty box", vec![element("box", "shape", 550.0, "", None)], true),
+        ] {
+            let mut doc = parse_html("<div data-composition-id=\"main\"></div>", None)?;
+            doc.background = "#ffffff".to_string();
+            doc.elements = others.into_iter().chain([title()]).map(serde_json::from_value).collect::<Result<_, _>>()?;
+            let mut found = Vec::new();
+            layout_checks(&doc, &mut found);
+            assert_eq!(found.iter().any(|d| d.code == "low-contrast"), low, "{name}: {found:?}");
+        }
+        Ok(())
+    }
 }

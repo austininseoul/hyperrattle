@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::Duration;
 
 use hyperframes_server::store::bridge_can_patch;
 use serde_json::{Value, json};
@@ -270,6 +271,148 @@ fn one_history_across_html_and_engine_edits() -> Test {
     assert_eq!(s.fails("render_frame", json!({ "output_path": "index.html" }))?, "output-is-project");
     assert_eq!(layers(&mut s)?, initial + 1);
     assert_eq!(s.html()?, before);
+    s.stop()
+}
+
+fn call(id: Value, tool: &str, args: Value) -> String {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": args } }).to_string()
+}
+
+fn cancel(id: Value) -> String {
+    json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id } }).to_string()
+}
+
+/// 480 frames, which take far longer than the messages that follow.
+fn long_render(output: &str) -> Value {
+    json!({ "output_path": output, "end": 2, "fps": 240, "scale": 0.25, "backend": "cpu" })
+}
+
+#[test]
+fn cancelled_requests_stop_and_stay_silent() -> Test {
+    let mut s = Mcp::start("cancel", &["--project", "."])?;
+    let out = s.dir.join("work/out");
+    // Unknown and finished ids, and a cancellation without an id, are ignored.
+    s.ok("hf_lint", json!({}))?;
+    for line in [cancel(json!(7)), cancel(json!("nope")), r#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#.into()] {
+        s.send(line.as_bytes())?;
+    }
+    s.ok("hf_lint", json!({}))?;
+
+    for id in [json!(1), json!("one")] {
+        s.send(call(id.clone(), "hf_render_video", long_render("out/running.mp4")).as_bytes())?;
+        std::thread::sleep(Duration::from_millis(100));
+        s.send(call(json!("queued"), "hf_snapshot", json!({ "output_path": "out/queued.png" })).as_bytes())?;
+        s.send(call(json!(2), "hf_lint", json!({})).as_bytes())?;
+        s.send(cancel(json!("queued")).as_bytes())?;
+        // The number and the string are different ids.
+        s.send(cancel(json!("2")).as_bytes())?;
+        s.send(cancel(id).as_bytes())?;
+        assert_eq!(s.receive()?["id"], 2);
+        assert!(!out.exists(), "a cancelled request wrote its output");
+    }
+    s.stop()
+}
+
+#[test]
+fn a_burst_is_answered_in_order_until_the_end_of_input() -> Test {
+    let mut s = Mcp::start("burst", &["--project", "."])?;
+    let mut burst = call(json!(0), "hf_render_video", json!({ "output_path": "v.mp4", "end": 1, "scale": 0.25, "backend": "cpu" }));
+    for id in 1..=300 {
+        burst += "\n";
+        burst += &call(json!(id), "hf_get_html", json!({}));
+        if id % 3 == 0 {
+            burst += "\n";
+            burst += &cancel(json!(id));
+        }
+    }
+    // The last line has no line break: input can end anywhere.
+    s.stdin.write_all(burst.as_bytes())?;
+    let Mcp { dir, mut child, stdin, stdout } = s;
+    drop(stdin);
+    let answers = stdout.lines().map(|l| Ok(serde_json::from_str(&l?)?)).collect::<Result<Vec<Value>, Box<dyn Error>>>()?;
+    let ids: Vec<u64> = answers.iter().filter_map(|a| a["id"].as_u64()).collect();
+    assert_eq!(ids, (0..=300).filter(|id| *id == 0 || id % 3 != 0).collect::<Vec<u64>>());
+    assert!(answers.iter().all(|a| a["result"]["isError"] == false));
+    assert!(child.wait()?.success());
+    assert!(dir.join("work/v.mp4").exists());
+    Ok(fs::remove_dir_all(dir)?)
+}
+
+#[test]
+fn a_stub_bridge_never_passes_for_a_full_one() -> Test {
+    let mut s = Mcp::start("stub", &["--project", "."])?;
+    let unread = usize::from(!bridge_can_patch());
+    let warned = |body: &Value| body["warnings"].as_array().is_some_and(|w| w.len() == unread);
+
+    let still = s.ok("hf_render_video", json!({ "output_path": "a.png", "scale": 0.25 }))?;
+    assert!(warned(&still), "{still}");
+    let shot = s.ok("hf_snapshot", json!({ "max_side": 64 }))?;
+    assert!(warned(&shot), "{shot}");
+    for tool in ["render_preview", "render_frame"] {
+        let result = s.tool(tool, json!({ "max_side": 64 }))?;
+        assert_eq!(result["isError"], false, "{result}");
+        let content = result["content"].as_array().ok_or("no content")?;
+        let warnings = content.iter().filter(|c| c["text"].as_str().is_some_and(|t| t.starts_with("{\"warnings\""))).count();
+        assert_eq!(warnings, unread, "{tool}");
+    }
+
+    let html = s.ok("hf_render_video", json!({ "output_path": "copy.html" }))?;
+    assert_eq!(html["warnings"], json!([]));
+    let lottie = [("o.json", Some("lottie"), &b"{"[..]), ("o.lottie", None, b"PK"), ("p.lottie", Some("lottie"), b"PK")];
+    for (output, format, magic) in lottie {
+        let mut args = json!({ "output_path": output });
+        if let Some(format) = format {
+            args["format"] = json!(format);
+        }
+        let path = s.dir.join("work").join(output);
+        if bridge_can_patch() {
+            s.ok("hf_render_video", args)?;
+            assert!(fs::read(path)?.starts_with(magic), "{output}");
+        } else {
+            assert_eq!(s.fails("hf_render_video", args)?, "bridge-unavailable");
+            assert!(!path.exists());
+        }
+    }
+    for (output, format) in [("a.mp4", "gif"), ("a.json", "png"), ("a.lottie", "webm"), ("a.png", "lottie"), ("a.txt", "h264")] {
+        let args = json!({ "output_path": output, "format": format });
+        assert_eq!(s.fails("hf_render_video", args)?, "format-mismatch", "{output} {format}");
+    }
+    assert_eq!(s.fails("hf_render_video", json!({ "output_path": "a.json" }))?, "invalid-format");
+    s.ok("hf_render_video", json!({ "output_path": "bare", "format": "jpeg", "scale": 0.25 }))?;
+
+    fs::create_dir(s.dir.join("work/dir.png"))?;
+    assert_eq!(s.fails("hf_render_video", json!({ "output_path": "dir.png", "scale": 0.1 }))?, "invalid-output");
+    assert_eq!(s.fails("hf_snapshot", json!({ "output_path": "dir.png", "scale": 0.1 }))?, "invalid-output");
+    s.stop()
+}
+
+#[test]
+fn an_unreadable_project_says_what_to_do() -> Test {
+    let mut s = Mcp::start("unreadable", &["--project", "."])?;
+    let index = s.dir.join("work/index.html");
+    let patch = json!({ "ops": [{ "op": "set_text", "element_id": "title", "text": "x" }] });
+    assert_eq!(s.html()?, HTML);
+    for content in [None, Some(&b""[..]), Some(b"\xff\xfe")] {
+        fs::remove_file(&index)?;
+        if let Some(content) = content {
+            fs::write(&index, content)?;
+        }
+        for (tool, args) in [
+            ("hf_get_html", json!({})),
+            ("hf_patch_html", patch.clone()),
+            ("hf_undo", json!({})),
+            ("render_frame", json!({})),
+            ("command_run", json!({ "command": "layer.list" })),
+        ] {
+            let result = s.tool(tool, args)?;
+            assert_eq!(result["isError"], true, "{tool}: {result}");
+            let body: Value = serde_json::from_str(result["content"][0]["text"].as_str().ok_or("no text")?)?;
+            let hint = body["error"]["hint"].as_str().ok_or(format!("{tool}: no hint in {body}"))?;
+            assert!(hint.contains(&index.display().to_string()) && hint.contains("hf_open_html"), "{tool}: {body}");
+        }
+        fs::write(&index, HTML)?;
+        assert_eq!(s.html()?, HTML, "the project works again once its file is back");
+    }
     s.stop()
 }
 

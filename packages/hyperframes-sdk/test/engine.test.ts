@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -63,4 +63,55 @@ test("session: concurrency, errors, large lines, close and early exit", async ()
     assert.rejects(crashing.redo(), { code: "mcp-exited" }),
   ]);
   await crashing[Symbol.asyncDispose]();
+});
+
+test("session: an abort cancels its own request and drops the late response", async () => {
+  const session = await HyperRattleSession.open(".", { binary });
+  try {
+    const controller = new AbortController();
+    const hanging = session.callTool("hang", {}, { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(hanging, { name: "AbortError" });
+    assert.deepEqual((await session.callTool("cancelled")).data, { cancelled: [true] });
+  } finally {
+    await session.close();
+  }
+});
+
+test("session: paths resolve against cwd, which is also a default write root", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "sdk-"));
+  const session = await HyperRattleSession.open("video/index.html", { binary, cwd });
+  try {
+    const sent = async (call: Promise<unknown>) => ((await call) as { args: Record<string, unknown> }).args;
+    assert.equal((await sent(session.render({ output: "video/out.mp4" })))["output_path"], join(cwd, "video/out.mp4"));
+    const { data } = await session.snapshot({ output_path: "a.png" });
+    assert.equal((data as unknown as { args: Record<string, unknown> }).args["output_path"], join(cwd, "a.png"));
+    const { argv } = (await session.callTool<{ argv: string[] }>("argv")).data;
+    const video = join(cwd, "video");
+    assert.deepEqual(argv, ["mcp", `--read-root=${video}`, `--write-root=${video}`, `--write-root=${cwd}`]);
+  } finally {
+    await session.close();
+    await rm(cwd, { recursive: true });
+  }
+});
+
+test("HTML text renders to a file outside its temporary directory", async () => {
+  const outputOf = async (input: Parameters<typeof renderComposition>[0]) => {
+    const { argv } = (await renderComposition(input, { binary, format: "prores" })) as unknown as { argv: string[] };
+    return argv.find((a) => a.startsWith("--output="))?.slice("--output=".length) ?? "";
+  };
+  const uuid = /composition-[0-9a-f-]{36}\.mov$/;
+  const bare = await outputOf({ html: "<p>" });
+  assert.match(bare, uuid);
+  assert.ok(bare.startsWith(resolve("renders")));
+  const based = await outputOf({ html: "<p>", baseDir: tmpdir() });
+  assert.match(based, uuid);
+  assert.ok(based.startsWith(join(tmpdir(), "renders")));
+});
+
+test("a missing cwd is not a missing binary", async () => {
+  const options = { binary, cwd: "/nonexistent" };
+  await assert.rejects(lintComposition(".", options), { code: "invalid-cwd" });
+  await assert.rejects(lintComposition({ html: "", baseDir: "x" }, options), { code: "invalid-cwd" });
+  await assert.rejects(HyperRattleSession.open(".", options), { code: "invalid-cwd" });
 });

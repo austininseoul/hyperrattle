@@ -3,10 +3,16 @@
 mod hf;
 mod schema;
 
+use std::collections::VecDeque;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use hyperframes_server::store::{denied, guard_command};
+use hyperframes_server::fonts::load_project_fonts;
+use hyperframes_server::render::NO_ELEMENTS;
+use hyperframes_server::store::{bridge_can_patch, command_error, denied, guard_command};
 use hyperframes_server::{Change, HfError, ProjectStore, client, inspect};
 use rattlefx_engine::io_policy::IoPolicy;
 use rattlefx_engine::mcp::{ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_PARSE, McpServer};
@@ -37,9 +43,78 @@ pub fn run(a: &McpArgs) -> CmdResult {
     if let Some(project) = &a.project {
         server.open_path(&cwd.join(project))?;
     }
-    server.serve(std::io::stdin().lock(), std::io::stdout().lock()).map_err(io_error)?;
+    let (sender, incoming) = channel();
+    let pending = Arc::new(Pending::default());
+    let reader_pending = Arc::clone(&pending);
+    std::thread::spawn(move || read_messages(std::io::stdin().lock(), &sender, &reader_pending));
+    server.serve(&incoming, &pending, std::io::stdout().lock()).map_err(io_error)?;
     // Not a report: with --json that would print a line that is not a protocol message.
     std::process::exit(0)
+}
+
+/// The received requests that have no answer yet, in order; the first one may be running.
+#[derive(Default)]
+struct Pending(Mutex<VecDeque<(Value, Arc<AtomicBool>)>>);
+
+impl Pending {
+    fn requests(&self) -> MutexGuard<'_, VecDeque<(Value, Arc<AtomicBool>)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(&self, id: Value) -> Arc<AtomicBool> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.requests().push_back((id, Arc::clone(&cancel)));
+        cancel
+    }
+
+    fn cancel(&self, id: &Value) {
+        for (_, cancel) in self.requests().iter().filter(|(pending, _)| pending == id) {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Removes the first request; later cancellations of it have no effect.
+    fn finish_first(&self) {
+        self.requests().pop_front();
+    }
+}
+
+/// One line of input. `cancel` is set for requests, which are also in [`Pending`].
+struct Incoming {
+    message: Result<Value, serde_json::Error>,
+    cancel: Option<Arc<AtomicBool>>,
+}
+
+/// Runs on its own thread, so that a cancellation is seen while a request runs or waits.
+fn read_messages(mut reader: impl BufRead, sender: &Sender<std::io::Result<Incoming>>, pending: &Pending) {
+    loop {
+        let mut line = Vec::new();
+        // Bytes, not `read_line`: that fails on invalid UTF-8, which must not stop the server.
+        let incoming = match reader.read_until(b'\n', &mut line) {
+            Ok(0) => return,
+            Ok(_) if line.trim_ascii().is_empty() => continue,
+            Ok(_) => {
+                let message = serde_json::from_slice::<Value>(&line);
+                let id = message.as_ref().ok().and_then(|m| m.get("id"));
+                if let Ok(m) = &message
+                    && id.is_none()
+                    && m["method"] == "notifications/cancelled"
+                {
+                    if let Some(id) = m["params"].get("requestId") {
+                        pending.cancel(id);
+                    }
+                    continue;
+                }
+                let cancel = id.map(|id| pending.add(id.clone()));
+                Ok(Incoming { message, cancel })
+            }
+            Err(e) => Err(e),
+        };
+        let failed = incoming.is_err();
+        if sender.send(incoming).is_err() || failed {
+            return;
+        }
+    }
 }
 
 struct Server {
@@ -49,6 +124,8 @@ struct Server {
     store: Option<ProjectStore>,
     io: IoPolicy,
     studio_ws: Option<String>,
+    /// Set when the client cancels the running request.
+    cancel: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -59,29 +136,39 @@ impl Server {
             store: None,
             io,
             studio_ws,
+            cancel: Arc::default(),
         }
     }
 
-    fn serve(&mut self, mut reader: impl BufRead, mut writer: impl Write) -> std::io::Result<()> {
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            // Bytes, not `read_line`: that fails on invalid UTF-8, which must not stop the server.
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                return Ok(());
-            }
-            if line.trim_ascii().is_empty() {
-                continue;
-            }
-            let response = match serde_json::from_slice(&line) {
+    /// Answers every message in order until the reader has ended and the queue is empty.
+    fn serve(
+        &mut self,
+        incoming: &Receiver<std::io::Result<Incoming>>,
+        pending: &Pending,
+        mut writer: impl Write,
+    ) -> std::io::Result<()> {
+        for next in incoming {
+            let Incoming { message, cancel } = next?;
+            let is_request = cancel.is_some();
+            self.cancel = cancel.unwrap_or_default();
+            let response = match message {
+                _ if self.is_cancelled() => None,
                 Ok(request) => self.handle(request),
                 Err(e) => Some(error_response(Value::Null, ERR_PARSE, &format!("Parse error: {e}"))),
             };
-            if let Some(response) = response {
+            if is_request {
+                pending.finish_first();
+            }
+            if let Some(response) = response.filter(|_| !self.is_cancelled()) {
                 writeln!(writer, "{response}")?;
                 writer.flush()?;
             }
         }
+        Ok(())
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
     }
 
     fn handle(&mut self, mut request: Value) -> Option<Value> {
@@ -138,7 +225,11 @@ impl Server {
             }
             _ => self.check_output(args).and_then(|()| self.sync_mirror()).map(|()| {
                 let result = engine_call(&mut self.engine, "tools/call", params.clone()).map(structured_error)?;
-                Ok(if name == "doc_inspect" { self.with_history(result, "content") } else { result })
+                Ok(match name.as_str() {
+                    "doc_inspect" => self.with_history(result, "content"),
+                    "render_preview" | "render_frame" => with_stub_warning(result),
+                    _ => result,
+                })
             }),
         };
         result.unwrap_or_else(|e| Ok(tool_error(&e)))
@@ -187,7 +278,9 @@ impl Server {
     /// The open project, including edits other programs made to its file.
     fn project(&mut self) -> Result<&ProjectStore, HfError> {
         let store = self.store.as_mut().ok_or_else(no_project)?;
-        store.reload_from_disk()?;
+        if let Err(e) = store.reload_from_disk() {
+            return Err(unreadable(store.path(), e));
+        }
         Ok(store)
     }
 
@@ -231,6 +324,9 @@ impl Server {
     }
 
     fn open_path(&mut self, path: &Path) -> Result<(), HfError> {
+        if let Ok(path) = self.io.check_read(path) {
+            load_project_fonts(&path);
+        }
         self.install(ProjectStore::open(path, self.io.clone())?);
         Ok(())
     }
@@ -247,6 +343,7 @@ impl Server {
     }
 
     fn step(&mut self, back: bool) -> Result<Value, HfError> {
+        self.project()?;
         let store = self.store.as_mut().ok_or_else(no_project)?;
         let change = if back { store.undo()? } else { store.redo()? };
         Ok(json!(self.notify(change)))
@@ -373,6 +470,33 @@ fn no_project() -> HfError {
         .with_hint("Call hf_open_html with the path of a project directory or .html file, or with html")
 }
 
+/// Says how to continue when the open project's file is gone or no longer a valid project.
+fn unreadable(path: Option<&Path>, e: HfError) -> HfError {
+    let Some(path) = path.filter(|_| e.code != "lock-timeout") else { return e };
+    let path = path.display();
+    let next = format!(
+        "Restore or repair {path}, then call the tool again; it reads the file each time. \
+         To work on another project, call hf_open_html"
+    );
+    let hint = match e.hint {
+        // Advice for a path argument, which this call does not have.
+        Some(hint) if !hint.starts_with("Use a path") => format!("{hint}. {next}"),
+        _ => next,
+    };
+    HfError::new(e.code, format!("The open project {path} cannot be loaded: {}", e.message)).with_hint(hint)
+}
+
+/// The engine's render tools do not know that a stub bridge left the project empty.
+fn with_stub_warning(mut result: Value) -> Value {
+    if !bridge_can_patch()
+        && result["isError"] != true
+        && let Some(content) = result.get_mut("content").and_then(Value::as_array_mut)
+    {
+        content.push(json!({ "type": "text", "text": json!({ "warnings": [NO_ELEMENTS] }).to_string() }));
+    }
+    result
+}
+
 fn invalid(message: &str) -> (i64, String) {
     (ERR_INVALID_PARAMS, message.to_string())
 }
@@ -396,11 +520,7 @@ fn structured_error(result: Value) -> Value {
     if result["isError"] != true || text.starts_with('{') {
         return result;
     }
-    tool_error(&if text.starts_with("Access denied") {
-        denied(text.to_string())
-    } else {
-        HfError::new("command-failed", text)
-    })
+    tool_error(&command_error(text.to_string()))
 }
 
 #[cfg(test)]

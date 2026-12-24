@@ -23,17 +23,19 @@ type AppState = State<Arc<App>>;
 type UrlPath = Result<Path<String>, PathRejection>;
 
 pub async fn asset(State(app): AppState, path: UrlPath, headers: HeaderMap) -> Result<Response, ApiError> {
-    send_file(&app.project_dir.join("assets"), path, &headers).await
+    // The directory may be a link; the check against the project covers where it leads.
+    let dir = fs::canonicalize(app.project_dir.join("assets")).await.map_err(|_| not_found())?;
+    send_file(&dir, &app.project_dir, path, &headers).await
 }
 
 pub async fn studio(State(app): AppState, path: UrlPath, headers: HeaderMap) -> Result<Response, ApiError> {
     let dir = app.studio_dir.as_deref().ok_or_else(not_found)?;
-    send_file(dir, path, &headers).await
+    send_file(dir, dir, path, &headers).await
 }
 
 pub async fn index(State(app): AppState, headers: HeaderMap) -> Result<Response, ApiError> {
     match &app.studio_dir {
-        Some(dir) => send_file(dir, Ok(Path("index.html".to_string())), &headers).await,
+        Some(dir) => send_file(dir, dir, Ok(Path("index.html".to_string())), &headers).await,
         None => {
             let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or_default();
             let page = STATUS_PAGE.replace("{{host}}", &escape(host)).replace("{{project}}", &escape(&app.html_path.display().to_string()));
@@ -50,19 +52,21 @@ fn not_found() -> HfError {
     HfError::new("not-found", "No such file")
 }
 
-/// `root` must be canonical. Every refusal looks like a missing file, so that a probe learns nothing.
-async fn resolve(root: &FsPath, path: UrlPath) -> Option<PathBuf> {
+/// Finds `path` in `root`; links may lead anywhere inside `limit`. Both must be canonical.
+///
+/// Every refusal looks like a missing file, so that a probe learns nothing.
+async fn resolve(root: &FsPath, limit: &FsPath, path: UrlPath) -> Option<PathBuf> {
     let Path(path) = path.ok()?;
     let relative = FsPath::new(&path);
     if path.contains(['\\', '\0']) || !relative.components().all(|c| matches!(c, Component::Normal(_))) {
         return None;
     }
     let real = fs::canonicalize(root.join(relative)).await.ok()?;
-    real.starts_with(root).then_some(real)
+    real.starts_with(limit).then_some(real)
 }
 
-async fn send_file(root: &FsPath, path: UrlPath, headers: &HeaderMap) -> Result<Response, ApiError> {
-    let path = resolve(root, path).await.ok_or_else(not_found)?;
+async fn send_file(root: &FsPath, limit: &FsPath, path: UrlPath, headers: &HeaderMap) -> Result<Response, ApiError> {
+    let path = resolve(root, limit, path).await.ok_or_else(not_found)?;
     // Opening a FIFO would block, so look at the type first.
     if !fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
         return Err(not_found().into());

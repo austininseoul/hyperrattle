@@ -1,15 +1,17 @@
 use std::path::PathBuf;
 
+use hyperframes_server::fonts::load_project_fonts;
 use hyperframes_server::http::{ServeConfig, Server};
-use hyperframes_server::{HfError, store};
+use hyperframes_server::{HfError, guard};
 use serde_json::{Map, Value, json};
 
 use crate::cli::PreviewArgs;
 use crate::output::{CmdResult, print_json, print_line};
 
 pub fn run(a: &PreviewArgs, json: bool) -> CmdResult {
-    let project = store::resolve_html_path(&a.path)?;
+    let project = guard::html_path(&a.path)?;
     let studio_dir = studio_dir(a)?;
+    load_project_fonts(&project);
     let runtime = tokio::runtime::Runtime::new().map_err(runtime_error)?;
     runtime.block_on(async {
         let config =
@@ -22,16 +24,17 @@ pub fn run(a: &PreviewArgs, json: bool) -> CmdResult {
         let ws = format!("ws://{addr}/ws");
         let path = project.display().to_string();
         let studio = studio_dir.as_ref().map(|p| p.display().to_string());
-        if json {
+        let written = if json {
             let line = json!({ "url": url, "ws": ws, "port": addr.port(), "path": path, "studio": studio, "ok": true });
             print_json(match line {
                 Value::Object(m) => m,
                 _ => Map::new(),
-            });
+            })
         } else {
             let studio = studio.as_deref().unwrap_or("none (status page)");
-            print_line(&format!("Serving {path} at {url} (ws {ws}, studio: {studio}); Ctrl+C stops"));
-        }
+            print_line(&format!("Serving {path} at {url} (ws {ws}, studio: {studio}); Ctrl+C stops"))
+        };
+        written.map_err(|e| HfError::new("io-error", format!("Cannot write to stdout: {e}")))?;
         if a.open {
             open_browser(&url);
         }

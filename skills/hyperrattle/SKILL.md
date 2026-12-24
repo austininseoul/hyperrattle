@@ -19,7 +19,7 @@ Load the other skills when you need them:
 
 Do these steps in this order.
 
-1. Run `hyperframes doctor --json`. Read each check that has `"ok": false`. Tell the user about a failed required check before you continue.
+1. Run `hyperframes doctor --json` before all other commands. Read each check that has `"ok": false`. Tell the user about a failed required check before you continue. If the check `bridge` is not `ok`, read "A build with a stub bridge" below.
 2. Run `hyperframes init my-video --template launch --json`. Use `vertical` for a phone clip, `vfx-3d` for depth, `chart` for numbers and `blank` for full control.
 3. Read `my-video/index.html` and `my-video/frame.md`. Then edit `index.html`.
 4. Run `hyperframes check my-video --json`. Correct each error. Read each warning.
@@ -30,18 +30,34 @@ Do these steps in this order.
 
 `check` finds errors in the document. It cannot tell you that a frame looks bad. Only the contact sheet shows this.
 
+### A build with a stub bridge
+
+`doctor` shows `"name": "bridge"` with `"ok": false`. It is not a required check, so `doctor` itself can succeed. Such a build does not read your HTML elements:
+
+- `check` cannot find errors. It gives the warning `bridge-unavailable`. A result with no errors then proves nothing.
+- `info`, `timeline`, `snapshot` and `render` succeed, but they show an empty composition. Read `warnings` in each result.
+- `patch`, `add` and Lottie export fail with `bridge-unavailable`. Do not try them again.
+
+Do this:
+
+1. Tell the user that this build cannot render the HTML. Ask for a build with the full `hyperframes-bridge`.
+2. If the user wants the HTML in the meantime, edit `index.html` directly. Obey the HTML rules below. Say that no tool did a check of the file.
+3. Do not give an exported file to the user as a result. Its frames are empty.
+
+An `.ecproj` project does not use the bridge. `exec`, `snapshot` and `render` operate on it in all builds.
+
 ### What to look for in the contact sheet
 
 | You see | Do this |
 | --- | --- |
 | An empty or black frame | Compare the frame time with `data-start` and `data-duration`. Fill the gap or shorten the root. |
-| Every frame is empty | Run `doctor`. If patching is not available, this build cannot read your elements. Tell the user. |
+| Every frame is empty | Read `warnings`. Run `doctor`. If the check `bridge` is not `ok`, this build cannot read your elements. Tell the user. |
 | Two frames that are the same | Add motion in that interval, or make the hold shorter. |
 | Text that is cut, or that touches an edge | Keep text inside the central 80% of the frame. |
 | Text that is hard to read | Increase the size, or increase the contrast to 3:1 or more. |
 | Two elements on top of each other | Move one element, or end one clip before the other starts. |
 | No clear subject | Make one element much larger. Remove or dim the others. |
-| Letters made of large square pixels | The engine did not find a font. Put a font file in `assets/`, or tell the user to install one. |
+| Letters made of large pixels, or the wrong font | The engine did not find the font. See "Fonts". |
 | A white area with no detail | Decrease the glow intensity. |
 
 Then examine the moments of change. Pass the start, middle and end of each entrance and transition:
@@ -111,10 +127,19 @@ This document is complete. Copy it, then change it.
 
 - Use 1920×1080 at 30 fps. Use 1080×1920 for a vertical clip.
 - Show one idea at a time. Use one hero element, one accent color and one font family.
-- Use type of 120 px or more for a hero title. Use 40 px or more for all other text.
+- Use type of 120 px or more for a hero title. Use 40 px or more for all other text. For a different frame size, use 3.5% of the shorter side as the minimum.
 - Let an entrance take 0.4 to 0.8 s. Use an `out` ease. Start related elements 0.08 to 0.15 s apart.
 - Hold text long enough to read it. Allow 0.3 s for each word, and 1.2 s at minimum.
 - Keep small motion during a hold. A scale from 1 to 1.04 is sufficient.
+
+## Fonts
+
+The engine reads `.ttf` and `.otf` files from `assets/fonts` in the project. It does not read the fonts of the operating system. `init` puts Inter (Regular, Medium and SemiBold) there.
+
+- Name the file `Family-Style.ttf`, for example `Inter-Bold.ttf`. The engine takes the family and the weight from the file name.
+- Put the files in `my-video/assets/fonts`. Restart `preview` and the MCP server after you add a font.
+- Add an `@font-face` rule for each file. A browser needs it; the engine does not.
+- If the family is not there, the engine uses Inter. If Inter is not there, it uses another loaded font. If no font is loaded, it draws the letters with a built-in pixel font. It gives no warning.
 
 ## Commands
 
@@ -141,6 +166,10 @@ Add `--json` to each command. The path is a project directory or an `.html` file
 | Show the live studio | `hyperframes preview my-video --json` |
 
 - `render --format` accepts `h264`, `hevc`, `av1`, `prores`, `webm`, `gif`, `exr`, `png`, `jpeg` and `lottie`. Without it, the output extension selects the format.
+- For `render`, `--quality` (`-q`) accepts `draft` and `full`. It also accepts `looks`, `standard`, `delivery` and `high`, which are equal to `full`. `-f` is `--fps`.
+- To select a codec, give its name: `--format hevc -o out.mp4`. An `.mp4` extension alone gives `h264`.
+- For `snapshot`, `--frames` is the same as `--count`, and `--output` (`-o`) is the same as `--out-dir`.
+- A GIF holds each frame for a whole number of 1/100 s. The renderer uses the nearest rate that GIF can hold. Read the true rate in `fps`. A warning tells you when it is different from your rate.
 - `--start` and `--end` apply to video formats. `--time` applies to image formats.
 - `import-aep` reads After Effects files. `convert` changes between `.html` and `.ecproj`.
 - `preview` does not exit. Run it in the background.
@@ -162,8 +191,10 @@ A failure has this form:
 
 `hint` is optional. Use `code` for decisions, not `message`. A negative `check` has `"ok": false` and `findings`, but no `error`. Each finding has `line`, `column` and `fixHint`.
 
+`patch` refuses a field that its operation does not have. The code is `invalid-patch`, and the file does not change. Correct the name of the field. The `hyperrattle-mcp` skill has the list of operations and fields.
+
 ## Limits
 
 - Exports have no sound at present. Tell the user if the request needs music, voice or sound effects.
-- Some builds cannot edit HTML through the bridge. Then `patch` returns `bridge-unavailable`. `doctor` shows this condition. Edit `index.html` directly. Do not repeat the patch. In such a build, a render can also be empty. Look at the contact sheet before you report success.
+- Some builds have a stub bridge. They cannot read or edit HTML elements. See "A build with a stub bridge".
 - Do not tell the user that a video is complete until you have looked at its frames.

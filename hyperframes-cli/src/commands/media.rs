@@ -6,15 +6,17 @@ use hyperframes_bridge::{
     CompositionDocument, DiagnosticSeverity, ExportFormat, compile_html_to_project, compile_to_rattlefx, parse_html, project_to_html,
 };
 use hyperframes_server::HfError;
+use hyperframes_server::guard::write_output;
+use hyperframes_server::fonts::load_project_fonts;
 use hyperframes_server::render::{
-    NO_ELEMENTS, RenderRequest, contact_sheet, extension, format_name, is_still, is_video, render_frames, render_html, render_options, render_project,
-    spread_times,
+    NO_ELEMENTS, RenderOutput, RenderRequest, contact_sheet, extension, extension_fits, format_name, is_still, is_video, render_frames, render_html, render_options,
+    render_project, spread_times,
 };
 use hyperframes_server::store::{bridge_can_patch, resolve_html_path};
 use rattlefx_engine::aep::import::{AepImportReport, import_aep as read_aep, import_aepx};
 use rattlefx_engine::export::encode_png;
 use rattlefx_engine::io_policy::IoPolicy;
-use rattlefx_engine::lottie::{export_comp_to_dotlottie, export_comp_to_lottie, import_dotlottie, import_lottie_json};
+use rattlefx_engine::lottie::{import_dotlottie, import_lottie_json};
 use rattlefx_engine::model::{LayerKind, Project};
 use serde_json::json;
 
@@ -45,6 +47,7 @@ impl Input {
                 .with_hint("Pass a project directory, an .html or an .ecproj file"));
         }
         let text = read_text(&path)?;
+        load_project_fonts(&path);
         let source = if ext == "ecproj" {
             Source::Ecproj(Box::new(Project::load_ecproj_str(&text).map_err(|e| HfError::new("invalid-ecproj", e))?))
         } else {
@@ -62,8 +65,11 @@ impl Input {
         }
     }
 
-    fn is_unread_html(&self) -> bool {
-        matches!(self.source, Source::Html(_)) && !bridge_can_patch()
+    fn render(&self, req: &RenderRequest) -> Result<RenderOutput, HfError> {
+        match &self.source {
+            Source::Html(html) => render_html(html, Some(&self.dir), req),
+            Source::Ecproj(project) => render_project(project, req),
+        }
     }
 
     /// The project directory's name for an index.html, else the file's own.
@@ -93,22 +99,15 @@ pub fn render(a: &RenderArgs) -> CmdResult {
     let started = Instant::now();
     let input = Input::open(&a.path)?;
     let load_ms = started.elapsed().as_secs_f64() * 1000.0;
-    if format == ExportFormat::Lottie {
-        require_readable(&input)?;
-    }
     let output = output.unwrap_or_else(|| input.project_dir().join(format!("{}.{}", input.name(), extension(format))));
     check_target(&input, &output)?;
     req.lottie_json = ext_of(&output) == "json";
 
-    let out = match &input.source {
-        Source::Html(html) => render_html(html, Some(&input.dir), &req)?,
-        Source::Ecproj(project) => {
-            let mut out = render_project(project, &req)?;
-            out.timings.parse_ms = load_ms;
-            out.timings.total_ms += load_ms;
-            out
-        }
-    };
+    let mut out = input.render(&req)?;
+    if matches!(input.source, Source::Ecproj(_)) {
+        out.timings.parse_ms = load_ms;
+        out.timings.total_ms += load_ms;
+    }
     write_file(&output, &out.bytes)?;
 
     let t = &out.timings;
@@ -140,7 +139,7 @@ pub fn render(a: &RenderArgs) -> CmdResult {
             "timings": out.timings,
             "warnings": out.warnings,
         }),
-        with_warnings(text, &out.warnings),
+        text,
     ))
 }
 
@@ -171,7 +170,7 @@ pub fn snapshot(a: &SnapshotArgs) -> CmdResult {
     }
 
     let started = Instant::now();
-    let images = render_frames(&project, &times, &options)?;
+    let images = render_frames(&project, &times, &options, None)?;
     let render_ms = started.elapsed().as_secs_f64() * 1000.0;
     let (sheet, sheet_w, sheet_h) = contact_sheet(&images, &times, CONTACT_SHEET_MAX_SIDE)?;
     let pngs = images.iter().map(encode_png).collect::<Result<Vec<_>, _>>().map_err(encode_error)?;
@@ -183,10 +182,8 @@ pub fn snapshot(a: &SnapshotArgs) -> CmdResult {
         frames.push(json!({ "time": time, "path": path, "width": image.width, "height": image.height }));
     }
     write_file(&sheet_path, &sheet)?;
-    if input.is_unread_html() {
-        // The JSON payload of this command has no place for warnings.
-        eprintln!("warning: {NO_ELEMENTS}");
-    }
+    let unread = matches!(input.source, Source::Html(_)) && !bridge_can_patch();
+    let warnings: Vec<&str> = unread.then_some(NO_ELEMENTS).into_iter().collect();
 
     let text = format!(
         "Wrote {} frames to {}\n  contact sheet {} ({sheet_w}x{sheet_h})\n  render {render_ms:.1} ms",
@@ -200,6 +197,7 @@ pub fn snapshot(a: &SnapshotArgs) -> CmdResult {
             "frames": frames,
             "contactSheet": { "path": sheet_path.display().to_string(), "width": sheet_w, "height": sheet_h },
             "renderMs": render_ms,
+            "warnings": warnings,
         }),
         text,
     ))
@@ -212,19 +210,13 @@ pub fn export_lottie(a: &ExportLottieArgs) -> CmdResult {
             .with_hint("Use a .json or .lottie output file"));
     }
     let input = Input::open(&a.path)?;
-    require_readable(&input)?;
     check_target(&input, &a.output)?;
-    let project = input.project()?;
-    let comp = project.active_comp().ok_or_else(no_comp)?;
-    let (bytes, warnings) = if ext == "json" {
-        let report = export_comp_to_lottie(comp, Some(&project));
-        (report.json.into_bytes(), report.warnings)
-    } else {
-        export_comp_to_dotlottie(comp, Some(&project)).map_err(encode_error)?
-    };
-    write_file(&a.output, &bytes)?;
-    let text = format!("Exported {} ({})", a.output.display(), size_text(bytes.len()));
-    Ok(Report::new(json!({ "output": a.output.display().to_string(), "bytes": bytes.len(), "warnings": warnings }), with_warnings(text, &warnings)))
+    let mut req = RenderRequest::new(ExportFormat::Lottie);
+    req.lottie_json = ext == "json";
+    let out = input.render(&req)?;
+    write_file(&a.output, &out.bytes)?;
+    let text = format!("Exported {} ({})", a.output.display(), size_text(out.bytes.len()));
+    Ok(Report::new(json!({ "output": a.output.display().to_string(), "bytes": out.bytes.len(), "warnings": out.warnings }), text))
 }
 
 pub fn import_lottie(a: &ConvertArgs) -> CmdResult {
@@ -274,9 +266,12 @@ pub fn convert(a: &ConvertArgs) -> CmdResult {
     let targets: &[&str] = if ext_of(&a.input) == "ecproj" { &["html"] } else { &["ecproj"] };
     check_conversion(a, &["html", "htm", "ecproj"], targets)?;
     let input = Input::open(&a.input)?;
-    require_readable(&input)?;
     match &input.source {
         Source::Ecproj(project) => write_project(a, project, Vec::new()),
+        Source::Html(_) if !bridge_can_patch() => {
+            Err(HfError::new("bridge-unavailable", "This build's HTML bridge does not read HTML elements")
+                .with_hint("Use a build with the full hyperframes-bridge"))
+        }
         Source::Html(html) => {
             let (doc, project) = compile_html_to_project(html, Some(&input.dir))?;
             let layers = active_layers(&project);
@@ -294,7 +289,7 @@ fn render_target(format: Option<&str>, output: Option<&Path>) -> Result<(ExportF
         .map(|name| {
             ExportFormat::parse(name).ok_or_else(|| {
                 HfError::new("invalid-format", format!("Unknown format '{name}'"))
-                    .with_hint("Use h264, hevc, av1, prores, webm, gif, exr, png, jpeg or lottie")
+                    .with_hint("Use h264 (or mp4), hevc, av1, prores (or mov), webm, gif, exr, png, jpeg or lottie")
             })
         })
         .transpose()?;
@@ -318,10 +313,6 @@ fn render_target(format: Option<&str>, output: Option<&Path>) -> Result<(ExportF
     Ok((format, output.map(Path::to_path_buf)))
 }
 
-fn extension_fits(format: ExportFormat, ext: &str) -> bool {
-    ext == extension(format) || matches!((format, ext), (ExportFormat::Jpeg, "jpeg") | (ExportFormat::Lottie, "json"))
-}
-
 fn check_conversion(a: &ConvertArgs, inputs: &[&str], outputs: &[&str]) -> Result<(), HfError> {
     let (from, to) = (ext_of(&a.input), ext_of(&a.output));
     if !inputs.contains(&from.as_str()) || !outputs.contains(&to.as_str()) {
@@ -334,12 +325,12 @@ fn check_conversion(a: &ConvertArgs, inputs: &[&str], outputs: &[&str]) -> Resul
     if same_file(&a.input, &a.output) {
         return Err(overwrites_source(&a.output));
     }
-    check_not_dir(&a.output)
+    check_replaceable(&a.output)
 }
 
 /// Refuses, before any slow work, to replace the input or media that the composition uses.
 fn check_target(input: &Input, output: &Path) -> Result<(), HfError> {
-    check_not_dir(output)?;
+    check_replaceable(output)?;
     if !output.exists() {
         return Ok(());
     }
@@ -351,9 +342,11 @@ fn check_target(input: &Input, output: &Path) -> Result<(), HfError> {
     Ok(())
 }
 
-fn check_not_dir(output: &Path) -> Result<(), HfError> {
-    if output.is_dir() {
-        return Err(HfError::new("invalid-output", format!("{} is a directory", output.display())).with_hint("Name a file"));
+/// `write_output` refuses these too, but only after the render.
+fn check_replaceable(output: &Path) -> Result<(), HfError> {
+    if fs::metadata(output).is_ok_and(|m| !m.is_file()) {
+        return Err(HfError::new("invalid-output", format!("{} is not a regular file", output.display()))
+            .with_hint("Name a file to create or replace"));
     }
     Ok(())
 }
@@ -393,7 +386,7 @@ fn write_project(a: &ConvertArgs, project: &Project, mut warnings: Vec<String>) 
             "bytes": text.len(),
             "warnings": warnings,
         }),
-        with_warnings(summary, &warnings),
+        summary,
     ))
 }
 
@@ -414,15 +407,6 @@ fn lost_layers(expected: usize, kept: usize) -> HfError {
     }
 }
 
-/// Data exports of HTML that the bridge cannot read would be empty files.
-fn require_readable(input: &Input) -> Result<(), HfError> {
-    if input.is_unread_html() {
-        return Err(HfError::new("bridge-unavailable", "This build's HTML bridge does not read HTML elements")
-            .with_hint("Use a build with the full hyperframes-bridge, or an .ecproj input"));
-    }
-    Ok(())
-}
-
 fn ext_of(path: &Path) -> String {
     path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase()
 }
@@ -440,9 +424,8 @@ fn io_error(path: &Path, e: &std::io::Error) -> HfError {
     HfError::new(code, format!("Cannot open {}: {e}", path.display()))
 }
 
-/// Atomic, and creates missing parent directories.
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), HfError> {
-    IoPolicy::unrestricted().write_bytes(path, bytes).map(|_| ()).map_err(|e| HfError::new("io-error", e))
+    write_output(&IoPolicy::unrestricted(), path, bytes).map(|_| ())
 }
 
 fn encode_error(message: String) -> HfError {
@@ -455,11 +438,4 @@ fn no_comp() -> HfError {
 
 fn size_text(bytes: usize) -> String {
     if bytes < 1 << 20 { format!("{:.1} KiB", bytes as f64 / 1024.0) } else { format!("{:.1} MiB", bytes as f64 / f64::from(1 << 20)) }
-}
-
-fn with_warnings(mut text: String, warnings: &[String]) -> String {
-    for w in warnings {
-        text += &format!("\nwarning: {w}");
-    }
-    text
 }

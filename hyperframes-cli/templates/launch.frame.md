@@ -13,12 +13,12 @@ colors:
   muted: "#6a6257"
 
 typography:
-  name: { fontFamily: "Inter", fontSize: "{{u 330}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ground}" }
-  hero: { fontFamily: "Inter", fontSize: "{{u 176}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
-  claim: { fontFamily: "Inter", fontSize: "{{u 84}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
-  promise: { fontFamily: "Inter", fontSize: "{{u 60}}px", fontWeight: 700, lineHeight: 1.1, color: "{colors.ground}" }
-  body: { fontFamily: "Inter", fontSize: "{{u 38}}px", fontWeight: 400, lineHeight: 1.35, color: "{colors.muted}" }
-  label: { fontFamily: "Inter", fontSize: "{{u 30}}px", fontWeight: 700, lineHeight: 1, color: "{colors.muted}" }
+  name: { fontFamily: "Inter", fontSize: "{{u 330 256 256}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ground}" }
+  hero: { fontFamily: "Inter", fontSize: "{{u 176 120 120}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
+  claim: { fontFamily: "Inter", fontSize: "{{u 84 106 110}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
+  promise: { fontFamily: "Inter", fontSize: "{{u 60 60 64}}px", fontWeight: 700, lineHeight: 1.1, color: "{colors.ground}" }
+  body: { fontFamily: "Inter", fontSize: "{{u 44 44 50}}px", fontWeight: 400, lineHeight: 1.3, color: "{colors.muted}" }
+  label: { fontFamily: "Inter", fontSize: "{{u 44}}px", fontWeight: 700, lineHeight: 1, color: "{colors.muted}" }
 
 spacing:
   title-safe: "10% of the frame on every side"

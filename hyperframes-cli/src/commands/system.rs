@@ -234,13 +234,12 @@ pub fn verify(a: &VerifyArgs) -> CmdResult {
         })?;
     let has = |file: &str| repo.join(file).is_file();
     let mut steps = Vec::new();
+    let absent = |file: &str| Err(format!("{file} is not in this checkout"));
     for (name, script) in [("proof-lint", "tools/check_proofs.py"), ("crate-integrity", "tools/check_crates.py")] {
-        if has(script) {
-            steps.push(step(name, command("python3", &[script], &repo)));
-        }
+        steps.push(step(name, if has(script) { command("python3", &[script], &repo) } else { absent(script) }));
     }
-    if has("tools/verify-antt.sh") {
-        let kernel = match antt(Some(&repo)) {
+    let kernel = if has("tools/verify-antt.sh") {
+        match antt(Some(&repo)) {
             (Some(program), Some(upstream)) if upstream.join("antt/lib/native").is_dir() => {
                 let core = std::env::var_os("ANTT_CORE")
                     .map(PathBuf::from)
@@ -256,22 +255,32 @@ pub fn verify(a: &VerifyArgs) -> CmdResult {
             }
             (None, _) => Err("antt is not installed".to_string()),
             _ => Err("No Rattle checkout with antt/lib; set RATTLE_UPSTREAM".to_string()),
-        };
-        steps.push(step("antt-kernel", kernel));
+        }
+    } else {
+        absent("tools/verify-antt.sh")
+    };
+    steps.push(step("antt-kernel", kernel));
+    let vectors = "rust-engine/tests/verification_formulas.rs";
+    let cargo_args = ["test", "-p", "rattlefx-engine", "--test", "verification_formulas"];
+    steps.push(step("engine-vectors", if has(vectors) { command("cargo", &cargo_args, &repo) } else { absent(vectors) }));
+
+    let named = |status: &str| steps.iter().filter(|s| s.1 == status).map(|s| s.0).collect::<Vec<_>>();
+    let (passed, failed, unchecked) = (named("passed").len(), named("failed").len(), named("skipped"));
+    let skipped = unchecked.len();
+    let mut summary = format!("{passed} passed, {failed} failed, {skipped} skipped");
+    if skipped > 0 {
+        summary.push_str(&format!("; not verified: {}", unchecked.join(", ")));
     }
-    if has("rust-engine/tests/verification_formulas.rs") {
-        let args = ["test", "-p", "rattlefx-engine", "--test", "verification_formulas"];
-        steps.push(step("engine-vectors", command("cargo", &args, &repo)));
+    if passed == 0 {
+        summary.push_str("; nothing was verified");
     }
-    let count = |status: &str| steps.iter().filter(|s| s.1 == status).count();
-    let (passed, failed, skipped) = (count("passed"), count("failed"), count("skipped"));
     let mut text: String = steps.iter().map(|(n, s, d)| format!("{s:<8}{n:<18}{d}\n")).collect();
-    text.push_str(&format!("{passed} passed, {failed} failed, {skipped} skipped"));
+    text.push_str(&summary);
     let steps: Vec<Value> =
         steps.iter().map(|(n, s, d)| json!({ "name": n, "status": s, "detail": d })).collect();
     let body = json!({
         "repo": repo.display().to_string(), "steps": steps,
-        "passed": passed, "failed": failed, "skipped": skipped,
+        "passed": passed, "failed": failed, "skipped": skipped, "summary": summary,
     });
-    Ok(Report::new(body, text).failed_if(failed > 0))
+    Ok(Report::new(body, text).failed_if(failed > 0 || passed == 0))
 }

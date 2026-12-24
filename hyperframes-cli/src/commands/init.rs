@@ -1,5 +1,6 @@
 use std::fs;
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use hyperframes_server::HfError;
@@ -9,10 +10,30 @@ use crate::cli::{InitArgs, Template};
 use crate::output::{CmdResult, Report, usage_error};
 
 const MCP_JSON: &str = include_str!("../../templates/mcp.json");
-const KEEP: &str = "assets/.gitkeep";
+
+/// The engine does not read system fonts, so a project without its own would get a pixel font.
+const FONTS: [(&str, &[u8]); 4] = [
+    ("assets/fonts/Inter-Regular.ttf", include_bytes!("../../../assets/fonts/Inter-Regular.ttf")),
+    ("assets/fonts/Inter-Medium.ttf", include_bytes!("../../../assets/fonts/Inter-Medium.ttf")),
+    ("assets/fonts/Inter-SemiBold.ttf", include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf")),
+    ("assets/fonts/OFL-Inter.txt", include_bytes!("../../../assets/fonts/OFL-Inter.txt")),
+];
 
 /// How far positions may spread past the type scale, so that a landscape design still fills a portrait frame.
 const MAX_SPREAD: f64 = 1.6;
+
+/// What `render` accepts, so that every project can be rendered at its own rate.
+const FPS: RangeInclusive<f64> = 1.0..=240.0;
+
+/// One day. Longer than any film, and short enough that times keep their microseconds and frame counts fit in 32 bits.
+const MAX_DURATION: f64 = 86_400.0;
+
+/// The canvas on which the numbers of a layout are written, in the order of the values in a token.
+const LAYOUTS: [(f64, f64); 3] = [(1920.0, 1080.0), (1080.0, 1080.0), (1080.0, 1920.0)];
+
+/// Aspect ratios from which the wide layout, and below which the tall one, keeps type larger than the square one would.
+const WIDE_FROM: f64 = 1.6;
+const TALL_BELOW: f64 = 0.65;
 
 /// A template and the size, rate and length its numbers are written for.
 struct Source {
@@ -51,9 +72,18 @@ fn source(template: Template) -> Source {
 
 pub fn run(a: &InitArgs) -> CmdResult {
     let src = source(a.template);
-    let fps = positive("--fps", a.fps.unwrap_or(src.fps))?;
+    let fps = a.fps.unwrap_or(src.fps);
+    if !FPS.contains(&fps) {
+        return Err(usage_error(format!("--fps must be from {} to {}, not {fps}", FPS.start(), FPS.end())));
+    }
+    let duration = a.duration.unwrap_or(src.duration);
+    if !(duration > 0.0 && duration <= MAX_DURATION) {
+        return Err(usage_error(format!(
+            "--duration must be above 0 and at most {MAX_DURATION} seconds, not {duration}"
+        )));
+    }
     // Scene times are rounded the same way, so the last scene ends exactly with the video.
-    let duration = round(positive("--duration", a.duration.unwrap_or(src.duration))?, 1e6);
+    let duration = round(duration, 1e6);
     if duration * fps < 1.0 {
         return Err(usage_error(format!("--duration {duration} is shorter than one frame at {fps} fps")));
     }
@@ -61,19 +91,18 @@ pub fn run(a: &InitArgs) -> CmdResult {
         Target { width: a.width.unwrap_or(src.width), height: a.height.unwrap_or(src.height), fps, duration };
 
     let mut files = vec![
-        ("index.html", fill(src.html, &src, &target)?),
-        ("frame.md", fill(src.frame_md, &src, &target)?),
+        ("index.html", fill(src.html, &src, &target)?.into_bytes()),
+        ("frame.md", fill(src.frame_md, &src, &target)?.into_bytes()),
     ];
     if !a.no_mcp {
-        files.push((".mcp.json", MCP_JSON.to_string()));
+        files.push((".mcp.json", MCP_JSON.as_bytes().to_vec()));
     }
     refuse_conflicts(&a.dir, &files, a.force)?;
 
-    let assets = a.dir.join("assets");
-    fs::create_dir_all(&assets).map_err(|e| write_failed(&assets, &e))?;
-    if fs::symlink_metadata(a.dir.join(KEEP)).is_err() {
-        files.push((KEEP, String::new()));
-    }
+    let fonts = a.dir.join("assets/fonts");
+    fs::create_dir_all(&fonts).map_err(|e| write_failed(&fonts, &e))?;
+    // The user's own copy of a font stays, even with --force.
+    files.extend(FONTS.iter().filter(|f| fs::symlink_metadata(a.dir.join(f.0)).is_err()).map(|f| (f.0, f.1.to_vec())));
     for (name, content) in &files {
         let path = a.dir.join(name);
         fs::write(&path, content).map_err(|e| write_failed(&path, &e))?;
@@ -102,19 +131,11 @@ pub fn run(a: &InitArgs) -> CmdResult {
     ))
 }
 
-fn positive(flag: &str, value: f64) -> Result<f64, HfError> {
-    if value.is_finite() && value > 0.0 {
-        Ok(value)
-    } else {
-        Err(usage_error(format!("{flag} must be a finite number above 0, not {value}")))
-    }
-}
-
 fn write_failed(path: &Path, e: &io::Error) -> HfError {
     HfError::new("write-failed", format!("Cannot write {}: {e}", path.display()))
 }
 
-fn refuse_conflicts(dir: &Path, files: &[(&str, String)], force: bool) -> Result<(), HfError> {
+fn refuse_conflicts(dir: &Path, files: &[(&str, Vec<u8>)], force: bool) -> Result<(), HfError> {
     if dir.exists() && !dir.is_dir() {
         return Err(HfError::new("not-a-directory", format!("{} is not a directory", dir.display())));
     }
@@ -156,10 +177,12 @@ struct Target {
     duration: f64,
 }
 
-/// Replaces the `{{...}}` tokens. Numbers in them are in the template's own pixels and seconds:
+/// Replaces the `{{...}}` tokens. Pixels in them are those of a layout's canvas, seconds those of the template:
 ///
 /// - `width`, `height`, `fps`, `duration`: the value of the project
-/// - `x N`, `y N`: a position; `w N`, `h N`: a box size; `u N`: type, strokes, radii and travel
+/// - `x N`, `y N`: a position; `w N`, `h N`: a box size; `u N`: type, strokes, radii and travel.
+///   `N` is one number for all layouts, or three: wide, square, tall. A position can be `A+B` or `A-B`:
+///   `A` spreads with the frame, `B` scales with type, which keeps the lines of a headline together
 /// - `t E`: a time; `len E E`: the time between two. `E` is `A`, `A+B` or `A-B`: `A` is a point of the
 ///   story and follows the duration, `B` is a move and only gets shorter, so a long video holds longer
 ///   instead of moving in slow motion.
@@ -183,17 +206,19 @@ fn bad_token(token: &str) -> HfError {
 
 fn value(token: &str, src: &Source, target: &Target) -> Option<String> {
     let (width, height) = (f64::from(target.width), f64::from(target.height));
-    let (src_width, src_height) = (f64::from(src.width), f64::from(src.height));
-    let unit = (width / src_width).min(height / src_height);
-    let spread_x = (width / src_width).min(unit * MAX_SPREAD);
-    let spread_y = (height / src_height).min(unit * MAX_SPREAD);
+    let layout = match width / height {
+        ratio if ratio >= WIDE_FROM => 0,
+        ratio if ratio < TALL_BELOW => 2,
+        _ => 1,
+    };
+    let (base_width, base_height) = LAYOUTS[layout];
+    let unit = (width / base_width).min(height / base_height);
+    let spread_x = (width / base_width).min(unit * MAX_SPREAD);
+    let spread_y = (height / base_height).min(unit * MAX_SPREAD);
     let stretch = target.duration / src.duration;
     let time = |expr: &str| -> Option<f64> {
-        let (point, offset) = match expr.find(['+', '-']) {
-            Some(i) => (expr.get(..i)?, expr.get(i..)?.parse::<f64>().ok()?),
-            None => (expr, 0.0),
-        };
-        Some(round(point.parse::<f64>().ok()? * stretch + offset * stretch.min(1.0), 1e6))
+        let (point, offset) = split_offset(expr)?;
+        Some(round(point * stretch + offset * stretch.min(1.0), 1e6))
     };
 
     let mut parts = token.split_whitespace();
@@ -206,21 +231,29 @@ fn value(token: &str, src: &Source, target: &Target) -> Option<String> {
         ("duration", []) => target.duration,
         ("t", [at]) => time(at)?,
         ("len", [from, to]) => round(time(to)? - time(from)?, 1e6),
-        (_, [n]) => {
-            let n: f64 = n.parse().ok()?;
+        (_, values @ ([_] | [_, _, _])) => {
+            let (n, offset) = split_offset(values.get(layout).or(values.first())?)?;
             let px = match kind {
-                "x" => width / 2.0 + (n - src_width / 2.0) * spread_x,
-                "y" => height / 2.0 + (n - src_height / 2.0) * spread_y,
+                "x" => width / 2.0 + (n - base_width / 2.0) * spread_x,
+                "y" => height / 2.0 + (n - base_height / 2.0) * spread_y,
                 "w" => n * spread_x,
                 "h" => n * spread_y,
                 "u" => n * unit,
                 _ => return None,
             };
-            round(px, 1e2)
+            round(px + offset * unit, 1e2)
         }
         _ => return None,
     };
     Some(number.to_string())
+}
+
+/// `A`, `A+B` or `A-B` as `(A, B)`.
+fn split_offset(expr: &str) -> Option<(f64, f64)> {
+    match expr.find(['+', '-']) {
+        Some(i) => Some((expr.get(..i)?.parse().ok()?, expr.get(i..)?.parse().ok()?)),
+        None => Some((expr.parse().ok()?, 0.0)),
+    }
 }
 
 fn round(value: f64, steps: f64) -> f64 {

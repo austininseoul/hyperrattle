@@ -9,6 +9,13 @@ use rattlefx_engine::effects::{EffectSpec, builtin_presets, effect_catalog};
 use rattlefx_engine::model::PropValue;
 use serde_json::{Map, Value, json};
 
+use crate::store::{UNREAD_HTML, bridge_can_patch};
+
+/// What a client must know before it trusts facts about a document.
+fn document_warnings() -> Vec<&'static str> {
+    if bridge_can_patch() { Vec::new() } else { vec![UNREAD_HTML] }
+}
+
 pub fn orientation(width: u32, height: u32) -> &'static str {
     match width.cmp(&height) {
         std::cmp::Ordering::Greater => "landscape",
@@ -46,6 +53,7 @@ pub fn info_json(doc: &CompositionDocument, path: Option<&Path>) -> Value {
         "effects": effects,
         "expressions": expressions,
         "keyframes": keyframes,
+        "warnings": document_warnings(),
     })
 }
 
@@ -73,6 +81,7 @@ pub fn timeline_json(doc: &CompositionDocument) -> Value {
         "fps": doc.fps,
         "duration": doc.duration,
         "tracks": tracks,
+        "warnings": document_warnings(),
     })
 }
 

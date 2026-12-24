@@ -4,9 +4,10 @@ mod api;
 mod files;
 mod ws;
 
-use std::fs;
+use std::fs::Metadata;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -19,14 +20,16 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::serve::ListenerExt;
+use hyperframes_bridge::CompositionDocument;
 use rattlefx_engine::io_policy::IoPolicy;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Semaphore, broadcast, watch};
 use tokio::time::{sleep, timeout};
 
 use crate::error::HfError;
-use crate::store::{Change, ProjectStore, denied, resolve_html_path};
+use crate::guard::html_path;
+use crate::store::{Change, ProjectStore, canonical, denied, project_dir};
 
 /// Fits an HTML document of several MB, also after JSON escaping.
 const MAX_BODY: usize = 32 << 20;
@@ -158,13 +161,16 @@ struct Event {
 
 struct Shared {
     store: ProjectStore,
-    published: u64,
     /// The last `html` event, for clients whose queue overflowed.
     latest: Option<Event>,
 }
 
 struct App {
     shared: Mutex<Shared>,
+    /// The last published revision, readable while an edit holds `shared`.
+    published: AtomicU64,
+    /// Each export takes most of the free memory for itself.
+    exports: Arc<Semaphore>,
     events: broadcast::Sender<Event>,
     shutdown: watch::Sender<bool>,
     html_path: PathBuf,
@@ -174,21 +180,28 @@ struct App {
 
 impl App {
     fn open(project: PathBuf, studio_dir: Option<PathBuf>) -> Result<Self, HfError> {
-        let not_found = |p: &PathBuf, e| HfError::new("not-found", format!("Cannot open {}: {e}", p.display()));
-        let html_path = resolve_html_path(&project)?;
-        let html_path = fs::canonicalize(&html_path).map_err(|e| not_found(&html_path, e))?;
-        let project_dir = html_path.parent().ok_or_else(|| HfError::new("not-found", "The project file has no directory"))?.to_path_buf();
-        let studio_dir = studio_dir.map(|d| fs::canonicalize(&d).map_err(|e| not_found(&d, e))).transpose()?;
+        let named = html_path(&project)?;
+        let project_dir = project_dir(&named)?;
+        let html_path = canonical(&named)?;
+        if !html_path.starts_with(&project_dir) {
+            let message = format!("{} links to {}, outside its directory", named.display(), html_path.display());
+            return Err(HfError::new("access-denied", message)
+                .with_hint("Open the project directory that holds the real file, or replace the link with the file"));
+        }
+        // `IoPolicy` takes relative paths from its root, not from the working directory.
+        let named = project_dir.join(named.file_name().unwrap_or_default());
+        let studio_dir = studio_dir.map(|d| canonical(&d)).transpose()?;
         if let Some(dir) = &studio_dir
             && !dir.join("index.html").is_file()
         {
             return Err(HfError::new("not-found", format!("No index.html in the studio bundle {}", dir.display())));
         }
         let io = IoPolicy::confined(&project_dir, &project_dir).map_err(denied)?;
-        let store = ProjectStore::open(&html_path, io)?;
-        let published = store.revision();
+        let store = ProjectStore::open(&named, io)?;
         Ok(Self {
-            shared: Mutex::new(Shared { store, published, latest: None }),
+            published: AtomicU64::new(store.revision()),
+            exports: Arc::new(Semaphore::new(1)),
+            shared: Mutex::new(Shared { store, latest: None }),
             events: broadcast::Sender::new(EVENT_QUEUE),
             shutdown: watch::Sender::new(false),
             html_path,
@@ -211,16 +224,14 @@ impl App {
     /// Runs one edit and publishes every revision it made before another edit can start.
     fn mutate(&self, origin: &str, edit: impl FnOnce(&mut ProjectStore) -> Result<(Value, Change), HfError>) -> Result<(Value, Change), HfError> {
         let mut shared = self.lock();
-        // The store takes in a pending disk edit on its own and keeps it even if `edit` fails.
-        // A read failure comes back from `edit` itself.
-        let _ = self.ingest(&mut shared);
         let result = edit(&mut shared.store);
-        if shared.store.revision() != shared.published {
-            let label = match &result {
-                Ok((_, change)) => change.label.clone(),
-                Err(_) => shared.store.undo_label().unwrap_or_default().to_string(),
-            };
-            self.publish(&mut shared, &label, origin);
+        // The store keeps a disk edit that it found first, even if `edit` fails.
+        self.publish_disk_edit(&mut shared);
+        if shared.store.revision() != self.published.load(Ordering::Acquire) {
+            let label = result.as_ref().map(|(_, change)| change.label.clone()).unwrap_or_default();
+            let Shared { store, latest } = &mut *shared;
+            let undo = (store.undo_label().is_some(), store.redo_label().is_some());
+            *latest = Some(self.publish(store.revision(), store.html(), store.doc(), &label, origin, undo));
         }
         result
     }
@@ -228,7 +239,8 @@ impl App {
     /// Picks up an edit another program made to the file.
     fn reload(&self) -> Result<Change, HfError> {
         let mut shared = self.lock();
-        let change = self.ingest(&mut shared)?;
+        let change = shared.store.reload_from_disk()?;
+        self.publish_disk_edit(&mut shared);
         Ok(change.unwrap_or_else(|| Change {
             label: "Reload".to_string(),
             revision: shared.store.revision(),
@@ -238,35 +250,46 @@ impl App {
         }))
     }
 
-    fn ingest(&self, shared: &mut Shared) -> Result<Option<Change>, HfError> {
-        let change = shared.store.reload_from_disk()?;
-        if let Some(change) = &change {
-            self.publish(shared, &change.label, "disk");
+    fn publish_disk_edit(&self, shared: &mut Shared) {
+        if let Some(edit) = shared.store.take_disk_edit() {
+            // It is a new step, so there was something to undo and nothing to redo.
+            shared.latest = Some(self.publish(edit.revision, &edit.html, &edit.doc, edit.label, "disk", (true, false)));
         }
-        Ok(change)
     }
 
     /// Runs under the lock, so events leave in revision order.
-    fn publish(&self, shared: &mut Shared, label: &str, origin: &str) {
-        let store = &shared.store;
+    fn publish(&self, revision: u64, html: &str, doc: &CompositionDocument, label: &str, origin: &str, (can_undo, can_redo): (bool, bool)) -> Event {
         let text = json!({
             "type": "html",
-            "revision": store.revision(),
-            "html": store.html(),
-            "document": store.doc(),
+            "revision": revision,
+            "html": html,
+            "document": doc,
             "label": label,
             "origin": origin,
             "changed": true,
-            "canUndo": store.undo_label().is_some(),
-            "canRedo": store.redo_label().is_some(),
+            "canUndo": can_undo,
+            "canRedo": can_redo,
         })
         .to_string();
-        let event = Event { revision: Some(store.revision()), text: text.into() };
-        shared.published = store.revision();
-        shared.latest = Some(event.clone());
+        let event = Event { revision: Some(revision), text: text.into() };
+        self.published.store(revision, Ordering::Release);
         // An error only means that no client is connected.
-        let _ = self.events.send(event);
+        let _ = self.events.send(event.clone());
+        event
     }
+}
+
+/// What changes when a file is written or replaced. A replacement can keep the time and the
+/// length, but on Unix not the inode or the change time as well.
+#[cfg(unix)]
+fn fingerprint(m: &Metadata) -> impl PartialEq + Copy + use<> {
+    use std::os::unix::fs::MetadataExt;
+    (m.modified().ok(), m.len(), m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
+}
+
+#[cfg(not(unix))]
+fn fingerprint(m: &Metadata) -> impl PartialEq + Copy + use<> {
+    (m.modified().ok(), m.len())
 }
 
 async fn stopped(mut shutdown: watch::Receiver<bool>) {
@@ -280,7 +303,7 @@ async fn watch_file(app: &Arc<App>) {
     let mut reported: Option<HfError> = None;
     loop {
         sleep(POLL).await;
-        let state = tokio::fs::metadata(&app.html_path).await.ok().map(|m| (m.modified().ok(), m.len()));
+        let state = tokio::fs::metadata(&app.html_path).await.ok().map(|m| fingerprint(&m));
         // Two equal polls: the writer has finished, or the file is really gone.
         let settled = previous == Some(state);
         previous = Some(state);
@@ -318,7 +341,7 @@ impl From<HfError> for ApiError {
             "access-denied" | "origin-refused" => StatusCode::FORBIDDEN,
             "nothing-to-undo" | "nothing-to-redo" => StatusCode::CONFLICT,
             "bridge-unavailable" => StatusCode::NOT_IMPLEMENTED,
-            "internal-error" | "io-error" | "lock-failed" | "render-error" | "encode-error" => StatusCode::INTERNAL_SERVER_ERROR,
+            "internal-error" | "io-error" | "lock-failed" | "backup-failed" | "render-error" | "encode-error" => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::BAD_REQUEST,
         };
         Self(status, e)

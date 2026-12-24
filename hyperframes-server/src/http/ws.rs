@@ -15,12 +15,12 @@ use base64::engine::general_purpose::STANDARD;
 use hyperframes_bridge::ExportFormat;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::time::timeout;
 
 use super::api::{FrameSpec, render_frame, run_command};
 use crate::guard::parse_ops;
-use super::{ApiError, App, GRACE, MAX_BODY, stopped};
+use super::{ApiError, App, Event, GRACE, MAX_BODY, stopped};
 use crate::error::HfError;
 use crate::store::{Change, ProjectStore, resolve_html_path};
 
@@ -61,6 +61,12 @@ pub async fn upgrade(State(app): State<Arc<App>>, upgrade: Result<WebSocketUpgra
     }))
 }
 
+struct Reply {
+    text: String,
+    /// The state the reply is about.
+    revision: Option<u64>,
+}
+
 /// Returns when the client is gone.
 async fn serve(app: &Arc<App>, socket: &mut WebSocket) -> Result<(), axum::Error> {
     // Subscribing first means that a change made while `hello` is built is not lost.
@@ -71,7 +77,7 @@ async fn serve(app: &Arc<App>, socket: &mut WebSocket) -> Result<(), axum::Error
     };
     send(socket, hello.into()).await?;
 
-    let mut job: Option<Pin<Box<dyn Future<Output = String> + Send>>> = None;
+    let mut job: Option<Pin<Box<dyn Future<Output = Reply> + Send>>> = None;
     loop {
         let idle = job.is_none();
         let running = async {
@@ -81,28 +87,25 @@ async fn serve(app: &Arc<App>, socket: &mut WebSocket) -> Result<(), axum::Error
             }
         };
         tokio::select! {
-            biased;
+            // Not `biased`: in a burst of edits the client's own requests need their turn too.
             event = events.recv() => {
-                let event = match event {
-                    Ok(event) => event,
-                    // The queue overflowed. Its newest document replaces everything that was lost.
-                    Err(RecvError::Lagged(_)) => match app.run(|a| Ok(a.lock().latest.clone())).await {
-                        Ok(Some(event)) => event,
-                        _ => continue,
-                    },
-                    Err(RecvError::Closed) => return Ok(()),
-                };
-                if let Some(revision) = event.revision {
-                    if revision <= seen {
-                        continue;
-                    }
-                    seen = revision;
+                if matches!(event, Err(RecvError::Closed)) {
+                    return Ok(());
                 }
-                send(socket, event.text).await?;
+                forward(app, socket, &mut seen, event).await?;
             }
             reply = running => {
                 job = None;
-                send(socket, reply.into()).await?;
+                // The change a reply speaks of comes first; it is in the queue already.
+                while reply.revision.is_some_and(|r| seen < r) {
+                    let event = match events.try_recv() {
+                        Ok(event) => Ok(event),
+                        Err(TryRecvError::Lagged(n)) => Err(RecvError::Lagged(n)),
+                        Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                    };
+                    forward(app, socket, &mut seen, event).await?;
+                }
+                send(socket, reply.text.into()).await?;
             }
             // Not reading while a request runs keeps a flooding client from queueing work here.
             message = socket.recv(), if idle => match message {
@@ -117,6 +120,24 @@ async fn serve(app: &Arc<App>, socket: &mut WebSocket) -> Result<(), axum::Error
             },
         }
     }
+}
+
+async fn forward(app: &Arc<App>, socket: &mut WebSocket, seen: &mut u64, event: Result<Event, RecvError>) -> Result<(), axum::Error> {
+    let event = match event {
+        Ok(event) => event,
+        // The queue overflowed. Its newest document replaces everything that was lost.
+        Err(_) => match app.run(|a| Ok(a.lock().latest.clone())).await {
+            Ok(Some(event)) => event,
+            _ => return Ok(()),
+        },
+    };
+    if let Some(revision) = event.revision {
+        if revision <= *seen {
+            return Ok(());
+        }
+        *seen = revision;
+    }
+    send(socket, event.text).await
 }
 
 async fn send(socket: &mut WebSocket, text: Utf8Bytes) -> Result<(), axum::Error> {
@@ -139,11 +160,12 @@ fn hello(app: &App) -> Result<(String, u64), HfError> {
     Ok((text, store.revision()))
 }
 
-async fn answer(app: Arc<App>, text: Utf8Bytes) -> String {
+async fn answer(app: Arc<App>, text: Utf8Bytes) -> Reply {
+    let failed = |id, e: &HfError| Reply { text: error_text(id, e), revision: None };
     let invalid = |e: serde_json::Error| HfError::new("invalid-message", format!("Invalid message: {e}"));
     let mut message: Value = match serde_json::from_str(&text) {
         Ok(v) => v,
-        Err(e) => return error_text(None, &invalid(e)),
+        Err(e) => return failed(None, &invalid(e)),
     };
     let id = message.as_object_mut().and_then(|m| m.remove("id"));
     let result = match serde_json::from_value(message) {
@@ -151,8 +173,8 @@ async fn answer(app: Arc<App>, text: Utf8Bytes) -> String {
         Err(e) => Err(invalid(e)),
     };
     match result {
-        Ok(reply) => with_id(reply, id),
-        Err(e) => error_text(id, &e),
+        Ok(reply) => Reply { revision: reply["revision"].as_u64(), text: with_id(reply, id) },
+        Err(e) => failed(id, &e),
     }
 }
 
@@ -187,6 +209,7 @@ fn handle(app: &App, message: ClientMessage) -> Result<Value, HfError> {
                 "mime": frame.mime,
                 "data": STANDARD.encode(&frame.bytes),
                 "renderMs": frame.render_ms,
+                "warnings": frame.warnings,
             }))
         }
         ClientMessage::Reload { path } => {

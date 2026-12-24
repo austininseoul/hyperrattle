@@ -6,13 +6,16 @@
     <title>Blank</title>
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-Regular.ttf"); font-weight: 100 400; }
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-Medium.ttf"); font-weight: 500; }
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-SemiBold.ttf"); font-weight: 600 900; }
       :root { --ground: #f3f1ec; --ink: #17181a; --accent: #1f4bd8; }
       * { margin: 0; padding: 0; box-sizing: border-box; }
       html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); }
       #root { position: relative; width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); font-family: Inter, sans-serif; }
       .clip { position: absolute; }
-      #rule { left: {{x 192}}px; top: {{y 432}}px; width: {{u 96}}px; height: {{u 10}}px; background: var(--accent); }
-      #title { left: {{x 192}}px; top: {{y 480}}px; width: {{w 1536}}px; font-size: {{u 136}}px; font-weight: 900; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; color: var(--ink); }
+      #rule { left: {{x 192 108 108}}px; top: {{y 432 440 860}}px; width: {{u 96}}px; height: {{u 10}}px; background: var(--accent); }
+      #title { left: {{x 192 108 108}}px; top: {{y 432+48 440+44 860+44}}px; width: {{w 1536 864 864}}px; font-size: {{u 160 116 116}}px; font-weight: 900; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; color: var(--ink); }
     </style>
   </head>
   <body>

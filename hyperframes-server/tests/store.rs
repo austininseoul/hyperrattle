@@ -99,3 +99,85 @@ fn a_write_respects_and_keeps_the_file_mode() -> Test {
     assert_eq!(fs::metadata(project.file())?.permissions().mode() & 0o777, 0o640);
     Ok(())
 }
+
+#[test]
+fn an_unreadable_file_is_kept_as_a_backup() -> Test {
+    let project = Project::new("backup")?;
+    let mut store = ProjectStore::open(&project.0, IoPolicy::confined(&project.0, &project.0)?)?;
+    let bad: [(&[u8], &str); 3] = [(b"KEEP \xff", "two"), (b"KEEP \xfe", "two"), (b" ", "three")];
+    for (n, (bytes, next)) in bad.into_iter().enumerate() {
+        fs::write(project.file(), bytes)?;
+        let revision = store.revision();
+        assert!(store.set_html(" ".to_string(), "Set HTML").is_err());
+        let change = store.set_html(page(next), "Set HTML")?;
+        let backup = project.0.join(format!("index.html.backup-{}", n + 1));
+        assert!(change.changed && change.html_changed && change.revision > revision, "{change:?}");
+        assert!(change.warnings.iter().any(|w| w.contains(&backup.display().to_string())), "{change:?}");
+        assert_eq!((fs::read(backup)?.as_slice(), project.on_disk()?), (bytes, page(next)));
+    }
+    assert_eq!(fs::read_dir(&project.0)?.count(), 4);
+
+    fs::remove_file(project.file())?;
+    assert_eq!(store.set_html(page("four"), "Set HTML")?.warnings, Vec::<String>::new());
+    // What cannot be read cannot be backed up, so it must stay.
+    fs::remove_file(project.file())?;
+    fs::create_dir(project.file())?;
+    assert_eq!(code(store.set_html(page("five"), "Set HTML")).as_deref(), Some("backup-failed"));
+    assert!(project.file().is_dir());
+    Ok(())
+}
+
+#[test]
+fn the_composition_of_the_html_stays_active() -> Test {
+    let project = Project::new("comp")?;
+    let mut store = ProjectStore::open(&project.0, IoPolicy::unrestricted())?;
+    let active = store.project().active_comp_id;
+    let (_, change) = store.command("comp.new", json!({ "name": "Z" }))?;
+    assert!(change.warnings.iter().any(|w| w.contains("not saved")), "{change:?}");
+    assert_eq!((store.project().active_comp_id, project.on_disk()?), (active, page("one")));
+
+    let (_, change) = store.command("comp.setActive", json!({ "comp": "Z" }))?;
+    assert!(!change.changed && change.warnings.len() == 1, "{change:?}");
+    assert_eq!(store.project().active_comp_id, active);
+
+    let before = store.project().clone();
+    let refused = store.command("comp.delete", json!({ "comp": active }));
+    assert_eq!(code(refused).as_deref(), Some("command-refused"));
+    assert!(*store.project() == before && project.on_disk()? == page("one"));
+    Ok(())
+}
+
+#[test]
+fn saving_a_copy_is_no_edit() -> Test {
+    let project = Project::new("copy")?;
+    let mut store = ProjectStore::open(&project.0, IoPolicy::unrestricted())?;
+    for id in ["file.saveAs", "file.save"] {
+        let (_, change) = store.command(id, json!({ "path": project.0.join("copy.ecproj") }))?;
+        assert!(!change.changed && change.warnings.is_empty(), "{id}: {change:?}");
+    }
+    assert_eq!((store.undo_label(), store.revision()), (None, 1));
+    Ok(())
+}
+
+#[test]
+fn a_partly_saved_change_warns() -> Test {
+    let project = Project::new("partly")?;
+    let mut store = ProjectStore::open(&project.0, IoPolicy::unrestricted())?;
+    let (added, change) = store.with_session("batch", |s| {
+        s.dispatch("layer.newSolid", json!({ "name": "S" }))?;
+        s.dispatch("layer.setLabel", json!({ "layer": "S", "label": 7 }))
+    })?;
+    added?;
+    // The label is not part of the HTML format, so a real bridge captures the layer at most.
+    assert!(change.changed && change.warnings.iter().any(|w| w.contains("not saved")), "{change:?}");
+    Ok(())
+}
+
+#[test]
+fn a_denied_path_in_a_command_has_its_own_code() -> Test {
+    let project = Project::new("denied")?;
+    let mut store = ProjectStore::open(&project.0, IoPolicy::confined(&project.0, &project.0)?)?;
+    let denied = store.command("file.exportLottie", json!({ "path": "../../outside/q.json" }));
+    assert_eq!(code(denied).as_deref(), Some("access-denied"));
+    Ok(())
+}

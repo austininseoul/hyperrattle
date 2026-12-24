@@ -6,6 +6,9 @@
     <title>Three fixes for bitter coffee</title>
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-Regular.ttf"); font-weight: 100 400; }
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-Medium.ttf"); font-weight: 500; }
+      @font-face { font-family: Inter; src: url("assets/fonts/Inter-SemiBold.ttf"); font-weight: 600 900; }
       :root { --ground: #221510; --ink: #fbf1df; --accent: #f2b33d; --muted: #c9b59b; }
       * { margin: 0; padding: 0; box-sizing: border-box; }
       html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); }
@@ -13,25 +16,17 @@
       .clip { position: absolute; }
       .display { font-weight: 900; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; }
       #ground { left: 0; top: 0; width: {{width}}px; height: {{height}}px; background: var(--ground); z-index: 0; }
-      #hook-a { left: {{x 108}}px; top: {{y 560}}px; width: {{w 864}}px; font-size: {{u 190}}px; z-index: 2; }
-      #hook-b { left: {{x 108}}px; top: {{y 750}}px; width: {{w 864}}px; font-size: {{u 190}}px; z-index: 2; }
-      #hook-c { left: {{x 108}}px; top: {{y 1000}}px; width: {{w 864}}px; font-size: {{u 64}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
-      #one-number { left: {{x 108}}px; top: {{y 380}}px; width: {{w 864}}px; font-size: {{u 400}}px; color: var(--accent); z-index: 2; }
-      #one-a { left: {{x 108}}px; top: {{y 860}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
-      #one-b { left: {{x 108}}px; top: {{y 980}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
-      #one-note { left: {{x 108}}px; top: {{y 1150}}px; width: {{w 800}}px; font-size: {{u 54}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
-      #two-number { left: {{x 108}}px; top: {{y 380}}px; width: {{w 864}}px; font-size: {{u 400}}px; color: var(--accent); z-index: 2; }
-      #two-a { left: {{x 108}}px; top: {{y 860}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
-      #two-b { left: {{x 108}}px; top: {{y 980}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
-      #two-note { left: {{x 108}}px; top: {{y 1150}}px; width: {{w 800}}px; font-size: {{u 54}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
-      #three-number { left: {{x 108}}px; top: {{y 380}}px; width: {{w 864}}px; font-size: {{u 360}}px; color: var(--accent); z-index: 2; }
-      #three-a { left: {{x 108}}px; top: {{y 860}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
-      #three-b { left: {{x 108}}px; top: {{y 980}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
-      #three-note { left: {{x 108}}px; top: {{y 1150}}px; width: {{w 800}}px; font-size: {{u 54}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
+      #hook-a { left: {{x 192 108 108}}px; top: {{y 230 200 560}}px; width: {{w 1536 864 864}}px; font-size: {{u 240 220 220}}px; z-index: 2; }
+      #hook-b { left: {{x 192 108 108}}px; top: {{y 230+240 200+220 560+220}}px; width: {{w 1536 864 864}}px; font-size: {{u 240 220 220}}px; z-index: 2; }
+      #hook-c { left: {{x 192 108 108}}px; top: {{y 230+540 200+500 560+500}}px; width: {{w 1536 864 864}}px; font-size: {{u 64}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
+      #one-number, #two-number, #three-number { left: {{x 192 108 108}}px; top: {{y 340 120 380}}px; width: {{w 740 864 864}}px; font-size: {{u 340 340 400}}px; color: var(--accent); z-index: 2; }
+      #one-a, #two-a, #three-a { left: {{x 960 108 108}}px; top: {{y 330 500 860}}px; width: {{w 780 864 864}}px; font-size: {{u 112}}px; z-index: 2; }
+      #one-b, #two-b, #three-b { left: {{x 960 108 108}}px; top: {{y 330+120 500+120 860+120}}px; width: {{w 780 864 864}}px; font-size: {{u 112}}px; z-index: 2; }
+      #one-note, #two-note, #three-note { left: {{x 960 108 108}}px; top: {{y 330+282 500+282 860+290}}px; width: {{w 768 800 800}}px; font-size: {{u 54}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
       #flood { left: 0; top: 0; width: {{width}}px; height: {{height}}px; background: var(--accent); z-index: 1; }
-      #close-a { left: {{x 108}}px; top: {{y 640}}px; width: {{w 864}}px; font-size: {{u 200}}px; color: var(--ground); z-index: 2; }
-      #close-b { left: {{x 108}}px; top: {{y 840}}px; width: {{w 864}}px; font-size: {{u 200}}px; color: var(--ground); z-index: 2; }
-      #close-c { left: {{x 108}}px; top: {{y 1090}}px; width: {{w 864}}px; font-size: {{u 60}}px; color: var(--ground); font-weight: 700; line-height: 1.2; z-index: 2; }
+      #close-a { left: {{x 192 108 108}}px; top: {{y 230 200 600}}px; width: {{w 1536 864 864}}px; font-size: {{u 240}}px; color: var(--ground); z-index: 2; }
+      #close-b { left: {{x 192 108 108}}px; top: {{y 230+240 200+240 600+240}}px; width: {{w 1536 864 864}}px; font-size: {{u 240}}px; color: var(--ground); z-index: 2; }
+      #close-c { left: {{x 192 108 108}}px; top: {{y 230+540 200+540 600+540}}px; width: {{w 1536 864 864}}px; font-size: {{u 60}}px; color: var(--ground); font-weight: 700; line-height: 1.2; z-index: 2; }
     </style>
   </head>
   <body>
@@ -47,7 +42,7 @@
       <p id="one-number" class="clip display" data-start="{{t 2.2}}" data-duration="{{len 2.2 4.2}}" data-track-index="1">+1</p>
       <h2 id="one-a" class="clip display" data-start="{{t 2.2}}" data-duration="{{len 2.2 4.2}}" data-track-index="2">Grind coarser</h2>
       <h2 id="one-b" class="clip display" data-start="{{t 2.2}}" data-duration="{{len 2.2 4.2}}" data-track-index="3">by one click.</h2>
-      <p id="one-note" class="clip" data-start="{{t 2.2}}" data-duration="{{len 2.2 4.2}}" data-track-index="4">Too fine a grind pulls out the bitter part.</p>
+      <p id="one-note" class="clip" data-start="{{t 2.2}}" data-duration="{{len 2.2 4.2}}" data-track-index="4">Too fine a grind pulls out the&nbsp;bitter&nbsp;part.</p>
 
       <!-- Step two -->
       <p id="two-number" class="clip display" data-start="{{t 4.2}}" data-duration="{{len 4.2 6.2}}" data-track-index="1">93°</p>
@@ -59,7 +54,7 @@
       <p id="three-number" class="clip display" data-start="{{t 6.2}}" data-duration="{{len 6.2 8.2}}" data-track-index="1">1:16</p>
       <h2 id="three-a" class="clip display" data-start="{{t 6.2}}" data-duration="{{len 6.2 8.2}}" data-track-index="2">Weigh it</h2>
       <h2 id="three-b" class="clip display" data-start="{{t 6.2}}" data-duration="{{len 6.2 8.2}}" data-track-index="3">every time.</h2>
-      <p id="three-note" class="clip" data-start="{{t 6.2}}" data-duration="{{len 6.2 8.2}}" data-track-index="4">15 g of coffee to 240 g of water.</p>
+      <p id="three-note" class="clip" data-start="{{t 6.2}}" data-duration="{{len 6.2 8.2}}" data-track-index="4">15 g of coffee to 240&nbsp;g&nbsp;of&nbsp;water.</p>
 
       <!-- Close: the accent floods the frame -->
       <div id="flood" class="clip" data-start="{{t 8.2}}" data-duration="{{len 8.2 10}}" data-track-index="5"></div>

@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use hyperframes_bridge::HtmlPatchOp;
-use hyperframes_server::store::{self, denied};
+use hyperframes_server::fonts::load_project_fonts;
+use hyperframes_server::guard::{guard_outputs, lock_project, parse_ops, write_output};
+use hyperframes_server::store::{command_error, denied, guard_command};
 use hyperframes_server::{Change, HfError, ProjectStore};
 use rattlefx_engine::commands::command_catalog_slice;
 use rattlefx_engine::io_policy::IoPolicy;
@@ -21,12 +23,8 @@ fn open(path: &Path) -> Result<ProjectStore, HfError> {
     ProjectStore::open(path, IoPolicy::unrestricted())
 }
 
-fn summary(path: &str, what: &str, changed: bool, warnings: &[String]) -> String {
-    let mut text = format!("{path}: {what}: {}", if changed { "changed" } else { "no change" });
-    for w in warnings {
-        text.push_str(&format!("\nwarning: {w}"));
-    }
-    text
+fn summary(path: &str, what: &str, changed: bool) -> String {
+    format!("{path}: {what}: {}", if changed { "changed" } else { "no change" })
 }
 
 pub fn exec(a: &ExecArgs) -> CmdResult {
@@ -46,7 +44,7 @@ pub fn exec(a: &ExecArgs) -> CmdResult {
     let is_ecproj = a.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ecproj"));
     let run = if is_ecproj { exec_ecproj(&a.path, id, params) } else { exec_html(&a.path, id, params) };
     let (path, result, change) = run.map_err(|e| suggest(id, e))?;
-    let mut text = summary(&path, id, change.changed, &change.warnings);
+    let mut text = summary(&path, id, change.changed);
     if !result.is_null() {
         text.push_str(&format!("\n{result}"));
     }
@@ -58,6 +56,7 @@ pub fn exec(a: &ExecArgs) -> CmdResult {
 }
 
 fn exec_html(path: &Path, id: &str, params: Value) -> Result<(String, Value, Change), HfError> {
+    load_project_fonts(path);
     let mut project = open(path)?;
     let (result, change) = project.command(id, params)?;
     let path = project.path().unwrap_or(path).display().to_string();
@@ -65,25 +64,26 @@ fn exec_html(path: &Path, id: &str, params: Value) -> Result<(String, Value, Cha
 }
 
 fn exec_ecproj(path: &Path, id: &str, params: Value) -> Result<(String, Value, Change), HfError> {
-    store::guard_command(id)?;
+    guard_command(id)?;
+    let file = std::fs::canonicalize(path)
+        .map_err(|e| HfError::new("not-found", format!("Cannot open {}: {e}", path.display())))?;
     let io = IoPolicy::unrestricted();
-    let text = io.read_to_string(path).map_err(denied)?;
+    guard_outputs(&io, &file, &params)?;
+    let _lock = lock_project(&file)?;
+    load_project_fonts(&file);
+    let text = io.read_to_string(&file).map_err(denied)?;
     let mut session = StudioSession::with_io(io);
     session.project = Project::load_ecproj_str(&text)
         .map_err(|e| HfError::new("invalid-project", format!("Cannot load {}: {e}", path.display())))?;
     let before = session.project.clone();
-    let result = session.dispatch(id, params).map_err(|e| HfError::new("command-failed", e))?;
+    let result = session.dispatch(id, params).map_err(command_error)?;
     let changed = session.project != before;
     if changed {
-        // An atomic write renames over the file, which would ignore its read-only bit.
-        if std::fs::metadata(path).is_ok_and(|m| m.permissions().readonly()) {
-            return Err(HfError::new("io-error", format!("{} is read-only", path.display())));
-        }
         let saved = session
             .project
             .save_ecproj_str()
             .map_err(|e| HfError::new("io-error", format!("Cannot serialize the project: {e}")))?;
-        session.io.write_string(path, &saved).map_err(denied)?;
+        write_output(&session.io, &file, saved.as_bytes())?;
     }
     let change = Change {
         label: id.to_string(),
@@ -135,22 +135,16 @@ fn distance(a: &str, b: &str) -> usize {
 pub fn patch(a: &PatchArgs) -> CmdResult {
     let mut ops: Vec<HtmlPatchOp> = Vec::new();
     for raw in &a.op {
-        let invalid = |e: serde_json::Error| {
+        let parsed = serde_json::from_str(raw).map_err(|e| e.to_string());
+        let parsed = parsed.and_then(|value| parse_ops(value).map_err(|e| e.message));
+        ops.extend(parsed.map_err(|e| {
             usage_error(format!("Invalid --op: {e}")).with_hint(format!("Valid op names: {OP_NAMES}"))
-        };
-        match serde_json::from_str::<Value>(raw).map_err(invalid)? {
-            Value::Array(items) => {
-                for item in items {
-                    ops.push(serde_json::from_value(item).map_err(invalid)?);
-                }
-            }
-            one => ops.push(serde_json::from_value(one).map_err(invalid)?),
-        }
+        })?);
     }
     let mut project = open(&a.path)?;
     let change = project.patch(&ops)?;
     let path = project.path().unwrap_or(&a.path).display().to_string();
-    let text = summary(&path, &format!("{} patch op(s)", ops.len()), change.changed, &change.warnings);
+    let text = summary(&path, &format!("{} patch op(s)", ops.len()), change.changed);
     let body = json!({
         "path": path, "ops": ops.len(), "changed": change.changed, "htmlChanged": change.html_changed,
         "revision": change.revision, "warnings": change.warnings,
@@ -185,11 +179,11 @@ pub fn add(a: &AddArgs) -> CmdResult {
         &path,
         &format!("add {block} at {} s for {} s on track {}", plan.start, plan.duration, plan.track_index),
         change.changed,
-        &change.warnings,
     );
     let body = json!({
         "path": path, "block": block, "elementIds": plan.element_ids, "start": plan.start,
         "duration": plan.duration, "trackIndex": plan.track_index, "changed": change.changed,
+        "warnings": change.warnings,
     });
     Ok(Report::new(body, text))
 }

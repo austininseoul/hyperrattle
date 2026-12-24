@@ -112,6 +112,37 @@ fn every_template_fills_its_duration_and_uses_real_effects() -> Outcome {
     Ok(())
 }
 
+#[test]
+fn type_stays_legible_and_headlines_keep_their_leading_at_every_aspect_ratio() -> Outcome {
+    let tmp = Dir::new("type")?;
+    let sizes = [(1920, 1080), (1080, 1920), (1080, 1080), (1080, 1350), (1440, 1080), (1700, 1080), (700, 1080)];
+    let headlines = [("hook-a", "hook-b"), ("ask-a", "ask-b"), ("open-a", "open-b"), ("close-a", "close-b")];
+    for template in TEMPLATES {
+        for (width, height) in sizes {
+            let case = format!("{template}-{width}x{height}");
+            let dir = tmp.0.join(&case);
+            init_ok(&dir, &["--template", template, "--width", &width.to_string(), "--height", &height.to_string()])?;
+            let html = fs::read_to_string(dir.join("index.html"))?;
+            let least = 0.035 * f64::from(width.min(height));
+            for size in html.split("font-size: ").skip(1).filter_map(|s| s.split("px").next()) {
+                assert!(size.parse::<f64>()? >= least, "{case}: {size}px is below {least}px");
+            }
+            for (first, second) in headlines.into_iter().filter(|h| html.contains(&format!("#{} {{", h.0))) {
+                let gap = css(&html, second, "top")? - css(&html, first, "top")?;
+                let leading = gap / css(&html, first, "font-size")?;
+                assert!((0.99..1.2).contains(&leading), "{case}: {second} is {leading} lines below {first}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn css(html: &str, id: &str, property: &str) -> Result<f64, Box<dyn Error>> {
+    let rule = html.split(&format!("#{id} {{")).nth(1).and_then(|s| s.split('}').next()).ok_or("rule")?;
+    let value = rule.split(&format!(" {property}: ")).nth(1).and_then(|s| s.split("px").next()).ok_or("property")?;
+    Ok(value.parse()?)
+}
+
 fn check_effects(html: &str, case: &str) -> Outcome {
     for json in attributes(html, "data-fx", '\'') {
         for fx in serde_json::from_str::<Vec<HfEffectSpec>>(json)? {
@@ -140,7 +171,9 @@ fn templates_have_no_lint_errors_and_mcp_config_resolves_in_the_project() -> Out
     for template in TEMPLATES {
         let dir = tmp.0.join(template);
         let json = init_ok(&dir, &["--template", template])?;
-        assert_eq!(json["files"], serde_json::json!(["index.html", "frame.md", ".mcp.json", "assets/.gitkeep"]));
+        for file in json["files"].as_array().ok_or("files")?.iter().filter_map(Value::as_str) {
+            assert!(fs::metadata(dir.join(file))?.len() > 0, "{template}: {file}");
+        }
         let html = fs::read_to_string(dir.join("index.html"))?;
         let report = hyperframes_server::lint::lint(&html, Some(&dir));
         assert_eq!(report.error_count, 0, "{template}: {:?}", report.findings);
@@ -180,7 +213,10 @@ fn conflicts_fail_before_anything_is_written() -> Outcome {
 fn bad_numbers_are_usage_errors() -> Outcome {
     let tmp = Dir::new("usage")?;
     let dir = tmp.0.join("project");
-    for bad in ["--fps=0", "--fps=-24", "--fps=NaN", "--duration=inf", "--duration=0", "--duration=0.001", "--width=0"] {
+    for bad in [
+        "--fps=0", "--fps=0.5", "--fps=241", "--fps=-24", "--fps=NaN", "--duration=inf", "--duration=1e308",
+        "--duration=86401", "--duration=0", "--duration=0.001", "--width=0",
+    ] {
         let out = init(&dir, &[bad])?;
         let json: Value = serde_json::from_slice(&out.stdout)?;
         assert_eq!(out.status.code(), Some(2), "{bad}");

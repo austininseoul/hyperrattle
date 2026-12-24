@@ -13,10 +13,10 @@ colors:
   muted: "#a9b4c2"
 
 typography:
-  hero: { fontFamily: "Inter", fontSize: "{{u 190}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
-  numeral: { fontFamily: "Inter", fontSize: "{{u 168}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
-  angle: { fontFamily: "Inter", fontSize: "{{u 56}}px", fontWeight: 700, lineHeight: 1.1, color: "{colors.accent}" }
-  note: { fontFamily: "Inter", fontSize: "{{u 36}}px", fontWeight: 400, lineHeight: 1.3, color: "{colors.muted}" }
+  hero: { fontFamily: "Inter", fontSize: "{{u 200 132 132}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
+  numeral: { fontFamily: "Inter", fontSize: "{{u 200 188 230}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
+  angle: { fontFamily: "Inter", fontSize: "{{u 58 72 76}}px", fontWeight: 700, lineHeight: 1.1, color: "{colors.accent}" }
+  note: { fontFamily: "Inter", fontSize: "{{u 44 52 56}}px", fontWeight: 400, lineHeight: 1.3, color: "{colors.muted}" }
 
 spacing:
   title-safe: "10% of the frame on every side"

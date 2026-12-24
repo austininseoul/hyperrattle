@@ -113,6 +113,40 @@ fn every_block_fits_every_aspect_ratio() -> Test {
 }
 
 #[test]
+fn text_contrasts_with_the_background_in_any_css_form() -> Test {
+    let light = [
+        "#fff", "#F8FAFC", "#f8fafcff", "White", "ivory", "lightGrey", "rgb(248, 250, 252)", "rgb(97% 98% 99% / 1)",
+        "rgba(248,250,252,0.9)", "hsl(210, 40%, 98%)", "hsl(210deg 40 98)", "hwb(210 96% 1%)", "lab(98% 0 -1)",
+        "oklch(0.98 0.01 250)", "color(srgb 0.97 0.98 0.99)", "linear-gradient(135deg, #ffffff 0%, #e2e8f0 100%)",
+        "url(assets/black.png) center / cover #fafafa", "var(--black, #f5f5f5)",
+    ];
+    let dark = [
+        "#000", "#10141c", "navy", "rgb(16 20 28)", "hsl(220, 27%, 9%)", "hwb(220 6% 89%)", "lab(7% 0 -5)", "oklch(19% 0.02 260)",
+        "color(display-p3 0.06 0.08 0.11)", "radial-gradient(circle, #1e293b, #020617)", "transparent", "rgba(255, 255, 255, 0)",
+        "#ffffff00", "var(--white)", "", "#", "rgb(", "é", "url(white.png)",
+    ];
+    let mut doc = doc(1920, 1080)?;
+    for (backgrounds, main, title) in [(&light[..], "#0f172a", "#0f172a"), (&dark[..], "#ffffff", "#e0f2fe")] {
+        for background in backgrounds {
+            doc.background = (*background).to_string();
+            for id in ["kinetic-title", "animated-captions", "hdr-glow-title", "animated-bar-chart"] {
+                let p = plan(id, &doc, &Placement::default())?;
+                let color = p.ops.iter().find_map(|op| match op {
+                    HtmlPatchOp::SetStyle { property, value, .. } if property == "color" => Some(value.as_str()),
+                    _ => None,
+                });
+                assert_eq!(color, Some(if id == "hdr-glow-title" { title } else { main }), "{id} on '{background}'");
+            }
+        }
+    }
+    doc.background = "#ffffff".to_string();
+    let on_light = plan("glass-lower-third", &doc, &Placement::default())?.ops;
+    doc.background = "#000000".to_string();
+    assert_eq!(plan("glass-lower-third", &doc, &Placement::default())?.ops, on_light, "the panel is its own background");
+    Ok(())
+}
+
+#[test]
 fn a_second_insert_gets_new_ids() -> Test {
     for id in IDS {
         let mut doc = doc(1920, 1080)?;

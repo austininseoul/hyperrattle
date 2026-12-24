@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use hyperframes_server::store::bridge_can_patch;
 use rattlefx_engine::model::Project;
@@ -65,13 +65,85 @@ fn usage_errors_exit_2() -> TestResult {
         &["exec", ".", "comp.new", "--params", "[1]", "--json"][..],
         &["patch", ".", "--op", r#"{"op":"nope"}"#, "--json"],
         &["patch", ".", "--op", "{", "--json"],
+        &["patch", ".", "--op", r#"{"op":"set_text","element_id":"title","text":"a","txet":"b"}"#, "--json"],
         &["effects", "--bogus", "--json"],
+        &["effects", "--bogus", "--json=true"],
+        &["effects", "--json=maybe"],
     ] {
         let (code, v) = json_run(&d, args)?;
         assert_eq!((code, &v["error"]["code"]), (2, &json!("usage_error")), "{args:?}: {v}");
     }
     let (_, v) = json_run(&d, &["patch", ".", "--op", r#"{"op":"nope"}"#, "--json"])?;
     assert!(v["error"]["hint"].as_str().ok_or("no hint")?.contains("set_text"));
+    Ok(())
+}
+
+#[test]
+fn json_covers_help_and_version() -> TestResult {
+    let d = dir("help")?;
+    for args in [&["--json", "--version"][..], &["--version", "--json"], &["render", "--version", "--json=true"]] {
+        let (code, v) = json_run(&d, args)?;
+        assert_eq!((code, &v["ok"], &v["version"]), (0, &json!(true), &json!(env!("CARGO_PKG_VERSION"))), "{args:?}");
+    }
+    for args in [&["--help", "--json"][..], &["--json", "help", "render"], &["render", "--help", "--json"]] {
+        let (code, v) = json_run(&d, args)?;
+        assert_eq!((code, &v["ok"]), (0, &json!(true)), "{args:?}");
+        assert!(v["help"].as_str().ok_or("no help")?.contains("Usage:"), "{args:?}: {v}");
+    }
+    for args in [&["--json=true", "effects"][..], &["effects", "--json=true"]] {
+        assert_eq!(json_run(&d, args)?.0, 0, "{args:?}");
+    }
+    for args in [&["--json=false", "effects"][..], &["effects", "--json=false"], &["--json=false", "--version"]] {
+        let (code, out) = run(&d, args)?;
+        assert_eq!((code, out.starts_with('{')), (0, false), "{args:?}: {out}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_closed_pipe_is_quiet() -> TestResult {
+    let d = dir("pipe")?;
+    for args in [&["effects"][..], &["effects", "--json"], &["--help"]] {
+        let (reader, writer) = std::io::pipe()?;
+        drop(reader);
+        let out = Command::new(env!("CARGO_BIN_EXE_hyperframes")).args(args).current_dir(&d).stdout(writer).output()?;
+        assert_eq!((out.status.code(), out.stderr.len()), (Some(0), 0), "{args:?}");
+    }
+    Ok(())
+}
+
+/// The shell opens the device, so the tested program never gets its name.
+#[cfg(target_os = "linux")]
+#[test]
+fn lost_output_is_a_failure() -> TestResult {
+    let d = dir("full")?;
+    for args in ["effects", "effects --json", "--help", "--version --json", "preview --port 0 --json"] {
+        let out = Command::new("sh")
+            .args(["-c", &format!("exec \"$0\" {args} > /dev/full"), env!("CARGO_BIN_EXE_hyperframes")])
+            .current_dir(&d)
+            .output()?;
+        assert_eq!(out.status.code(), Some(1), "{args}");
+        assert!(String::from_utf8(out.stderr)?.contains("stdout"), "{args}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ecproj_is_not_html() -> TestResult {
+    let d = dir("kind")?;
+    std::fs::write(d.join("p.ecproj"), StudioSession::default().project.save_ecproj_str()?)?;
+    let op = r#"{"op":"set_text","element_id":"title","text":"a"}"#;
+    for args in [
+        &["check", "p.ecproj", "--json"][..],
+        &["info", "p.ecproj", "--json"],
+        &["timeline", "p.ecproj", "--json"],
+        &["preview", "p.ecproj", "--port", "0", "--json"],
+        &["patch", "p.ecproj", "--op", op, "--json"],
+        &["add", "kinetic-title", "--into", "p.ecproj", "--json"],
+    ] {
+        let (code, v) = json_run(&d, args)?;
+        assert_eq!((code, &v["error"]["code"]), (1, &json!("unsupported-input")), "{args:?}: {v}");
+    }
     Ok(())
 }
 
@@ -126,6 +198,51 @@ fn exec_changes_ecproj_and_respects_failures() -> TestResult {
 }
 
 #[test]
+fn parallel_exec_keeps_every_edit() -> TestResult {
+    let d = dir("parallel")?;
+    let file = d.join("p.ecproj");
+    let mut session = StudioSession::default();
+    session.dispatch("comp.new", json!({}))?;
+    std::fs::write(&file, session.project.save_ecproj_str()?)?;
+    let runs: Vec<_> = (0..12)
+        .map(|_| {
+            Command::new(env!("CARGO_BIN_EXE_hyperframes"))
+                .args(["exec", "p.ecproj", "layer.newSolid"])
+                .current_dir(&d)
+                .stdout(Stdio::null())
+                .spawn()
+        })
+        .collect::<Result<_, _>>()?;
+    for mut run in runs {
+        assert!(run.wait()?.success());
+    }
+    let layers = |p: &Project| p.active_comp().map(|c| c.layers.len());
+    let saved = Project::load_ecproj_str(&std::fs::read_to_string(&file)?)?;
+    assert_eq!(layers(&saved), layers(&session.project).map(|n| n + 12));
+    Ok(())
+}
+
+#[test]
+fn exec_never_writes_other_output_over_the_project() -> TestResult {
+    let d = dir("self")?;
+    let file = d.join("p.ecproj");
+    let mut session = StudioSession::default();
+    session.dispatch("comp.new", json!({}))?;
+    let original = session.project.save_ecproj_str()?;
+    std::fs::write(&file, &original)?;
+    for path in ["p.ecproj", "./p.ecproj"] {
+        let params = json!({ "path": path }).to_string();
+        let (code, v) = json_run(&d, &["exec", "p.ecproj", "comp.saveFrameAs", "--params", &params, "--json"])?;
+        assert_eq!((code, &v["error"]["code"]), (1, &json!("output-is-project")), "{v}");
+    }
+    assert_eq!(std::fs::read_to_string(&file)?, original);
+    let (code, v) = json_run(&d, &["exec", "p.ecproj", "comp.saveFrameAs", "--params", r#"{"path":"f.png"}"#, "--json"])?;
+    assert_eq!(code, 0, "{v}");
+    assert!(d.join("f.png").is_file());
+    Ok(())
+}
+
+#[test]
 fn add_and_preview_fail_cleanly() -> TestResult {
     let d = dir("add")?;
     let (code, v) = json_run(&d, &["add", "no-such-block", "--json"])?;
@@ -144,6 +261,11 @@ fn doctor_and_verify() -> TestResult {
     let (code, v) = json_run(&d, &["verify", "--repo", ".", "--json"])?;
     assert_eq!((code, &v["error"]["code"]), (1, &json!("not-found")), "{v}");
     std::fs::create_dir_all(d.join("verification"))?;
+    let (code, v) = json_run(&d, &["verify", "--repo", ".", "--json"])?;
+    assert_eq!((code, &v["ok"], &v["passed"], &v["skipped"]), (1, &json!(false), &json!(0), &json!(4)), "{v}");
+    let (code, text) = run(&d, &["verify", "--repo", "."])?;
+    assert_eq!(code, 1);
+    assert!(text.contains("nothing was verified") && text.contains("not verified: proof-lint"), "{text}");
     std::fs::create_dir_all(d.join("tools"))?;
     std::fs::write(d.join("tools/check_proofs.py"), "print('broken proof'); raise SystemExit(1)")?;
     std::fs::write(d.join("tools/verify-antt.sh"), "exit 0")?;
@@ -154,7 +276,7 @@ fn doctor_and_verify() -> TestResult {
         .output()?;
     let v: Value = serde_json::from_slice(&out.stdout)?;
     assert_eq!(out.status.code(), Some(1), "{v}");
-    assert_eq!(v["steps"][1]["status"], "skipped", "{v}");
+    assert_eq!((&v["steps"][2]["name"], &v["steps"][2]["status"]), (&json!("antt-kernel"), &json!("skipped")), "{v}");
     if v["steps"][0]["status"] != "skipped" {
         assert!(v["steps"][0]["detail"].as_str().ok_or("no detail")?.contains("broken proof"));
     }

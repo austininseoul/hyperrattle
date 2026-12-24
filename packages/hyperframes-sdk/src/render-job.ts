@@ -1,7 +1,7 @@
 // The part of @hyperframes/producer's render job API that the CLI can honour.
 import { resolve } from "node:path";
 import { renderComposition } from "./engine.ts";
-import { HyperRattleError } from "./process.ts";
+import { HyperRattleError, type AbortSignalLike } from "./process.ts";
 import type { RenderFormat, RenderResult } from "./types.ts";
 
 export interface RenderConfig {
@@ -57,7 +57,7 @@ export async function executeRenderJob(
   projectDir: string,
   outputPath: string,
   onProgress?: (job: RenderJob, message: string) => void | Promise<void>,
-  abortSignal?: AbortSignal,
+  abortSignal?: AbortSignalLike,
 ): Promise<void> {
   const report = async (status: RenderJob["status"], progress: number, message: string) => {
     Object.assign(job, { status, progress, currentStage: message });

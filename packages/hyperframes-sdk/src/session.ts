@@ -1,25 +1,34 @@
+/// <reference lib="esnext.disposable" preserve="true" />
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
+  checkCwd,
   errorFromPayload,
   HyperRattleError,
   resolveBinary,
   spawnError,
+  type AbortSignalLike,
   type BinaryOptions,
 } from "./process.ts";
 import type * as T from "./types.ts";
 
 export interface SessionOptions extends BinaryOptions {
-  /** Directories the server may read and write; default: the project's directory. */
+  /** Directories the server may read; default: the project's directory. */
   readRoots?: string[];
+  /** Directories the server may write; default: the project's directory and `cwd`. */
   writeRoots?: string[];
   studioWs?: string;
-  signal?: AbortSignal;
+  signal?: AbortSignalLike;
 }
 
 export interface CallOptions {
-  signal?: AbortSignal;
+  /**
+   * Aborting rejects the call at once and asks the server to stop. The server may have finished
+   * already: an aborted edit can be applied, and an aborted render can have written its file.
+   * Read `html()` before you repeat an edit. The session stays usable.
+   */
+  signal?: AbortSignalLike;
 }
 
 export interface ToolResult<T> {
@@ -41,22 +50,28 @@ interface Pending {
 
 const CLOSE_GRACE_MS = 2000;
 
-/** A stateful editing session over one project, backed by a `hyperframes mcp` child process. */
+/**
+ * A stateful editing session over one project, backed by a `hyperframes mcp` child process.
+ * `open`, `snapshot` and `render` resolve relative paths against `cwd`, not against the project.
+ */
 export class HyperRattleSession {
   #child: ChildProcessWithoutNullStreams;
   #pending = new Map<number, Pending>();
   #nextId = 1;
   #dead: HyperRattleError | undefined;
   #exited: Promise<void>;
+  #cwd: string;
 
   private constructor(project: string, options: SessionOptions) {
+    checkCwd(options);
     const cwd = resolve(options.cwd ?? ".");
+    this.#cwd = cwd;
     const path = resolve(cwd, project);
     const root = statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : dirname(path);
     const binary = resolveBinary(options);
     const args = ["mcp"];
     for (const dir of options.readRoots ?? [root]) args.push(`--read-root=${resolve(cwd, dir)}`);
-    for (const dir of options.writeRoots ?? [root]) args.push(`--write-root=${resolve(cwd, dir)}`);
+    for (const dir of options.writeRoots ?? new Set([root, cwd])) args.push(`--write-root=${resolve(cwd, dir)}`);
     if (options.studioWs) args.push(`--studio-ws=${options.studioWs}`);
 
     const child = spawn(binary, args, { cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
@@ -107,7 +122,7 @@ export class HyperRattleSession {
         options,
       );
       session.#send({ method: "notifications/initialized" });
-      await session.open(resolve(options.cwd ?? ".", project), options);
+      await session.open(project, options);
     } catch (error) {
       await session.close();
       throw error;
@@ -147,8 +162,12 @@ export class HyperRattleSession {
       signal?.throwIfAborted();
       const id = this.#nextId++;
       const onAbort = () => {
+        // A response that still arrives finds no pending entry and is dropped.
         this.#pending.delete(id);
-        this.#send({ method: "notifications/cancelled", params: { requestId: id } });
+        // MCP forbids cancelling `initialize`; an aborted `open` closes the session instead.
+        if (method !== "initialize") {
+          this.#send({ method: "notifications/cancelled", params: { requestId: id } });
+        }
         fail(signal?.reason);
       };
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -161,7 +180,7 @@ export class HyperRattleSession {
     });
   }
 
-  /** Calls any MCP tool, including the engine's own. */
+  /** Calls any MCP tool, including the engine's own. Give absolute paths in `args`: the server resolves relative ones against its roots. */
   async callTool<R>(name: string, args: object = {}, options: CallOptions = {}): Promise<ToolResult<R>> {
     const result = (await this.#request("tools/call", { name, arguments: args }, options)) as {
       content?: Content[];
@@ -189,7 +208,7 @@ export class HyperRattleSession {
   }
 
   async open(path: string, options?: CallOptions): Promise<void> {
-    await this.#data("hf_open_html", { path }, options);
+    await this.#data("hf_open_html", { path: resolve(this.#cwd, path) }, options);
   }
 
   async html(options?: CallOptions): Promise<string> {
@@ -210,7 +229,7 @@ export class HyperRattleSession {
   }
 
   snapshot(
-    request: {
+    { output_path, ...request }: {
       time?: number;
       times?: number[];
       count?: number;
@@ -219,22 +238,23 @@ export class HyperRattleSession {
       output_path?: string;
     } = {},
     options?: CallOptions,
-  ): Promise<ToolResult<unknown>> {
-    return this.callTool("hf_snapshot", request, options);
+  ): Promise<ToolResult<T.SessionSnapshot>> {
+    const output = output_path === undefined ? {} : { output_path: resolve(this.#cwd, output_path) };
+    return this.callTool("hf_snapshot", { ...request, ...output }, options);
   }
 
   render(
     { output, ...request }: T.RenderOptions & { output: string },
     options?: CallOptions,
   ): Promise<T.RenderResult> {
-    return this.#data("hf_render_video", { output_path: output, ...request }, options);
+    return this.#data("hf_render_video", { output_path: resolve(this.#cwd, output), ...request }, options);
   }
 
   addBlock(
     block: string,
     request: { start?: number; duration?: number; track?: number; text?: string } = {},
     options?: CallOptions,
-  ): Promise<unknown> {
+  ): Promise<T.AddedBlock> {
     return this.#data("hf_add_block", { block, ...request }, options);
   }
 

@@ -13,11 +13,11 @@ colors:
   muted: "#55645c"
 
 typography:
-  number: { fontFamily: "Inter", fontSize: "{{u 380}}px", fontWeight: 900, lineHeight: 1, color: "{colors.accent}" }
-  hero: { fontFamily: "Inter", fontSize: "{{u 168}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
-  title: { fontFamily: "Inter", fontSize: "{{u 72}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
-  value: { fontFamily: "Inter", fontSize: "{{u 60}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
-  note: { fontFamily: "Inter", fontSize: "{{u 34}}px", fontWeight: 400, lineHeight: 1.25, color: "{colors.muted}" }
+  number: { fontFamily: "Inter", fontSize: "{{u 400 360 360}}px", fontWeight: 900, lineHeight: 1, color: "{colors.accent}" }
+  hero: { fontFamily: "Inter", fontSize: "{{u 190 172 172}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
+  title: { fontFamily: "Inter", fontSize: "{{u 88 92 92}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
+  value: { fontFamily: "Inter", fontSize: "{{u 68 64 68}}px", fontWeight: 900, lineHeight: 1, color: "{colors.ink}" }
+  note: { fontFamily: "Inter", fontSize: "{{u 44}}px", fontWeight: 400, lineHeight: 1.25, color: "{colors.muted}" }
 
 spacing:
   title-safe: "10% of the frame on every side"
@@ -27,7 +27,7 @@ spacing:
 
 ## Overview
 
-The numbers are sample data, and the chart says so. Bars start at zero. A bar is {{h 5}} px high per thousand trips; keep that scale when you change a value, and move `top` with `height`.
+The numbers are sample data, and the chart says so. Bars start at zero. A bar is {{h 5 3.75 8}} px high per thousand trips; keep that scale when you change a value, and move `top` with `height`.
 
 ## Scenes
 

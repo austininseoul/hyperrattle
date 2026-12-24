@@ -64,7 +64,9 @@ Resources: `hyperrattle://composition`, `hyperrattle://html`, `hyperrattle://eff
 4. Call `hf_lint`. Correct each error.
 5. Call `hf_snapshot` with `{"count": 9}`. Look at the image.
 6. If the result is worse, call `hf_undo` one time.
-7. Call `hf_render_video` when the frames are correct.
+7. Call `hf_render_video` when the frames are correct. Read `warnings` in the result.
+
+You can cancel `hf_render_video` with `notifications/cancelled` and the id of the request. The render stops before its next frame.
 
 ## Put one change in one call
 
@@ -101,6 +103,8 @@ One `hf_patch_html` call makes one undo step. All its operations succeed, or non
 
 The CLI command `hyperframes patch` accepts the same operations. An effect index changes after `remove_effect`. Remove the highest index first.
 
+Write only the fields in this table. An unknown field gives the error `invalid-patch`, and none of the operations run.
+
 ## Live studio
 
 A person can watch your edits in a browser.
@@ -125,6 +129,8 @@ The studio and the MCP server must use the same project file. After an MCP edit,
 
 The person can edit at the same time. Call `hf_get_html` or `hf_timeline` before you change something that you read earlier.
 
+If a replacement of the full HTML goes over a file that the server cannot read or compile, the server first saves the old file next to it. `warnings` gives the name of this backup. Tell the person the name. Do not delete the backup.
+
 Use port `0` to get a free port. Keep the default host. The studio has no login, so do not expose it to a network.
 
 ## Errors
@@ -142,7 +148,9 @@ The text of an `isError` result has this form:
 {"ok":false,"error":{"code":"bridge-unavailable","message":"This build's hyperframes-bridge does not edit HTML","hint":"Rebuild with the full hyperframes-bridge; `hyperframes doctor` reports its status"}}
 ```
 
-- `bridge-unavailable`: this build cannot patch HTML. Do not try again. Edit `index.html` directly, and tell the person.
+- `bridge-unavailable`: this build has a stub bridge. It cannot patch HTML, and its frames are empty. `hf_lint` gives the same code as a warning, and then it cannot find errors. Do not try again. Tell the person, and follow "A build with a stub bridge" in the `hyperrattle` skill.
+- `invalid-patch`: an operation has an unknown field or an incorrect value. Correct it, and send all the operations again.
+- `cancelled`: a request to cancel stopped the render.
 - `nothing-to-undo`: the history is empty.
 - A path outside the permitted directories fails. Call `agent_folders`. Then write to a permitted directory.
 - After `command_run`, call `hf_get_html`. Make sure that the document contains the change. An engine command can change the project but not the HTML.

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
 
 export class HyperRattleError extends Error {
   readonly code: string;
@@ -12,19 +13,35 @@ export class HyperRattleError extends Error {
   }
 }
 
+/** The parts of `AbortSignal` used here, so that the types need neither the DOM library nor `@types/node`. */
+export interface AbortSignalLike {
+  readonly aborted: boolean;
+  readonly reason: unknown;
+  throwIfAborted(): void;
+  addEventListener(type: "abort", listener: () => void, options?: { once?: boolean }): void;
+  removeEventListener(type: "abort", listener: () => void): void;
+}
+
 export interface BinaryOptions {
   /** Path of the `hyperframes` executable; default: `HYPERFRAMES_BIN`, then `PATH`. */
   binary?: string;
+  /** Relative paths resolve against this directory; default: the working directory of the process. */
   cwd?: string;
-  env?: NodeJS.ProcessEnv;
+  env?: Record<string, string | undefined>;
 }
 
 export interface RunOptions extends BinaryOptions {
-  signal?: AbortSignal;
+  signal?: AbortSignalLike;
 }
 
 export function resolveBinary(options: BinaryOptions): string {
   return options.binary || (options.env ?? process.env)["HYPERFRAMES_BIN"] || "hyperframes";
+}
+
+/** `spawn` reports a missing `cwd` as ENOENT, which looks like a missing binary. */
+export function checkCwd({ cwd }: BinaryOptions): void {
+  if (cwd === undefined || statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return;
+  throw new HyperRattleError("invalid-cwd", `the working directory "${cwd}" is not an existing directory`);
 }
 
 export function spawnError(binary: string, error: Error): HyperRattleError {
@@ -57,6 +74,7 @@ export function runCli<T>(args: readonly string[], options: RunOptions = {}): Pr
   const binary = resolveBinary(options);
   return new Promise<T>((resolve, reject) => {
     signal?.throwIfAborted();
+    checkCwd(options);
     const child = spawn(binary, ["--json", ...args], {
       cwd: options.cwd,
       env: options.env,

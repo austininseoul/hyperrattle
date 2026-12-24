@@ -14,7 +14,9 @@ export interface CompositionInfo {
   effects: Record<string, number>;
   expressions: number;
   keyframes: number;
-  verification?: { status: string; theorems?: number; checker: string };
+  verification?: { status: string; theorems?: number; checker: string | null };
+  /** Says, for example, that this build cannot read HTML elements, so that `elements: 0` means nothing. */
+  warnings: string[];
 }
 
 export interface TimelineClip {
@@ -40,6 +42,7 @@ export interface Timeline {
   fps: number;
   duration: number;
   tracks: { index: number; kind: string | null; clips: TimelineClip[] }[];
+  warnings: string[];
 }
 
 export interface Composition {
@@ -61,6 +64,8 @@ export interface Finding {
 
 export interface LintReport {
   ok: boolean;
+  /** null for HTML text, which has no file. */
+  path?: string | null;
   errorCount: number;
   warningCount: number;
   infoCount: number;
@@ -116,6 +121,18 @@ export interface SnapshotResult {
   frames: { time: number; path: string; width: number; height: number }[];
   contactSheet: { path: string; width: number; height: number };
   renderMs: number;
+  warnings: string[];
+}
+
+/** What `HyperRattleSession.snapshot` returns next to the image. */
+export interface SessionSnapshot {
+  times: number[];
+  width: number;
+  height: number;
+  bytes: number;
+  renderMs: number;
+  outputPath: string | null;
+  warnings: string[];
 }
 
 export interface Change {
@@ -123,4 +140,12 @@ export interface Change {
   htmlChanged: boolean;
   revision: number;
   warnings: string[];
+}
+
+export interface AddedBlock extends Change {
+  block: string;
+  elementIds: string[];
+  start: number;
+  duration: number;
+  trackIndex: number;
 }
