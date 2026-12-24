@@ -6,6 +6,7 @@ use rune::{App, AppSpec, ColorScheme};
 
 pub mod app;
 pub mod dialogs;
+pub mod hyperframes;
 pub mod keymap;
 pub mod panels;
 pub mod render;
@@ -33,5 +34,15 @@ pub fn start() {
         scenes: scenes::all(),
         ..AppSpec::new("RattleFX", (1440.0, 900.0), init, shell::view)
     };
-    App::new(spec).color_scheme(ColorScheme::Dark).run();
+    let app = App::new(spec).color_scheme(ColorScheme::Dark);
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = app.on_open_files(|st, paths, tx| {
+        let html = paths.iter().find(|p| {
+            p.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+        });
+        if let Some(path) = html {
+            st.open_hyperframes_path(path.clone(), tx);
+        }
+    });
+    app.run();
 }

@@ -1,0 +1,30 @@
+.ex { width: 380px; max-width: calc(100vw - 32px); padding: 0; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); color: var(--text); box-shadow: 0 16px 48px var(--shadow); }
+.ex::backdrop { background: var(--scrim); }
+.ex [hidden] { display: none; }
+.ex-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--line); }
+.ex-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.ex-fields { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 12px 14px; border: 0; min-width: 0; }
+.ex-fields:disabled { opacity: .5; }
+/* One column grid for every row: label, control, detail. */
+.ex-row { display: grid; grid-template-columns: 80px 160px minmax(0, 1fr); align-items: center; column-gap: 8px; min-height: 24px; }
+.ex-label { color: var(--text2); }
+.ex-row .select { width: 100%; }
+.ex-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ex-meta { color: var(--text3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ex-check { display: inline-flex; align-items: center; gap: 6px; }
+.ex-check input { margin: 0; accent-color: var(--accent); }
+/* Progress and result share one fixed slot, so running does not move the dialog. */
+.ex-status { min-height: 36px; padding: 0 14px 10px; }
+.ex-progress progress { display: block; width: 100%; height: 4px; accent-color: var(--accent); }
+.ex-stats { display: flex; justify-content: space-between; margin-top: 6px; color: var(--text2); font-size: 11px; }
+.ex-message { overflow-wrap: anywhere; color: var(--text2); font-variant-numeric: tabular-nums; }
+.ex-message.error { color: var(--danger); }
+.ex-spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ex-warnings { padding: 0 14px 10px; }
+.ex-warnings summary { display: flex; align-items: center; gap: 6px; list-style: none; color: var(--warn); font-variant-numeric: tabular-nums; cursor: default; }
+.ex-warnings summary::-webkit-details-marker { display: none; }
+.ex-warnings summary::after { content: "Show"; margin-left: auto; color: var(--text3); font-size: 11px; }
+.ex-warnings[open] summary::after { content: "Hide"; }
+.ex-warnings ul { max-height: 160px; overflow: auto; margin: 6px 0 0; padding: 6px 8px 6px 22px; border-radius: 5px; background: var(--control); color: var(--text2); }
+.ex-warnings li + li { margin-top: 4px; }
+.ex-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }

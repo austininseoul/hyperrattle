@@ -6,9 +6,10 @@ use std::cell::Cell;
 
 use rattlefx_engine::effects::{builtin_presets, effect_catalog, instantiate_effect};
 use rattlefx_engine::session::StudioSession;
-use rune::{Cursor, El, col, row, text};
+use rune::{Cursor, El, Tx, col, row, text};
 use serde_json::json;
 
+use crate::hyperframes::HfCommand;
 use crate::state::{AppState, DialogKind, PanelId};
 use crate::ui::kit::{Ui, alpha, scroll};
 use crate::ui::measure;
@@ -30,6 +31,7 @@ enum PaletteAction {
     Command(String),
     Effect(String, String),
     Preset(String, String),
+    HyperFrames(HfCommand),
 }
 
 struct PaletteMatch {
@@ -142,6 +144,21 @@ pub fn view(ui: &Ui<'_>) -> El {
 
     let mut results: Vec<PaletteMatch> = Vec::with_capacity(48);
 
+    // Listed first so the effect catalog cannot push them past the result cap.
+    if matches!(scope, Scope::All | Scope::Commands) {
+        for &command in HfCommand::ALL {
+            if matches_query(command.label(), "file hyperframes html", &q) {
+                results.push(PaletteMatch {
+                    kind: "CMD",
+                    title: command.label().to_string(),
+                    subtitle: "File".to_string(),
+                    badge: if command.shortcut().is_empty() { "Command" } else { command.shortcut() }.to_string(),
+                    action: PaletteAction::HyperFrames(command),
+                });
+            }
+        }
+    }
+
     if matches!(scope, Scope::All | Scope::Effects) {
         for fx in effects {
             if results.len() >= 42 {
@@ -218,9 +235,10 @@ pub fn view(ui: &Ui<'_>) -> El {
                     .hover(t.selection)
                     .cursor(Cursor::Pointer)
                     .hit()
-                    .on_press(move |st: &mut AppState| {
+                    .on_press(move |st: &mut AppState, tx: &mut Tx| {
                         st.close_dialog();
                         match &action {
+                            PaletteAction::HyperFrames(command) => st.run_hyperframes(*command, tx),
                             PaletteAction::Command(id) => st.run_command(id, json!({})),
                             PaletteAction::Effect(id, name) => apply_effect_direct(st, id, name),
                             PaletteAction::Preset(id, name) => apply_preset_direct(st, id, name),

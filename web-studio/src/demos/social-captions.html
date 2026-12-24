@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Social Captions</title>
+</head>
+<body style="margin:0">
+  <div id="stage" data-composition-id="social-captions" data-width="1080" data-height="1920" data-duration="5" data-fps="30"
+       style="position:relative;width:1080px;height:1920px;overflow:hidden;background:#123c3a">
+    <div id="backdrop" data-name="Backdrop" data-label="9"
+      style="position:absolute;left:0px;top:0px;width:1080px;height:1920px;background:#123c3a"></div>
+    <div id="sun-disc" data-name="Sun disc" data-label="2"
+      style="position:absolute;left:540px;top:120px;width:760px;height:760px;background:#e9b949;border-radius:380px"
+      data-expressions='{"position":"wiggle(0.6, 18)"}'></div>
+    <div id="ground-band" data-name="Ground band" data-label="15"
+      style="position:absolute;left:-60px;top:1540px;width:1200px;height:460px;background:#0c2a29"
+      data-anchor-y="0"
+      data-keyframes='[{"property":"rotation","time":0,"value":-5,"easing":"ease"},{"property":"rotation","time":5,"value":-2}]'></div>
+    <div id="grain-shade" data-name="Text shade" data-label="16"
+      style="position:absolute;left:60px;top:370px;width:960px;height:1130px;background:#0a2120;border-radius:40px;opacity:0.82"></div>
+    <div id="highlight" data-name="Highlight box" data-label="1"
+      style="position:absolute;left:240px;top:406px;width:600px;height:168px;background:#ff5a36;border-radius:22px"
+      data-keyframes='[{"property":"y","time":0.0,"value":406,"easing":"hold"},{"property":"y","time":0.41,"value":406,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":0.55,"value":586,"easing":"hold"},{"property":"y","time":0.96,"value":586,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":1.1,"value":766,"easing":"hold"},{"property":"y","time":1.61,"value":766,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":1.75,"value":946,"easing":"hold"},{"property":"y","time":2.36,"value":946,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":2.5,"value":1126,"easing":"hold"},{"property":"y","time":3.01,"value":1126,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":3.15,"value":1306,"easing":"hold"},{"property":"scale_x","time":0.0,"value":0.933,"easing":"hold"},{"property":"scale_x","time":0.41,"value":0.933,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"scale_x","time":0.55,"value":0.75,"easing":"hold"},{"property":"scale_x","time":0.96,"value":0.75,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"scale_x","time":1.1,"value":1.133,"easing":"hold"},{"property":"scale_x","time":1.61,"value":1.133,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"scale_x","time":1.75,"value":1.067,"easing":"hold"},{"property":"scale_x","time":2.36,"value":1.067,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"scale_x","time":2.5,"value":1.083,"easing":"hold"},{"property":"scale_x","time":3.01,"value":1.083,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"scale_x","time":3.15,"value":0.75,"easing":"hold"}]'></div>
+    <div id="word-make" data-name="Word Make"
+      style="position:absolute;left:40px;top:400px;width:1000px;height:180px;font-family:Inter;font-size:144px;font-weight:800;color:#fff8ec;text-align:center;line-height:1.2;white-space:nowrap;"
+      data-keyframes='[{"property":"scale","time":0.0,"value":0.94,"easing":"cubic-bezier(0.34,1.56,0.64,1)"},{"property":"scale","time":0.28,"value":1}]'>MAKE</div>
+    <div id="word-one" data-name="Word One"
+      style="position:absolute;left:40px;top:580px;width:1000px;height:180px;font-family:Inter;font-size:144px;font-weight:800;color:#fff8ec;text-align:center;line-height:1.2;white-space:nowrap;"
+      data-keyframes='[{"property":"opacity","time":0,"value":0.16,"easing":"hold"},{"property":"opacity","time":0.47,"value":0.16,"easing":"ease"},{"property":"opacity","time":0.61,"value":1},{"property":"scale","time":0.55,"value":0.9,"easing":"cubic-bezier(0.34,1.56,0.64,1)"},{"property":"scale","time":0.83,"value":1}]'>ONE</div>
+    <div id="word-small" data-name="Word Small"
+      style="position:absolute;left:40px;top:760px;width:1000px;height:180px;font-family:Inter;font-size:144px;font-weight:800;color:#fff8ec;text-align:center;line-height:1.2;white-space:nowrap;"
+      data-keyframes='[{"property":"opacity","time":0,"value":0.16,"easing":"hold"},{"property":"opacity","time":1.02,"value":0.16,"easing":"ease"},{"property":"opacity","time":1.16,"value":1},{"property":"scale","time":1.1,"value":0.9,"easing":"cubic-bezier(0.34,1.56,0.64,1)"},{"property":"scale","time":1.38,"value":1}]'>SMALL</div>
+    <div id="word-thing" data-name="Word Thing"
+      style="position:absolute;left:40px;top:940px;width:1000px;height:180px;font-family:Inter;font-size:144px;font-weight:800;color:#fff8ec;text-align:center;line-height:1.2;white-space:nowrap;"
+      data-keyframes='[{"property":"opacity","time":0,"value":0.16,"easing":"hold"},{"property":"opacity","time":1.67,"value":0.16,"easing":"ease"},{"property":"opacity","time":1.81,"value":1},{"property":"scale","time":1.75,"value":0.9,"easing":"cubic-bezier(0.34,1.56,0.64,1)"},{"property":"scale","time":2.03,"value":1}]'>THING</div>
+    <div id="word-every" data-name="Word Every"
+      style="position:absolute;left:40px;top:1120px;width:1000px;height:180px;font-family:Inter;font-size:144px;font-weight:800;color:#fff8ec;text-align:center;line-height:1.2;white-space:nowrap;"
+      data-keyframes='[{"property":"opacity","time":0,"value":0.16,"easing":"hold"},{"property":"opacity","time":2.42,"value":0.16,"easing":"ease"},{"property":"opacity","time":2.56,"value":1},{"property":"scale","time":2.5,"value":0.9,"easing":"cubic-bezier(0.34,1.56,0.64,1)"},{"property":"scale","time":2.78,"value":1}]'>EVERY</div>
+    <div id="word-day" data-name="Word Day"
+      style="position:absolute;left:40px;top:1300px;width:1000px;height:180px;font-family:Inter;font-size:144px;font-weight:800;color:#fff8ec;text-align:center;line-height:1.2;white-space:nowrap;"
+      data-keyframes='[{"property":"opacity","time":0,"value":0.16,"easing":"hold"},{"property":"opacity","time":3.07,"value":0.16,"easing":"ease"},{"property":"opacity","time":3.21,"value":1},{"property":"scale","time":3.15,"value":0.9,"easing":"cubic-bezier(0.34,1.56,0.64,1)"},{"property":"scale","time":3.43,"value":1}]'>DAY</div>
+    <div id="footnote" data-name="Footnote"
+      style="position:absolute;left:90px;top:1660px;width:900px;height:60px;font-family:Inter;font-size:40px;font-weight:500;color:#d5e4df;text-align:center;line-height:1.2;white-space:nowrap;">a note on habits</div>
+    <div id="progress" data-name="Progress bar" data-label="1"
+      style="position:absolute;left:90px;top:1780px;width:900px;height:10px;background:#ff5a36"
+      data-anchor-x="0"
+      data-keyframes='[{"property":"scale_x","time":0,"value":0.04,"easing":"linear"},{"property":"scale_x","time":5,"value":1}]'></div>
+  </div>
+</body>
+</html>

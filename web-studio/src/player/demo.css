@@ -1,0 +1,18 @@
+body { height: auto; min-height: 100%; }
+header { display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+h1, h2 { margin: 0; font-size: 12px; font-weight: 600; }
+main { display: flex; flex-direction: column; gap: 24px; max-width: 880px; margin: 0 auto; padding: 24px 16px 48px; }
+.players { display: flex; flex-direction: column; gap: 12px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+figure { margin: 0; min-width: 0; border: 1px solid var(--line-strong); }
+figcaption { display: flex; justify-content: space-between; gap: 8px; height: 24px; align-items: center; padding: 0 8px; border-top: 1px solid var(--line); }
+.meta { font-size: 11px; color: var(--text3); white-space: pre; }
+.head { display: flex; align-items: center; gap: 8px; min-height: 28px; border-bottom: 1px solid var(--line-strong); }
+.head h2 { flex: 1; }
+.status { color: var(--text3); }
+pre { margin: 0; padding: 8px; overflow-x: auto; font-size: 11px; line-height: 18px; background: var(--panel); }
+pre code { font: inherit; }
+table { width: 100%; border-collapse: collapse; }
+th, td { height: 24px; padding: 3px 8px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { height: 32px; vertical-align: bottom; color: var(--text2); font-weight: 600; }
+td:first-child { width: 200px; font-size: 11px; }

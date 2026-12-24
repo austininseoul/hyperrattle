@@ -1,0 +1,204 @@
+// Shared by the track canvas and the graph editor: time mapping, palette, ruler, CTI, zoom and pan.
+import { timecode, type Store } from "../core/store";
+import { LivePatch, PAD, RULER, quantize, snapCandidates, snapTo, tickStep, type Row, type View } from "./model";
+
+export interface Ctx {
+  store: Store;
+  view: View;
+  rows: Row[];
+  /** Rebuild rows after a change to view state, then redraw. */
+  refresh(): void;
+  /** Queue one canvas redraw. */
+  redraw(): void;
+  /** Keyframe selection changed. */
+  keysChanged(): void;
+  scrollRows(dy: number): void;
+  menu(x: number, y: number): void;
+}
+
+const TOKENS = ["chrome", "panel", "raised", "line", "line-strong", "text", "text2", "text3", "accent", "accent-text", "selection", "hover", "ok", "warn", "keyframe", "axis-x", "axis-y", "axis-z", "on-primary"] as const;
+export type Palette = Record<(typeof TOKENS)[number], string>;
+
+export class Surface {
+  readonly g: CanvasRenderingContext2D;
+  w = 0;
+  h = 0;
+  private colors: Palette | null = null;
+  constructor(readonly canvas: HTMLCanvasElement, readonly ctx: Ctx) {
+    this.g = canvas.getContext("2d")!;
+    ctx.store.on(["theme"], () => { this.colors = null; ctx.redraw(); });
+    canvas.addEventListener("wheel", (e) => this.wheel(e), { passive: false });
+  }
+  get pal(): Palette {
+    if (!this.colors) {
+      const css = getComputedStyle(document.documentElement);
+      this.colors = Object.fromEntries(TOKENS.map((t) => [t, css.getPropertyValue(`--${t}`).trim()])) as Palette;
+    }
+    return this.colors;
+  }
+  /** Sizes the backing store and clears. False while the canvas is hidden. */
+  begin(): boolean {
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+    if (!w || !h) return false;
+    const bw = Math.round(w * dpr), bh = Math.round(h * dpr);
+    if (this.canvas.width !== bw || this.canvas.height !== bh) { this.canvas.width = bw; this.canvas.height = bh; }
+    this.w = w; this.h = h;
+    this.g.setTransform(bw / w, 0, 0, bh / h, 0, 0);
+    this.g.clearRect(0, 0, w, h);
+    this.g.textBaseline = "middle";
+    return true;
+  }
+  x(t: number): number { return PAD + t * this.ctx.view.pps - this.ctx.view.scrollX; }
+  t(x: number): number { return (x - PAD + this.ctx.view.scrollX) / this.ctx.view.pps; }
+  point(e: { clientX: number; clientY: number }): [number, number] {
+    const r = this.canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+  get fitPps(): number {
+    const d = this.ctx.store.s.doc;
+    return d ? Math.max(1, (this.canvas.clientWidth || this.w) - PAD * 2) / Math.max(d.duration, 1 / d.fps) : 100;
+  }
+  get maxPps(): number { return Math.max(this.fitPps, (this.ctx.store.s.doc?.fps ?? 30) * 48); }
+  clampScroll(): void {
+    const v = this.ctx.view, dur = this.ctx.store.s.doc?.duration ?? 0;
+    v.scrollX = Math.max(0, Math.min(v.scrollX, dur * v.pps + PAD * 2 - this.canvas.clientWidth));
+  }
+  /** Keeps the time under `x` in place. */
+  zoom(pps: number, x: number): void {
+    const v = this.ctx.view, t = this.t(x);
+    v.pps = Math.min(this.maxPps, Math.max(this.fitPps, pps));
+    v.scrollX = PAD + t * v.pps - x;
+    this.clampScroll();
+    this.ctx.redraw();
+  }
+  private wheel(e: WheelEvent): void {
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.h : 1;
+    if (e.ctrlKey || e.metaKey) return this.zoom(this.ctx.view.pps * Math.exp(-e.deltaY * unit * 0.002), this.point(e)[0]);
+    const dx = (e.shiftKey ? e.deltaX || e.deltaY : e.deltaX) * unit;
+    if (dx) { this.ctx.view.scrollX += dx; this.clampScroll(); this.ctx.redraw(); }
+    if (!e.shiftKey && e.deltaY) this.ctx.scrollRows(e.deltaY * unit);
+  }
+
+  ruler(): void {
+    const { g, pal, w } = this, { doc, workArea, cached } = this.ctx.store.s;
+    if (!doc) return;
+    g.fillStyle = pal.chrome;
+    g.fillRect(0, 0, w, RULER);
+    const a = this.x(workArea[0]), b = this.x(workArea[1]);
+    g.fillStyle = pal["line-strong"];
+    g.fillRect(a, 0, b - a, 6);
+    g.fillStyle = pal.accent;
+    g.fillRect(a, 0, 3, 6);
+    g.fillRect(b - 3, 0, 3, 6);
+    const { major, minor } = tickStep(this.ctx.view.pps, doc.fps), step = major / minor;
+    const last = Math.round(doc.duration * doc.fps);
+    g.font = "11px 'JetBrains Mono', monospace";
+    g.textAlign = "left";
+    for (let n = Math.max(0, Math.floor((this.t(0) * doc.fps) / step)); ; n++) {
+      const f = n * step, x = Math.round(this.x(f / doc.fps)) + 0.5;
+      if (x > w || f > last) break;
+      const big = n % minor === 0;
+      g.fillStyle = big ? pal.text3 : pal["line-strong"];
+      g.fillRect(x - 0.5, big ? 9 : RULER - 7, 1, big ? RULER - 11 : 5);
+      if (big) g.fillText(timecode(f / doc.fps, doc.fps), x + 4, 15);
+    }
+    if (cached.size) {
+      g.fillStyle = pal.ok;
+      const f1 = Math.min(last, Math.ceil(this.t(w) * doc.fps));
+      let run = -1;
+      for (let f = Math.max(0, Math.floor(this.t(0) * doc.fps)); f <= f1 + 1; f++) {
+        const hit = f <= f1 && cached.has(f);
+        if (hit && run < 0) run = f;
+        else if (!hit && run >= 0) { g.fillRect(this.x(run / doc.fps), RULER - 3, ((f - run) / doc.fps) * this.ctx.view.pps, 2); run = -1; }
+      }
+    }
+    g.fillStyle = pal.line;
+    g.fillRect(0, RULER - 1, w, 1);
+  }
+  cti(): void {
+    const { g, pal } = this, x = Math.round(this.x(this.ctx.store.s.time)) + 0.5;
+    if (x < -8 || x > this.w + 8) return;
+    g.fillStyle = pal.accent;
+    g.fillRect(x - 0.5, 14, 1, this.h - 14);
+    g.beginPath();
+    g.moveTo(x - 5, 8); g.lineTo(x + 5, 8); g.lineTo(x + 5, 14); g.lineTo(x, 19); g.lineTo(x - 5, 14);
+    g.closePath();
+    g.fill();
+  }
+
+  /** Runs a drag; `move` fires at most once per animation frame, and once more before `end`. */
+  drag(e: PointerEvent, move: (x: number, y: number, e: PointerEvent) => void, end: (moved: boolean) => void, threshold = 3): void {
+    const c = this.canvas, [x0, y0] = this.point(e);
+    let last: PointerEvent | null = null, raf = 0, moved = threshold === 0;
+    c.setPointerCapture(e.pointerId);
+    const run = () => { raf = 0; if (last) { const [x, y] = this.point(last); const ev = last; last = null; move(x, y, ev); } };
+    const onMove = (m: PointerEvent) => {
+      const [x, y] = this.point(m);
+      if (!moved && Math.hypot(x - x0, y - y0) < threshold) return;
+      moved = true;
+      last = m;
+      raf ||= requestAnimationFrame(run);
+    };
+    const up = () => {
+      cancelAnimationFrame(raf);
+      run();
+      c.removeEventListener("pointermove", onMove);
+      c.removeEventListener("pointerup", up);
+      c.removeEventListener("pointercancel", up);
+      end(moved);
+    };
+    c.addEventListener("pointermove", onMove);
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+  }
+  /** Seconds covered by the 8px snapping radius, or 0 with snapping off. */
+  get tolerance(): number { return this.ctx.store.s.snapping ? 8 / this.ctx.view.pps : 0; }
+
+  scrub(e: PointerEvent): void {
+    const { store } = this.ctx;
+    store.set({ playing: false, scrubbing: true });
+    const go = (x: number, shift: boolean) => {
+      const t = this.t(x);
+      store.seek(shift ? snapTo(t, snapCandidates(store, new Set(), false), 8 / this.ctx.view.pps) ?? t : t);
+    };
+    go(this.point(e)[0], e.shiftKey);
+    this.drag(e, (x, _y, m) => go(x, m.shiftKey), () => store.set({ scrubbing: false }), 0);
+  }
+  /** Work area bar, then scrubbing. */
+  rulerDown(e: PointerEvent): void {
+    const { store } = this.ctx, d = store.s.doc;
+    if (!d) return;
+    const [x, y] = this.point(e), part = this.workPart(x, y);
+    if (!part) return this.scrub(e);
+    const [a, b] = store.s.workArea, t0 = this.t(x), frame = 1 / d.fps;
+    const exclude = new Set<string>();
+    this.drag(e, (mx) => {
+      const dt = this.t(mx) - t0;
+      const at = (t: number) => {
+        const c = snapCandidates(store, exclude).filter((v) => v !== store.s.workArea[0] && v !== store.s.workArea[1]);
+        return quantize(snapTo(t, c, this.tolerance) ?? t, d.fps);
+      };
+      if (part === "in") store.set({ workArea: [Math.min(b - frame, Math.max(0, at(a + dt))), b] });
+      else if (part === "out") store.set({ workArea: [a, Math.max(a + frame, Math.min(d.duration, at(b + dt)))] });
+      else {
+        const s = quantize(Math.max(0, Math.min(d.duration - (b - a), a + dt)), d.fps);
+        store.set({ workArea: [s, s + (b - a)] });
+      }
+    }, () => {});
+  }
+  workPart(x: number, y: number): "in" | "out" | "bar" | null {
+    if (y > 7) return null;
+    const [a, b] = this.ctx.store.s.workArea, xa = this.x(a), xb = this.x(b);
+    if (Math.abs(x - xb) <= 6) return "out";
+    if (Math.abs(x - xa) <= 6) return "in";
+    return x > xa && x < xb ? "bar" : null;
+  }
+  live(): LivePatch { return new LivePatch(this.ctx.store); }
+}
+
+export function diamond(g: CanvasRenderingContext2D, x: number, y: number, r = 5): void {
+  g.beginPath();
+  g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y);
+  g.closePath();
+}

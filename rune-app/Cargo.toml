@@ -33,10 +33,13 @@ file_types = [
     "exr:image/x-exr::Editor",
     "png:image/png::Editor",
     "gif:image/gif::Editor",
+    "html:text/html::Editor",
 ]
 
 [dependencies]
 rattlefx-engine = { path = "../rust-engine" }
+hyperframes-bridge = { path = "../hyperframes-bridge" }
+hyperframes-wasm = { path = "../hyperframes-wasm" }
 rune = { path = "../../rune-upstream/crates/rune", default-features = false, features = [
     "a11y-tree",
     "cpu-boot",

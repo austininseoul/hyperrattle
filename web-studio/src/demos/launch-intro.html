@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Launch Intro</title>
+</head>
+<body style="margin:0">
+  <div id="stage" data-composition-id="launch-intro" data-width="1920" data-height="1080" data-duration="6" data-fps="30"
+       style="position:relative;width:1920px;height:1080px;overflow:hidden;background:#0b0b0c">
+    <div id="warm-floor" data-name="Warm floor light" data-label="15"
+      style="position:absolute;left:0px;top:0px;width:1920px;height:1080px;background:#0b0b0c"
+      data-vfx='[{"effect_id":"ec.generate.gradientramp","params":{"start_of_ramp":[0.5,1.05],"start_color":[0.2,0.09,0.035,1],"end_of_ramp":[0.5,0.25],"end_color":[0.043,0.043,0.047,1],"ramp_shape":1}}]'></div>
+    <div id="rule-top" data-name="Top hairline" data-label="16"
+      style="position:absolute;left:160px;top:150px;width:1600px;height:2px;background:#2a2a2d"></div>
+    <div id="rule-bottom" data-name="Bottom hairline" data-label="16"
+      style="position:absolute;left:160px;top:928px;width:1600px;height:2px;background:#2a2a2d"></div>
+    <div id="accent-square" data-name="Accent square" data-label="11"
+      style="position:absolute;left:160px;top:104px;width:20px;height:20px;background:#ff8a3d"
+      data-expressions='{"rotation":"wiggle(1.5, 6)"}'></div>
+    <div id="brand" data-name="Brand"
+      style="position:absolute;left:200px;top:96px;width:600px;height:40px;font-family:Inter;font-size:28px;font-weight:600;color:#f4f1ec;text-align:left;line-height:1.2;white-space:nowrap;">HyperFrames</div>
+    <div id="timecode" data-name="Format tag"
+      style="position:absolute;left:1360px;top:98px;width:400px;height:36px;font-family:JetBrains Mono;font-size:22px;font-weight:400;color:#8a8782;text-align:right;line-height:1.2;white-space:nowrap;">1920x1080  30fps</div>
+    <div id="headline-1" data-name="Headline line 1"
+      style="position:absolute;left:150px;top:300px;width:1620px;height:200px;font-family:Inter;font-size:164px;font-weight:600;color:#f4f1ec;text-align:left;line-height:1.2;white-space:nowrap;letter-spacing:-0.035em;"
+      data-mask-path="M0 0 L1620 0 L1620 200 L0 200 Z" data-mask-mode="add"
+      data-keyframes='[{"property":"y","time":0,"value":348,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":1.1,"value":300}]'>Motion graphics,</div>
+    <div id="headline-2" data-name="Headline line 2"
+      style="position:absolute;left:150px;top:492px;width:1620px;height:200px;font-family:Inter;font-size:164px;font-weight:600;color:#f4f1ec;text-align:left;line-height:1.2;white-space:nowrap;letter-spacing:-0.035em;"
+      data-keyframes='[{"property":"y","time":0,"value":548,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":1.35,"value":492},{"property":"opacity","time":0,"value":0.25,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"opacity","time":1.0,"value":1}]'>written in HTML.</div>
+    <div id="headline-sweep" data-name="Accent sweep" data-label="11"
+      style="position:absolute;left:-500px;top:492px;width:460px;height:200px;background:#ff8a3d"
+      data-track-matte="alpha"
+      data-keyframes='[{"property":"x","time":0,"value":-500,"easing":"hold"},{"property":"x","time":1.7,"value":-500,"easing":"cubic-bezier(0.65,0,0.35,1)"},{"property":"x","time":3.0,"value":1100}]'></div>
+    <div id="headline-matte" data-name="Sweep matte"
+      style="position:absolute;left:150px;top:492px;width:1620px;height:200px;font-family:Inter;font-size:164px;font-weight:600;color:#ffffff;text-align:left;line-height:1.2;white-space:nowrap;letter-spacing:-0.035em;">written in HTML.</div>
+    <div id="underline" data-name="Accent underline" data-label="11"
+      style="position:absolute;left:160px;top:718px;width:560px;height:8px;background:#ff8a3d"
+      data-anchor-x="0"></div>
+    <div id="subline" data-name="Subline"
+      style="position:absolute;left:160px;top:766px;width:1200px;height:60px;font-family:Inter;font-size:38px;font-weight:400;color:#b9b5ae;text-align:left;line-height:1.2;white-space:nowrap;">Edit on a timeline. Render frame by frame.</div>
+    <div id="cta" data-name="Version tag"
+      style="position:absolute;left:1360px;top:954px;width:400px;height:36px;font-family:JetBrains Mono;font-size:22px;font-weight:400;color:#ff8a3d;text-align:right;line-height:1.2;white-space:nowrap;">preview build</div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#underline", { scaleX: 0.08 }, { scaleX: 1, duration: 1.2, ease: "power3.out" }, 0.4);
+    tl.fromTo("#subline", { opacity: 0.15 }, { opacity: 1, duration: 0.9, ease: "power2.out" }, 1.4);
+    tl.fromTo("#cta", { opacity: 0 }, { opacity: 1, duration: 0.6, ease: "power2.out" }, 2.6);
+    window.__timelines = window.__timelines || {};
+    window.__timelines["launch-intro"] = tl;
+  </script>
+</body>
+</html>

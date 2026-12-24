@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Product Cards</title>
+</head>
+<body style="margin:0">
+  <div id="stage" data-composition-id="cards-3d" data-width="1920" data-height="1080" data-duration="6" data-fps="30"
+       style="position:relative;width:1920px;height:1080px;overflow:hidden;background:#e8e6e1">
+    <div id="studio-wall" data-name="Studio wall" data-label="15"
+      style="position:absolute;left:0px;top:0px;width:1920px;height:1080px;background:#e8e6e1"
+      data-vfx='[{"effect_id":"ec.generate.gradientramp","params":{"start_of_ramp":[0.5,0.0],"start_color":[0.94,0.93,0.91,1],"end_of_ramp":[0.5,1.0],"end_color":[0.8,0.79,0.76,1]}}]'></div>
+    <div id="floor" data-name="Studio floor" data-label="16"
+      style="position:absolute;left:-240px;top:-470px;width:2400px;height:2400px;background:#d9d6cf"
+      data-3d="true" data-pos-z="200" data-rot-x="90" data-casts-shadows="false" data-accepts-shadows="true"></div>
+    <div id="card-left" data-name="Small card" data-label="9"
+      style="position:absolute;left:450px;top:420px;width:300px;height:280px;background:#2f6f62;border-radius:24px"
+      data-3d="true" data-pos-z="60" data-casts-shadows="true" data-accepts-shadows="true"
+      data-keyframes='[{"property":"rotation_y","time":0,"value":28,"easing":"ease"},{"property":"rotation_y","time":3,"value":12,"easing":"ease"},{"property":"rotation_y","time":6,"value":28},{"property":"y","time":0,"value":440,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":1.4,"value":420}]'></div>
+    <div id="card-right" data-name="Large card" data-label="14"
+      style="position:absolute;left:1160px;top:300px;width:340px;height:400px;background:#2c3440;border-radius:24px"
+      data-3d="true" data-pos-z="90" data-casts-shadows="true" data-accepts-shadows="true"
+      data-keyframes='[{"property":"rotation_y","time":0,"value":-30,"easing":"ease"},{"property":"rotation_y","time":3,"value":-14,"easing":"ease"},{"property":"rotation_y","time":6,"value":-30},{"property":"y","time":0,"value":330,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":1.8,"value":300}]'></div>
+    <div id="card-center" data-name="Medium card" data-label="11"
+      style="position:absolute;left:790px;top:340px;width:340px;height:360px;background:#e2673a;border-radius:24px"
+      data-3d="true" data-pos-z="-90" data-casts-shadows="true" data-accepts-shadows="true"
+      data-keyframes='[{"property":"rotation_y","time":0,"value":-10,"easing":"ease"},{"property":"rotation_y","time":3,"value":10,"easing":"ease"},{"property":"rotation_y","time":6,"value":-10},{"property":"y","time":0,"value":370,"easing":"cubic-bezier(0.16,1,0.3,1)"},{"property":"y","time":1.6,"value":340}]'></div>
+    <div id="camera" data-name="Studio camera"
+      style="position:absolute;left:820px;top:330px;width:0px;height:0px;"
+      data-kind="camera" data-pos-z="-1600" data-zoom="1700"
+      data-keyframes='[{"property":"x","time":0,"value":820,"easing":"ease"},{"property":"x","time":3,"value":1100,"easing":"ease"},{"property":"x","time":6,"value":820}]'></div>
+    <div id="key-light" data-name="Key spot light"
+      style="position:absolute;left:520px;top:-60px;width:0px;height:0px;"
+      data-kind="light" data-light-type="spot" data-pos-z="-600"
+      data-intensity="80" data-light-color="#fff4e6" data-cone-angle="100"
+      data-casts-shadows="true" data-shadow-darkness="55" data-shadow-diffusion="18"></div>
+    <div id="fill-light" data-name="Ambient fill"
+      style="position:absolute;left:960px;top:540px;width:0px;height:0px;"
+      data-kind="light" data-light-type="ambient"
+      data-intensity="55" data-light-color="#f2f5ff"></div>
+    <div id="title" data-name="Title"
+      style="position:absolute;left:360px;top:80px;width:1200px;height:96px;font-family:Inter;font-size:68px;font-weight:600;color:#1c1d1f;text-align:center;line-height:1.2;white-space:nowrap;letter-spacing:-0.025em;">Three sizes, one surface</div>
+    <div id="subtitle" data-name="Subtitle"
+      style="position:absolute;left:460px;top:184px;width:1000px;height:44px;font-family:Inter;font-size:28px;font-weight:400;color:#5d5f63;text-align:center;line-height:1.2;white-space:nowrap;"
+      data-keyframes='[{"property":"opacity","time":0,"value":0.3,"easing":"ease"},{"property":"opacity","time":1.2,"value":1}]'>Small, medium and large</div>
+  </div>
+</body>
+</html>

@@ -1,8 +1,9 @@
 //! RattleFX Home Screen: New Project, Open Project, Recent Projects, and 4 Interactive Showcase Templates.
 
 use rattlefx_engine::showcase::ShowcaseKind;
-use rune::{Color, Cursor, El, col, el, row, text};
+use rune::{Color, Cursor, El, Tx, col, el, row, text};
 
+use crate::hyperframes::HfCommand;
 use crate::state::{AppState, DialogKind, Rect};
 use crate::ui::icons;
 use crate::ui::kit::{Button, Ui, alpha, scroll};
@@ -104,6 +105,10 @@ pub fn view(ui: &Ui<'_>, r: Rect) -> El {
                             st.home = false;
                             st.open_dialog(DialogKind::NewComp);
                         }),
+                )
+                .child(
+                    ui.btn("home.openHtml", HfCommand::Open.label(), Button::Secondary)
+                        .on_press(|st: &mut AppState, tx: &mut Tx| st.run_hyperframes(HfCommand::Open, tx)),
                 )
                 .child(
                     ui.btn("home.resume", "Return to Studio", Button::Quiet)
