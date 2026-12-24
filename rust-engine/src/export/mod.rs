@@ -5,6 +5,7 @@
 pub mod audio_io;
 pub mod exr;
 pub mod gif;
+pub mod h264_cavlc;
 pub mod image_io;
 pub mod lut;
 pub mod video;
@@ -22,6 +23,6 @@ pub use image_io::{
 };
 pub use lut::ColorLut;
 pub use video::{
-    WebmVideoCodec, encode_mov_prores, encode_mov_uncompressed, encode_mp4_av1, encode_mp4_h264, encode_mp4_hevc,
+    WebmVideoCodec, encode_mov_prores, encode_mov_uncompressed, encode_mp4_av1, encode_mp4_h264, mux_mp4_h264_samples, encode_mp4_hevc,
     encode_video, encode_webm,
 };

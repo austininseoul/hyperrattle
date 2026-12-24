@@ -285,12 +285,14 @@ fn cancel(id: Value) -> String {
 
 /// 480 frames, which take far longer than the messages that follow.
 fn long_render(output: &str) -> Value {
-    json!({ "output_path": output, "end": 2, "fps": 240, "scale": 0.25, "backend": "cpu" })
+    json!({ "output_path": output, "end": 2, "fps": 240, "scale": 1.0, "backend": "cpu" })
 }
 
 #[test]
 fn cancelled_requests_stop_and_stay_silent() -> Test {
     let mut s = Mcp::start("cancel", &["--project", "."])?;
+    fs::write(s.dir.join("work/index.html"), HTML.replace(r#"data-width="320" data-height="180""#, r#"data-width="1920" data-height="1080""#))?;
+    s.ok("hf_open_html", json!({ "path": "index.html" }))?;
     let out = s.dir.join("work/out");
     // Unknown and finished ids, and a cancellation without an id, are ignored.
     s.ok("hf_lint", json!({}))?;
@@ -301,7 +303,7 @@ fn cancelled_requests_stop_and_stay_silent() -> Test {
 
     for id in [json!(1), json!("one")] {
         s.send(call(id.clone(), "hf_render_video", long_render("out/running.mp4")).as_bytes())?;
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(15));
         s.send(call(json!("queued"), "hf_snapshot", json!({ "output_path": "out/queued.png" })).as_bytes())?;
         s.send(call(json!(2), "hf_lint", json!({})).as_bytes())?;
         s.send(cancel(json!("queued")).as_bytes())?;

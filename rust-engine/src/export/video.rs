@@ -57,6 +57,7 @@ fn has_transparency(frames: &[ImageF32]) -> bool {
 // RGB -> YUV 4:2:0 / 4:2:2 / 4:4:4 Conversion Helpers (Rec.709 Studio/Full)
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 struct Yuv420Frame {
     mb_w: usize,
     mb_h: usize,
@@ -196,6 +197,7 @@ fn rbsp_to_ebsp(nal_header: &[u8], rbsp: &[u8]) -> Vec<u8> {
 // Pure-Rust H.264 / AVC Baseline Profile I_PCM Encoder
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 fn h264_build_sps(width: u32, height: u32) -> Vec<u8> {
     let mb_w = width.div_ceil(16);
     let mb_h = height.div_ceil(16);
@@ -233,6 +235,7 @@ fn h264_build_sps(width: u32, height: u32) -> Vec<u8> {
     rbsp_to_ebsp(&[0x67], &rbsp) // nal_ref_idc=3, nal_unit_type=7 (SPS)
 }
 
+#[allow(dead_code)]
 fn h264_build_pps() -> Vec<u8> {
     let mut bw = BitWriter::new();
     bw.write_ue(0); // pic_parameter_set_id
@@ -254,6 +257,7 @@ fn h264_build_pps() -> Vec<u8> {
     rbsp_to_ebsp(&[0x68], &rbsp) // nal_ref_idc=3, nal_unit_type=8 (PPS)
 }
 
+#[allow(dead_code)]
 fn h264_encode_idr_ipcm_frame(img: &ImageF32, frame_idx: u32) -> Vec<u8> {
     let yuv = image_to_yuv420_mb(img);
     let pw = yuv.mb_w * 16;
@@ -309,12 +313,16 @@ fn h264_encode_idr_ipcm_frame(img: &ImageF32, frame_idx: u32) -> Vec<u8> {
 }
 
 /// Encodes frames (+ optional audio) to a pure-Rust H.264 MP4 (`ftyp`/`moov`/`mdat` with `avc1`+`avcC`).
-pub fn encode_mp4_h264(frames: &[ImageF32], audio: Option<&AudioClip>, fps: f64) -> Result<Vec<u8>, String> {
-    let w = frames[0].width;
-    let h = frames[0].height;
-    let sps = h264_build_sps(w, h);
-    let pps = h264_build_pps();
-
+/// Muxes pre-encoded AVCC H.264 IDR access units (+ optional audio) into an MP4 container.
+pub fn mux_mp4_h264_samples(
+    w: u32,
+    h: u32,
+    fps: f64,
+    sps: &[u8],
+    pps: &[u8],
+    samples: &[Vec<u8>],
+    audio: Option<&AudioClip>,
+) -> Result<Vec<u8>, String> {
     let mut avcc = Vec::new();
     avcc.push(1); // configurationVersion
     avcc.push(sps.get(1).copied().unwrap_or(66)); // AVCProfileIndication
@@ -323,16 +331,10 @@ pub fn encode_mp4_h264(frames: &[ImageF32], audio: Option<&AudioClip>, fps: f64)
     avcc.push(0xff); // lengthSizeMinusOne = 3 (4-byte NAL lengths)
     avcc.push(0xe1); // numOfSequenceParameterSets = 1
     avcc.extend_from_slice(&(sps.len() as u16).to_be_bytes());
-    avcc.extend_from_slice(&sps);
+    avcc.extend_from_slice(sps);
     avcc.push(1); // numOfPictureParameterSets = 1
     avcc.extend_from_slice(&(pps.len() as u16).to_be_bytes());
-    avcc.extend_from_slice(&pps);
-
-    let samples: Vec<Vec<u8>> = frames
-        .iter()
-        .enumerate()
-        .map(|(i, f)| h264_encode_idr_ipcm_frame(f, i as u32))
-        .collect();
+    avcc.extend_from_slice(pps);
 
     let stsd_entry = build_visual_sample_entry(b"avc1", w, h, 24, &[build_box(b"avcC", &avcc)]);
     mux_isobmff(
@@ -341,10 +343,37 @@ pub fn encode_mp4_h264(frames: &[ImageF32], audio: Option<&AudioClip>, fps: f64)
         h,
         fps,
         &stsd_entry,
-        &samples,
+        samples,
         audio,
         AudioTrackKind::Mp4Aac,
     )
+}
+
+pub fn encode_mp4_h264(frames: &[ImageF32], audio: Option<&AudioClip>, fps: f64) -> Result<Vec<u8>, String> {
+    use rayon::prelude::*;
+    use super::h264_cavlc::H264Encoder;
+
+    if frames.is_empty() {
+        return Err("No frames to encode".to_string());
+    }
+    let w = frames[0].width;
+    let h = frames[0].height;
+    let qp: u8 = 22;
+    let proto = H264Encoder::new(w, h, fps, qp);
+    let sps = proto.sps().to_vec();
+    let pps = proto.pps().to_vec();
+
+    // Reuse one H264Encoder per worker thread and convert directly from ImageF32 (zero unsafe, zero FFmpeg).
+    let samples: Vec<Vec<u8>> = frames
+        .par_iter()
+        .enumerate()
+        .map_init(
+            || H264Encoder::new(w, h, fps, qp),
+            |enc, (idx, f)| enc.encode_f32(&f.data, (idx & 1) != 0),
+        )
+        .collect();
+
+    mux_mp4_h264_samples(w, h, fps, &sps, &pps, &samples, audio)
 }
 
 // ---------------------------------------------------------------------------

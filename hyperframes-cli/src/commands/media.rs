@@ -172,7 +172,14 @@ pub fn snapshot(a: &SnapshotArgs) -> CmdResult {
     let started = Instant::now();
     let images = render_frames(&project, &times, &options, None)?;
     let render_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let (sheet, sheet_w, sheet_h) = contact_sheet(&images, &times, CONTACT_SHEET_MAX_SIDE)?;
+    let skip_sheet = a.no_end && a.contact_sheet.is_none() && times.len() == 1;
+    let (sheet_w, sheet_h) = if skip_sheet {
+        (0, 0)
+    } else {
+        let (sheet, sw, sh) = contact_sheet(&images, &times, CONTACT_SHEET_MAX_SIDE)?;
+        write_file(&sheet_path, &sheet)?;
+        (sw, sh)
+    };
     let pngs = images.iter().map(encode_png).collect::<Result<Vec<_>, _>>().map_err(encode_error)?;
 
     let mut frames = Vec::with_capacity(pngs.len());
@@ -181,7 +188,6 @@ pub fn snapshot(a: &SnapshotArgs) -> CmdResult {
         let path = path.display().to_string();
         frames.push(json!({ "time": time, "path": path, "width": image.width, "height": image.height }));
     }
-    write_file(&sheet_path, &sheet)?;
     let unread = matches!(input.source, Source::Html(_)) && !bridge_can_patch();
     let warnings: Vec<&str> = unread.then_some(NO_ELEMENTS).into_iter().collect();
 

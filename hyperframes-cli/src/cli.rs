@@ -28,7 +28,7 @@ pub enum Command {
     Init(InitArgs),
     /// Report composition errors with line, column and fix hint
     #[command(visible_aliases = ["lint", "validate"])]
-    Check(PathArg),
+    Check(CheckArgs),
     /// Show dimensions, timing, variables, effects and verification status
     Info(PathArg),
     /// List track lanes with their clips, keyframes and effects
@@ -70,6 +70,16 @@ pub struct PathArg {
     /// Project directory or .html file
     #[arg(default_value = ".")]
     pub path: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    /// Project directory or .html file
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+    /// Upstream CLI compatibility flag; checks always evaluate fresh source
+    #[arg(long)]
+    pub no_cache: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -173,6 +183,9 @@ pub struct SnapshotArgs {
     /// Directory for the frames (default: snapshots/ in the project)
     #[arg(long, short = 'o', visible_alias = "output")]
     pub out_dir: Option<PathBuf>,
+    /// Upstream CLI compatibility flag: omit automatic final frame and skip contact sheet when capturing one explicit --at frame
+    #[arg(long)]
+    pub no_end: bool,
     #[command(flatten)]
     pub quality: QualityArgs,
 }

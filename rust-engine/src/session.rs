@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
-use crate::compositor::{RenderOptions, render_comp_frame};
+use std::sync::atomic::AtomicU64;
+use crate::compositor::{RenderOptions, build_batch_render_plan, render_comp_frame, render_comp_frame_with_plan, render_comp_frames_batch};
 use crate::effects::{EffectContext, apply_effect, builtin_presets, effect_catalog};
 use crate::expr::evaluate_expression;
 use crate::io_policy::IoPolicy;
@@ -508,6 +509,179 @@ impl StudioSession {
             &effect_runner,
             Some(&expr_eval),
         ))
+    }
+
+    /// Renders multiple timestamps in parallel across CPU cores while sharing a single
+    /// static-layer rasterization cache across the whole batch.
+    pub fn render_frames_batch(
+        &self,
+        comp_id: u64,
+        times: &[f64],
+        opts: &RenderOptions,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<RenderFrame>, String> {
+        if self.project.comp_by_id(comp_id).is_none() {
+            return Err(format!("Composition {comp_id} not found"));
+        }
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err("cancelled".to_string());
+        }
+        let effect_runner = |effect_id: &str,
+                             params: &HashMap<String, PropValue>,
+                             input: &ImageF32,
+                             ctx: &EffectContext<'_>|
+         -> ImageF32 { apply_effect(effect_id, params, input, ctx) };
+        let expr_eval = |project: &Project,
+                         comp: &Comp,
+                         layer: &Layer,
+                         prop: &Property,
+                         t: f64|
+         -> Option<PropValue> {
+            let code = prop.expression.as_deref()?;
+            evaluate_expression(code, project, comp, layer, prop, t).ok()
+        };
+        if cancel.is_none() {
+            return Ok(render_comp_frames_batch(
+                &self.project,
+                comp_id,
+                times,
+                opts,
+                &effect_runner,
+                Some(&expr_eval),
+                false,
+            ));
+        }
+        use rayon::prelude::*;
+        let plan = if times.len() > 1 {
+            Some(build_batch_render_plan(&self.project, comp_id, times, opts, &effect_runner, Some(&expr_eval), false))
+        } else {
+            None
+        };
+        times
+            .par_iter()
+            .map(|&t| {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return Err("cancelled".to_string());
+                }
+                Ok(render_comp_frame_with_plan(
+                    &self.project,
+                    comp_id,
+                    t,
+                    opts,
+                    &effect_runner,
+                    Some(&expr_eval),
+                    plan.as_ref(),
+                    false,
+                    None,
+                ))
+            })
+            .collect()
+    }
+
+    /// Streaming parallel render-and-encode for H.264 MP4: renders each frame across CPU cores,
+    /// immediately encodes it to a compressed IDR access unit, and drops the float frame buffer
+    /// immediately so peak RAM stays O(cores) instead of O(frames).
+    pub fn render_mp4_h264_streaming(
+        &self,
+        comp_id: u64,
+        times: &[f64],
+        fps: f64,
+        audio: Option<&crate::model::AudioClip>,
+        opts: &RenderOptions,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(Vec<u8>, u32, u32, f64, f64), String> {
+        use rayon::prelude::*;
+        use std::time::Instant;
+        use crate::export::h264_cavlc::H264Encoder;
+        use crate::export::mux_mp4_h264_samples;
+
+        let comp = self.project.comp_by_id(comp_id).ok_or_else(|| format!("Composition {comp_id} not found"))?;
+        if times.is_empty() {
+            return Err("No frames to encode".to_string());
+        }
+        let scale = opts.resolution_scale.clamp(0.05, 4.0);
+        let out_w = ((comp.width as f32) * scale).round().max(1.0) as u32;
+        let out_h = ((comp.height as f32) * scale).round().max(1.0) as u32;
+        let qp: u8 = 22;
+
+        let effect_runner = |effect_id: &str,
+                             params: &HashMap<String, PropValue>,
+                             input: &ImageF32,
+                             ctx: &EffectContext<'_>|
+         -> ImageF32 { apply_effect(effect_id, params, input, ctx) };
+        let expr_eval = |project: &Project,
+                         comp: &Comp,
+                         layer: &Layer,
+                         prop: &Property,
+                         t: f64|
+         -> Option<PropValue> {
+            let code = prop.expression.as_deref()?;
+            evaluate_expression(code, project, comp, layer, prop, t).ok()
+        };
+
+        let wall_start = Instant::now();
+        let cache_start = Instant::now();
+        let plan = if times.len() > 1 {
+            Some(build_batch_render_plan(&self.project, comp_id, times, opts, &effect_runner, Some(&expr_eval), false))
+        } else {
+            None
+        };
+        let cache_us = cache_start.elapsed().as_micros() as u64;
+
+        let proto = H264Encoder::new(out_w, out_h, fps, qp);
+        let sps = proto.sps().to_vec();
+        let pps = proto.pps().to_vec();
+
+        let render_cpu_us = AtomicU64::new(0);
+        let encode_cpu_us = AtomicU64::new(0);
+
+        // Reuse one (H264Encoder, ImageF32) pair per worker thread to eliminate per-frame mmap/munmap
+        // page faults and TLB shootdowns across 1080p and 4K frames.
+        let samples: Result<Vec<Vec<u8>>, String> = times
+            .par_iter()
+            .enumerate()
+            .map_init(
+                || (H264Encoder::new(out_w, out_h, fps, qp), Some(ImageF32::new(out_w, out_h))),
+                |(enc, scratch), (idx, &t)| {
+                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                        return Err("cancelled".to_string());
+                    }
+                    let t0 = Instant::now();
+                    let frame = render_comp_frame_with_plan(
+                        &self.project,
+                        comp_id,
+                        t,
+                        opts,
+                        &effect_runner,
+                        Some(&expr_eval),
+                        plan.as_ref(),
+                        false,
+                        scratch.take(),
+                    );
+                    render_cpu_us.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+
+                    let t1 = Instant::now();
+                    let nal = enc.encode_f32(&frame.color.data, (idx & 1) != 0);
+                    encode_cpu_us.fetch_add(t1.elapsed().as_micros() as u64, Ordering::Relaxed);
+                    *scratch = Some(frame.color);
+                    Ok(nal)
+                },
+            )
+            .collect();
+        let samples = samples?;
+
+        let mux_start = Instant::now();
+        let bytes = mux_mp4_h264_samples(out_w, out_h, fps, &sps, &pps, &samples, audio)?;
+        let mux_us = mux_start.elapsed().as_micros() as u64;
+
+        let total_wall_ms = wall_start.elapsed().as_secs_f64() * 1000.0;
+        let r_tot = render_cpu_us.load(Ordering::Relaxed) as f64;
+        let e_tot = encode_cpu_us.load(Ordering::Relaxed) as f64;
+        let par_wall_ms = (total_wall_ms - (cache_us + mux_us) as f64 / 1000.0).max(0.0);
+        let sum = (r_tot + e_tot).max(1.0);
+        let render_ms = cache_us as f64 / 1000.0 + par_wall_ms * (r_tot / sum);
+        let encode_ms = mux_us as f64 / 1000.0 + par_wall_ms * (e_tot / sum);
+        Ok((bytes, out_w, out_h, render_ms, encode_ms))
     }
 
     /// Undoes the most recent mutating command, returning the undone action label.

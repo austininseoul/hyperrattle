@@ -11,13 +11,13 @@ use std::f32::consts::{PI, TAU};
 use rayon::prelude::*;
 
 use crate::model::{
-    BezierPath, BlendMode, FillRule, GradientKind, GradientStop, ImageF32, LineCap, LineJoin,
+    BezierPath, BlendMode, FillRule, GradientKind, GradientStop, ImageF32, LineCap, LineJoin, PropValue,
     MergePathsMode, PolystarKind, RepeaterComposite, ShapeItem, ShapeTransform, TrimMultipleShapes,
     WigglePoints, ZigZagPoints,
 };
 
 use super::blend38::{blend_pixel_f32, composite_image_blend};
-use super::masks::{flatten_bezier_path, rasterize_polygons_ssaa};
+use super::masks::{flatten_bezier_path, rasterize_polygons_ssaa_roi};
 use super::styles::eval_gradient_stops;
 
 /// 2D affine matrix `[a, b, c, d, tx, ty]` mapping `(x, y)` -> `(a*x + c*y + tx, b*x + d*y + ty)`.
@@ -172,6 +172,132 @@ pub fn render_shape_layer_scaled(
     };
     render_shape_list(items, root_xf, 1.0, time, &mut out);
     out
+}
+
+/// Renders a shape layer into a tightly cropped `ImageF32` clipped to `(max_width x max_height)`,
+/// returning `(image, adjusted_origin_offset)` with identical world coordinates and far less memory.
+pub fn render_shape_layer_tight(
+    items: &[ShapeItem],
+    max_width: u32,
+    max_height: u32,
+    time: f64,
+    origin_offset: [f32; 2],
+    scale: f32,
+) -> (ImageF32, [f32; 2]) {
+    if max_width == 0 || max_height == 0 || items.is_empty() {
+        return (ImageF32::new(0, 0), origin_offset);
+    }
+    let root_xf = if (scale - 1.0).abs() <= 1e-4 {
+        Mat2D::translate(origin_offset[0], origin_offset[1])
+    } else {
+        Mat2D::translate(origin_offset[0], origin_offset[1]).mul(Mat2D::scale(scale, scale))
+    };
+    let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    let mut max_pad: f32 = 2.0;
+    if !estimate_shape_list_bounds(items, root_xf, time, &mut bounds, &mut max_pad) {
+        return (render_shape_layer_scaled(items, max_width, max_height, time, origin_offset, scale), origin_offset);
+    }
+    if !bounds[0].is_finite() || !bounds[1].is_finite() {
+        return (ImageF32::new(0, 0), origin_offset);
+    }
+    let pad = max_pad + 2.0;
+    let bx0 = ((bounds[0] - pad).floor() as i32).clamp(0, max_width as i32) as u32;
+    let by0 = ((bounds[1] - pad).floor() as i32).clamp(0, max_height as i32) as u32;
+    let bx1 = ((bounds[2] + pad).ceil() as i32).clamp(0, max_width as i32) as u32;
+    let by1 = ((bounds[3] + pad).ceil() as i32).clamp(0, max_height as i32) as u32;
+    if bx0 >= bx1 || by0 >= by1 {
+        return (ImageF32::new(0, 0), origin_offset);
+    }
+    let bw = bx1 - bx0;
+    let bh = by1 - by0;
+    let shifted_origin = [origin_offset[0] - bx0 as f32, origin_offset[1] - by0 as f32];
+    let out = render_shape_layer_scaled(items, bw, bh, time, shifted_origin, scale);
+    (out, shifted_origin)
+}
+
+fn include_pt(bounds: &mut [f32; 4], p: [f32; 2]) {
+    bounds[0] = bounds[0].min(p[0]);
+    bounds[1] = bounds[1].min(p[1]);
+    bounds[2] = bounds[2].max(p[0]);
+    bounds[3] = bounds[3].max(p[1]);
+}
+
+fn include_rect(bounds: &mut [f32; 4], xf: Mat2D, cx: f32, cy: f32, hw: f32, hh: f32) {
+    include_pt(bounds, xf.transform_point([cx - hw, cy - hh]));
+    include_pt(bounds, xf.transform_point([cx + hw, cy - hh]));
+    include_pt(bounds, xf.transform_point([cx + hw, cy + hh]));
+    include_pt(bounds, xf.transform_point([cx - hw, cy + hh]));
+}
+
+/// Returns `false` when an unbounded procedural modifier requires full-canvas evaluation.
+fn estimate_shape_list_bounds(
+    items: &[ShapeItem],
+    parent_xf: Mat2D,
+    time: f64,
+    bounds: &mut [f32; 4],
+    max_pad: &mut f32,
+) -> bool {
+    let xf_scale = parent_xf.avg_scale().max(1e-3);
+    for item in items {
+        if !item.enabled() {
+            continue;
+        }
+        match item {
+            ShapeItem::Repeater { .. }
+            | ShapeItem::WiggleTransform { .. }
+            | ShapeItem::WigglePaths { .. }
+            | ShapeItem::Twist { .. }
+            | ShapeItem::ZigZag { .. }
+            | ShapeItem::PuckerBloat { .. }
+            | ShapeItem::OffsetPaths { .. } => return false,
+            ShapeItem::Group { items: g_items, transform, .. } => {
+                let (g_mat, _) = Mat2D::from_shape_transform(transform, time);
+                if !estimate_shape_list_bounds(g_items, parent_xf.mul(g_mat), time, bounds, max_pad) {
+                    return false;
+                }
+            }
+            ShapeItem::Rect { size, position, .. } => {
+                let sz = size.eval_at(time).as_vec2().unwrap_or([100.0, 100.0]);
+                let pos = position.eval_at(time).as_vec2().unwrap_or([0.0, 0.0]);
+                include_rect(bounds, parent_xf, pos[0] as f32, pos[1] as f32, sz[0].abs() as f32 * 0.5, sz[1].abs() as f32 * 0.5);
+            }
+            ShapeItem::Ellipse { size, position, .. } => {
+                let sz = size.eval_at(time).as_vec2().unwrap_or([100.0, 100.0]);
+                let pos = position.eval_at(time).as_vec2().unwrap_or([0.0, 0.0]);
+                include_rect(bounds, parent_xf, pos[0] as f32, pos[1] as f32, sz[0].abs() as f32 * 0.5, sz[1].abs() as f32 * 0.5);
+            }
+            ShapeItem::Polystar { position, outer_radius, inner_radius, .. } => {
+                let pos = position.eval_at(time).as_vec2().unwrap_or([0.0, 0.0]);
+                let r = (outer_radius.eval_at(time).as_f64().unwrap_or(100.0).abs())
+                    .max(inner_radius.eval_at(time).as_f64().unwrap_or(50.0).abs()) as f32;
+                include_rect(bounds, parent_xf, pos[0] as f32, pos[1] as f32, r, r);
+            }
+            ShapeItem::Path { path, .. } => {
+                if let PropValue::Path(bp) = path.eval_at(time) {
+                    for v in &bp.vertices {
+                        let p = [v.pos[0] as f32, v.pos[1] as f32];
+                        let p_in = [(v.pos[0] + v.in_tangent[0]) as f32, (v.pos[1] + v.in_tangent[1]) as f32];
+                        let p_out = [(v.pos[0] + v.out_tangent[0]) as f32, (v.pos[1] + v.out_tangent[1]) as f32];
+                        include_pt(bounds, parent_xf.transform_point(p));
+                        include_pt(bounds, parent_xf.transform_point(p_in));
+                        include_pt(bounds, parent_xf.transform_point(p_out));
+                    }
+                }
+            }
+            ShapeItem::Stroke { width, miter_limit, .. }
+            | ShapeItem::GradientStroke { width, miter_limit, .. } => {
+                let sw = (width.eval_at(time).as_f64().unwrap_or(2.0).max(0.0) as f32) * xf_scale;
+                let ml = miter_limit.eval_at(time).as_f64().unwrap_or(4.0).clamp(1.0, 10.0) as f32;
+                *max_pad = max_pad.max(sw * ml * 0.5 + 2.0);
+            }
+            ShapeItem::Fill { .. }
+            | ShapeItem::GradientFill { .. }
+            | ShapeItem::TrimPaths { .. }
+            | ShapeItem::RoundCorners { .. }
+            | ShapeItem::MergePaths { .. } => {}
+        }
+    }
+    true
 }
 
 /// Evaluates a list of shape items (such as a Group's contents or top-level layer contents).
@@ -467,14 +593,24 @@ fn render_shape_list(
             ShapeItem::Fill { blend_mode, color, opacity, fill_rule, .. } => {
                 let col = color.eval_at(time).as_color().unwrap_or([1.0, 1.0, 1.0, 1.0]);
                 let op = (opacity.eval_at(time).as_f64().unwrap_or(100.0) * 0.01).clamp(0.0, 1.0) as f32 * eff_op;
-                let cov = rasterize_merged_paths(&world_paths, canvas.width, canvas.height, *fill_rule, merge_mode);
-                composite_solid_coverage(
-                    canvas,
-                    &cov,
-                    [col[0] as f32, col[1] as f32, col[2] as f32, col[3] as f32],
-                    *blend_mode,
-                    op,
-                );
+                if op <= 1e-5 {
+                    continue;
+                }
+                let (rx0, ry0, rw, rh, cov) =
+                    rasterize_merged_paths_roi(&world_paths, canvas.width, canvas.height, *fill_rule, merge_mode);
+                if rw > 0 && rh > 0 {
+                    composite_solid_coverage_roi(
+                        canvas,
+                        rx0,
+                        ry0,
+                        rw,
+                        rh,
+                        &cov,
+                        [col[0] as f32, col[1] as f32, col[2] as f32, col[3] as f32],
+                        *blend_mode,
+                        op,
+                    );
+                }
             }
             ShapeItem::GradientFill {
                 blend_mode,
@@ -493,8 +629,16 @@ fn render_shape_list(
                 let hl_len = (highlight_length.eval_at(time).as_f64().unwrap_or(0.0) * 0.01).clamp(-0.99, 0.99) as f32;
                 let hl_ang = (highlight_angle.eval_at(time).as_f64().unwrap_or(0.0) as f32).to_radians();
                 let op = (opacity.eval_at(time).as_f64().unwrap_or(100.0) * 0.01).clamp(0.0, 1.0) as f32 * eff_op;
-                let cov = rasterize_merged_paths(&world_paths, canvas.width, canvas.height, *fill_rule, merge_mode);
-                composite_gradient_coverage(canvas, &cov, *kind, sp, ep, hl_len, hl_ang, stops, *blend_mode, op);
+                if op <= 1e-5 {
+                    continue;
+                }
+                let (rx0, ry0, rw, rh, cov) =
+                    rasterize_merged_paths_roi(&world_paths, canvas.width, canvas.height, *fill_rule, merge_mode);
+                if rw > 0 && rh > 0 {
+                    composite_gradient_coverage_roi(
+                        canvas, rx0, ry0, rw, rh, &cov, *kind, sp, ep, hl_len, hl_ang, stops, *blend_mode, op,
+                    );
+                }
             }
             ShapeItem::Stroke {
                 blend_mode,
@@ -523,14 +667,21 @@ fn render_shape_list(
                 let d_off = dash_offset.eval_at(time).as_f64().unwrap_or(0.0) as f32 * xf_scale;
 
                 let stroke_polys = expand_strokes(&world_paths, sw, *line_cap, *line_join, ml, &dash_lens, d_off);
-                let cov = rasterize_polygons_ssaa(&stroke_polys, canvas.width, canvas.height, FillRule::NonZero);
-                composite_solid_coverage(
-                    canvas,
-                    &cov,
-                    [col[0] as f32, col[1] as f32, col[2] as f32, col[3] as f32],
-                    *blend_mode,
-                    op,
-                );
+                let (rx0, ry0, rw, rh, cov) =
+                    rasterize_polygons_ssaa_roi(&stroke_polys, canvas.width, canvas.height, FillRule::NonZero);
+                if rw > 0 && rh > 0 {
+                    composite_solid_coverage_roi(
+                        canvas,
+                        rx0,
+                        ry0,
+                        rw,
+                        rh,
+                        &cov,
+                        [col[0] as f32, col[1] as f32, col[2] as f32, col[3] as f32],
+                        *blend_mode,
+                        op,
+                    );
+                }
             }
             ShapeItem::GradientStroke {
                 blend_mode,
@@ -567,8 +718,13 @@ fn render_shape_list(
                 let d_off = dash_offset.eval_at(time).as_f64().unwrap_or(0.0) as f32 * xf_scale;
 
                 let stroke_polys = expand_strokes(&world_paths, sw, *line_cap, *line_join, ml, &dash_lens, d_off);
-                let cov = rasterize_polygons_ssaa(&stroke_polys, canvas.width, canvas.height, FillRule::NonZero);
-                composite_gradient_coverage(canvas, &cov, *kind, sp, ep, hl_len, hl_ang, stops, *blend_mode, op);
+                let (rx0, ry0, rw, rh, cov) =
+                    rasterize_polygons_ssaa_roi(&stroke_polys, canvas.width, canvas.height, FillRule::NonZero);
+                if rw > 0 && rh > 0 {
+                    composite_gradient_coverage_roi(
+                        canvas, rx0, ry0, rw, rh, &cov, *kind, sp, ep, hl_len, hl_ang, stops, *blend_mode, op,
+                    );
+                }
             }
             _ => {}
         }
@@ -580,66 +736,185 @@ fn to_f32_2(v: [f64; 2]) -> [f32; 2] {
     [v[0] as f32, v[1] as f32]
 }
 
-fn rasterize_merged_paths(
+fn rasterize_merged_paths_roi(
     paths: &[PolyPath],
     width: u32,
     height: u32,
     fill_rule: FillRule,
     merge: Option<MergePathsMode>,
-) -> Vec<f32> {
+) -> (usize, usize, usize, usize, Vec<f32>) {
     let polys: Vec<Vec<[f32; 2]>> = paths.iter().map(|p| p.pts.clone()).collect();
     let Some(mode) = merge else {
-        return rasterize_polygons_ssaa(&polys, width, height, fill_rule);
+        return rasterize_polygons_ssaa_roi(&polys, width, height, fill_rule);
     };
     if mode == MergePathsMode::Merge || polys.len() <= 1 {
-        return rasterize_polygons_ssaa(&polys, width, height, fill_rule);
+        return rasterize_polygons_ssaa_roi(&polys, width, height, fill_rule);
     }
 
-    let mut acc = rasterize_polygons_ssaa(&[polys[0].clone()], width, height, fill_rule);
-    for poly in &polys[1..] {
-        let cur = rasterize_polygons_ssaa(&[poly.clone()], width, height, fill_rule);
-        acc.par_iter_mut().zip(cur.par_iter()).for_each(|(d, &s)| {
-            *d = match mode {
-                MergePathsMode::Merge | MergePathsMode::Add => (*d + s - *d * s).clamp(0.0, 1.0),
-                MergePathsMode::Subtract => (*d * (1.0 - s)).clamp(0.0, 1.0),
-                MergePathsMode::Intersect => (*d * s).clamp(0.0, 1.0),
-                MergePathsMode::ExcludeIntersections => (*d + s - 2.0 * *d * s).clamp(0.0, 1.0),
-            };
-        });
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for poly in &polys {
+        for p in poly {
+            min_x = min_x.min(p[0]);
+            max_x = max_x.max(p[0]);
+            min_y = min_y.min(p[1]);
+            max_y = max_y.max(p[1]);
+        }
     }
-    acc
+    if !min_x.is_finite() {
+        return (0, 0, 0, 0, Vec::new());
+    }
+    let rx0 = (min_x.floor() as i32).clamp(0, width as i32) as usize;
+    let rx1 = (max_x.ceil() as i32 + 1).clamp(0, width as i32) as usize;
+    let ry0 = (min_y.floor() as i32).clamp(0, height as i32) as usize;
+    let ry1 = (max_y.ceil() as i32 + 1).clamp(0, height as i32) as usize;
+    if rx0 >= rx1 || ry0 >= ry1 {
+        return (0, 0, 0, 0, Vec::new());
+    }
+    let rw = rx1 - rx0;
+    let rh = ry1 - ry0;
+    let mut acc = vec![0.0_f32; rw * rh];
+    let (p0x, p0y, p0w, p0h, p0c) = rasterize_polygons_ssaa_roi(&[polys[0].clone()], width, height, fill_rule);
+    for ly in 0..p0h {
+        let dst = (p0y + ly - ry0) * rw + (p0x - rx0);
+        acc[dst..dst + p0w].copy_from_slice(&p0c[ly * p0w..(ly + 1) * p0w]);
+    }
+    for poly in &polys[1..] {
+        let (cx0, cy0, cw, ch, cur) = rasterize_polygons_ssaa_roi(&[poly.clone()], width, height, fill_rule);
+        match mode {
+            MergePathsMode::Merge | MergePathsMode::Add => {
+                for ly in 0..ch {
+                    let dst_off = (cy0 + ly - ry0) * rw + (cx0 - rx0);
+                    let src_off = ly * cw;
+                    for lx in 0..cw {
+                        let d = acc[dst_off + lx];
+                        let s = cur[src_off + lx];
+                        acc[dst_off + lx] = (d + s - d * s).clamp(0.0, 1.0);
+                    }
+                }
+            }
+            MergePathsMode::Subtract => {
+                for ly in 0..ch {
+                    let dst_off = (cy0 + ly - ry0) * rw + (cx0 - rx0);
+                    let src_off = ly * cw;
+                    for lx in 0..cw {
+                        acc[dst_off + lx] = (acc[dst_off + lx] * (1.0 - cur[src_off + lx])).clamp(0.0, 1.0);
+                    }
+                }
+            }
+            MergePathsMode::Intersect => {
+                let mut next = vec![0.0_f32; rw * rh];
+                for ly in 0..ch {
+                    let dst_off = (cy0 + ly - ry0) * rw + (cx0 - rx0);
+                    let src_off = ly * cw;
+                    for lx in 0..cw {
+                        next[dst_off + lx] = (acc[dst_off + lx] * cur[src_off + lx]).clamp(0.0, 1.0);
+                    }
+                }
+                acc = next;
+            }
+            MergePathsMode::ExcludeIntersections => {
+                for ly in 0..ch {
+                    let dst_off = (cy0 + ly - ry0) * rw + (cx0 - rx0);
+                    let src_off = ly * cw;
+                    for lx in 0..cw {
+                        let d = acc[dst_off + lx];
+                        let s = cur[src_off + lx];
+                        acc[dst_off + lx] = (d + s - 2.0 * d * s).clamp(0.0, 1.0);
+                    }
+                }
+            }
+        }
+    }
+    (rx0, ry0, rw, rh, acc)
 }
 
-fn composite_solid_coverage(
+#[inline]
+fn blend_normal_inline(row: &mut [f32], i: usize, sr: f32, sg: f32, sb: f32, sa: f32) {
+    if sa <= 1e-7 {
+        return;
+    }
+    let da = row[i + 3].clamp(0.0, 1.0);
+    if sa >= 1.0 - 1e-6 || da <= 1e-7 {
+        row[i] = sr;
+        row[i + 1] = sg;
+        row[i + 2] = sb;
+        row[i + 3] = sa;
+    } else {
+        let inv_sa = 1.0 - sa;
+        let out_a = sa + da * inv_sa;
+        let inv_oa = 1.0 / out_a;
+        let da_w = da * inv_sa;
+        row[i] = (sr * sa + row[i] * da_w) * inv_oa;
+        row[i + 1] = (sg * sa + row[i + 1] * da_w) * inv_oa;
+        row[i + 2] = (sb * sa + row[i + 2] * da_w) * inv_oa;
+        row[i + 3] = out_a;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn composite_solid_coverage_roi(
     canvas: &mut ImageF32,
+    rx0: usize,
+    ry0: usize,
+    rw: usize,
+    rh: usize,
     cov: &[f32],
     color: [f32; 4],
     mode: BlendMode,
     opacity: f32,
 ) {
     let w = canvas.width as usize;
-    canvas.data.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
-        let cov_row = &cov[y * w..(y + 1) * w];
-        for x in 0..w {
-            let c = cov_row[x];
-            if c <= 1e-5 {
-                continue;
+    let slice = &mut canvas.data[ry0 * w * 4..(ry0 + rh) * w * 4];
+    let paint_row = |ly: usize, row: &mut [f32]| {
+        let y = ry0 + ly;
+        let cov_row = &cov[ly * rw..(ly + 1) * rw];
+        if mode == BlendMode::Normal {
+            let ca = color[3] * opacity;
+            for lx in 0..rw {
+                let c = cov_row[lx];
+                if c <= 1e-5 {
+                    continue;
+                }
+                let sa = (ca * c).clamp(0.0, 1.0);
+                blend_normal_inline(row, (rx0 + lx) * 4, color[0], color[1], color[2], sa);
             }
-            let i = x * 4;
-            let dst = [row[i], row[i + 1], row[i + 2], row[i + 3]];
-            let src = [color[0], color[1], color[2], (color[3] * c).clamp(0.0, 1.0)];
-            let out = blend_pixel_f32(dst, src, mode, opacity, (x + y * w) as u32);
-            row[i] = out[0];
-            row[i + 1] = out[1];
-            row[i + 2] = out[2];
-            row[i + 3] = out[3];
+        } else {
+            for lx in 0..rw {
+                let c = cov_row[lx];
+                if c <= 1e-5 {
+                    continue;
+                }
+                let x = rx0 + lx;
+                let i = x * 4;
+                let dst = [row[i], row[i + 1], row[i + 2], row[i + 3]];
+                let src = [color[0], color[1], color[2], (color[3] * c).clamp(0.0, 1.0)];
+                let out = blend_pixel_f32(dst, src, mode, opacity, (x + y * w) as u32);
+                row[i] = out[0];
+                row[i + 1] = out[1];
+                row[i + 2] = out[2];
+                row[i + 3] = out[3];
+            }
         }
-    });
+    };
+    if rw * rh >= 65_536 {
+        slice.par_chunks_mut(w * 4).enumerate().for_each(|(ly, row)| paint_row(ly, row));
+    } else {
+        for (ly, row) in slice.chunks_exact_mut(w * 4).enumerate() {
+            paint_row(ly, row);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn composite_gradient_coverage(
+fn composite_gradient_coverage_roi(
     canvas: &mut ImageF32,
+    rx0: usize,
+    ry0: usize,
+    rw: usize,
+    rh: usize,
     cov: &[f32],
     kind: GradientKind,
     sp: [f32; 2],
@@ -659,14 +934,17 @@ fn composite_gradient_coverage(
     let fx = sp[0] + base_ang.cos() * len * hl_len;
     let fy = sp[1] + base_ang.sin() * len * hl_len;
 
-    canvas.data.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
-        let cov_row = &cov[y * w..(y + 1) * w];
+    let slice = &mut canvas.data[ry0 * w * 4..(ry0 + rh) * w * 4];
+    let paint_row = |ly: usize, row: &mut [f32]| {
+        let y = ry0 + ly;
+        let cov_row = &cov[ly * rw..(ly + 1) * rw];
         let py = y as f32 + 0.5;
-        for x in 0..w {
-            let c = cov_row[x];
+        for lx in 0..rw {
+            let c = cov_row[lx];
             if c <= 1e-5 {
                 continue;
             }
+            let x = rx0 + lx;
             let px = x as f32 + 0.5;
             let t = match kind {
                 GradientKind::Linear => ((px - sp[0]) * dx + (py - sp[1]) * dy) / len_sq,
@@ -678,15 +956,27 @@ fn composite_gradient_coverage(
             };
             let gc = eval_gradient_stops(stops, t);
             let i = x * 4;
-            let dst = [row[i], row[i + 1], row[i + 2], row[i + 3]];
-            let src = [gc[0], gc[1], gc[2], (gc[3] * c).clamp(0.0, 1.0)];
-            let out = blend_pixel_f32(dst, src, mode, opacity, (x + y * w) as u32);
-            row[i] = out[0];
-            row[i + 1] = out[1];
-            row[i + 2] = out[2];
-            row[i + 3] = out[3];
+            if mode == BlendMode::Normal {
+                let sa = (gc[3] * c * opacity).clamp(0.0, 1.0);
+                blend_normal_inline(row, i, gc[0], gc[1], gc[2], sa);
+            } else {
+                let dst = [row[i], row[i + 1], row[i + 2], row[i + 3]];
+                let src = [gc[0], gc[1], gc[2], (gc[3] * c).clamp(0.0, 1.0)];
+                let out = blend_pixel_f32(dst, src, mode, opacity, (x + y * w) as u32);
+                row[i] = out[0];
+                row[i + 1] = out[1];
+                row[i + 2] = out[2];
+                row[i + 3] = out[3];
+            }
         }
-    });
+    };
+    if rw * rh >= 65_536 {
+        slice.par_chunks_mut(w * 4).enumerate().for_each(|(ly, row)| paint_row(ly, row));
+    } else {
+        for (ly, row) in slice.chunks_exact_mut(w * 4).enumerate() {
+            paint_row(ly, row);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

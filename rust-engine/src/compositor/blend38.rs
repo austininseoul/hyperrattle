@@ -468,16 +468,45 @@ pub fn composite_image_blend(
             } else {
                 (0, w)
             };
-            for x in x_begin..x_end {
-                let i = x * 4;
-                let d = [dst_row[i], dst_row[i + 1], dst_row[i + 2], dst_row[i + 3]];
-                let s = [src_row[i], src_row[i + 1], src_row[i + 2], src_row[i + 3]];
-                let px_seed = y_hash ^ (x as u32).wrapping_mul(0x1656_67B1);
-                let out = blend_pixel_f32(d, s, mode, opacity, px_seed);
-                dst_row[i] = out[0];
-                dst_row[i + 1] = out[1];
-                dst_row[i + 2] = out[2];
-                dst_row[i + 3] = out[3];
+            if mode == BlendMode::Normal {
+                for x in x_begin..x_end {
+                    let i = x * 4;
+                    let sa = (src_row[i + 3] * opacity).clamp(0.0, 1.0);
+                    if sa <= 1e-7 {
+                        continue;
+                    }
+                    let sr = src_row[i];
+                    let sg = src_row[i + 1];
+                    let sb = src_row[i + 2];
+                    let da = dst_row[i + 3].clamp(0.0, 1.0);
+                    if sa >= 1.0 - 1e-6 || da <= 1e-7 {
+                        dst_row[i] = sr;
+                        dst_row[i + 1] = sg;
+                        dst_row[i + 2] = sb;
+                        dst_row[i + 3] = sa;
+                    } else {
+                        let inv_sa = 1.0 - sa;
+                        let out_a = sa + da * inv_sa;
+                        let inv_oa = 1.0 / out_a;
+                        let da_w = da * inv_sa;
+                        dst_row[i] = (sr * sa + dst_row[i] * da_w) * inv_oa;
+                        dst_row[i + 1] = (sg * sa + dst_row[i + 1] * da_w) * inv_oa;
+                        dst_row[i + 2] = (sb * sa + dst_row[i + 2] * da_w) * inv_oa;
+                        dst_row[i + 3] = out_a;
+                    }
+                }
+            } else {
+                for x in x_begin..x_end {
+                    let i = x * 4;
+                    let d = [dst_row[i], dst_row[i + 1], dst_row[i + 2], dst_row[i + 3]];
+                    let s = [src_row[i], src_row[i + 1], src_row[i + 2], src_row[i + 3]];
+                    let px_seed = y_hash ^ (x as u32).wrapping_mul(0x1656_67B1);
+                    let out = blend_pixel_f32(d, s, mode, opacity, px_seed);
+                    dst_row[i] = out[0];
+                    dst_row[i + 1] = out[1];
+                    dst_row[i + 2] = out[2];
+                    dst_row[i + 3] = out[3];
+                }
             }
         });
 }

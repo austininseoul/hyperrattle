@@ -238,24 +238,47 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
                 frame_times(req, duration, fps)?
             };
             let scale = f64::from(req.options.resolution_scale);
-            check_memory(times.len(), f64::from(comp_w) * scale, f64::from(comp_h) * scale)?;
+            if req.format == ExportFormat::Mp4H264 {
+                let concurrency = std::thread::available_parallelism().map_or(4, |n| n.get()).min(times.len()).max(1);
+                check_memory(concurrency, f64::from(comp_w) * scale, f64::from(comp_h) * scale)?;
+                let mut session = StudioSession::new();
+                session.project = project.clone();
+                let (bytes, w, h, render_ms, encode_ms) = session
+                    .render_mp4_h264_streaming(comp_id, &times, out.fps, None, &req.options, req.cancel.as_deref())
+                    .map_err(|e| {
+                        if e == "cancelled" {
+                            HfError::new("cancelled", "The render was cancelled")
+                        } else {
+                            HfError::new("render-error", e)
+                        }
+                    })?;
+                out.bytes = bytes;
+                out.frames = times.len();
+                out.width = w;
+                out.height = h;
+                out.timings.render_ms = render_ms;
+                out.timings.encode_ms = encode_ms;
+                let busy_ms = out.timings.render_ms + out.timings.encode_ms;
+                out.timings.fps_achieved = if busy_ms > 0.0 { out.frames as f64 * 1000.0 / busy_ms } else { 0.0 };
+            } else {
+                check_memory(times.len(), f64::from(comp_w) * scale, f64::from(comp_h) * scale)?;
 
-            let render_started = Instant::now();
-            let images = render_times(project, comp_id, &times, &req.options, req.cancel.as_deref())?;
-            out.timings.render_ms = ms_since(render_started);
+                let render_started = Instant::now();
+                let images = render_times(project, comp_id, &times, &req.options, req.cancel.as_deref())?;
+                out.timings.render_ms = ms_since(render_started);
 
-            // Encoding a long video takes seconds and cannot be interrupted.
-            check_cancel(req.cancel.as_deref())?;
-            let encode_started = Instant::now();
-            out.bytes = encode(req.format, &images, out.fps)?;
-            out.timings.encode_ms = ms_since(encode_started);
+                check_cancel(req.cancel.as_deref())?;
+                let encode_started = Instant::now();
+                out.bytes = encode(req.format, &images, out.fps)?;
+                out.timings.encode_ms = ms_since(encode_started);
 
-            out.frames = images.len();
-            if let Some(first) = images.first() {
-                (out.width, out.height) = (first.width, first.height);
+                out.frames = images.len();
+                if let Some(first) = images.first() {
+                    (out.width, out.height) = (first.width, first.height);
+                }
+                let busy_ms = out.timings.render_ms + out.timings.encode_ms;
+                out.timings.fps_achieved = if busy_ms > 0.0 { out.frames as f64 * 1000.0 / busy_ms } else { 0.0 };
             }
-            let busy_ms = out.timings.render_ms + out.timings.encode_ms;
-            out.timings.fps_achieved = if busy_ms > 0.0 { out.frames as f64 * 1000.0 / busy_ms } else { 0.0 };
         }
     }
     out.timings.total_ms = ms_since(started);
@@ -302,15 +325,19 @@ fn render_times(
     options: &RenderOptions,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<ImageF32>, HfError> {
+    check_cancel(cancel)?;
     let mut session = StudioSession::new();
     session.project = project.clone();
-    times
-        .iter()
-        .map(|&t| {
-            check_cancel(cancel)?;
-            session.render_frame_at(comp_id, t, options).map(|f| f.color).map_err(|e| HfError::new("render-error", e))
+    session
+        .render_frames_batch(comp_id, times, options, cancel)
+        .map(|frames| frames.into_iter().map(|f| f.color).collect())
+        .map_err(|e| {
+            if e == "cancelled" {
+                HfError::new("cancelled", "The render was cancelled")
+            } else {
+                HfError::new("render-error", e)
+            }
         })
-        .collect()
 }
 
 fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), HfError> {

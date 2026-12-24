@@ -4,7 +4,7 @@ use hyperframes_bridge::{CompositionDocument, DiagnosticSeverity, parse_html};
 use hyperframes_server::{HfError, guard, inspect, lint};
 use serde_json::{Value, json};
 
-use crate::cli::PathArg;
+use crate::cli::{CheckArgs, PathArg};
 use crate::commands::system;
 use crate::output::{CmdResult, Report};
 
@@ -23,7 +23,7 @@ fn parse(path: &Path) -> Result<(PathBuf, CompositionDocument), HfError> {
     Ok((file, doc))
 }
 
-pub fn check(a: &PathArg) -> CmdResult {
+pub fn check(a: &CheckArgs) -> CmdResult {
     let (file, html, base) = read(&a.path)?;
     let report = lint::lint(&html, Some(&base));
     let file = file.display().to_string();

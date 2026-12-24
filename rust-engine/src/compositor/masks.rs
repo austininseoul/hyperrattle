@@ -85,19 +85,20 @@ fn mid2(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
 
 /// Rasterizes one or more closed polygons with 4x4 (16-sample) supersampled anti-aliasing
 /// into a single-channel coverage buffer (`0.0..=1.0`, length `width * height`).
-pub fn rasterize_polygons_ssaa(
+/// Rasterizes closed polygons into a tight bounding-box ROI `(rx0, ry0, rw, rh, cov_roi)`
+/// within `(0..width, 0..height)`, avoiding full-canvas allocations for small vector shapes.
+pub fn rasterize_polygons_ssaa_roi(
     polygons: &[Vec<[f32; 2]>],
     width: u32,
     height: u32,
     fill_rule: FillRule,
-) -> Vec<f32> {
+) -> (usize, usize, usize, usize, Vec<f32>) {
     let w = width as usize;
     let h = height as usize;
     if w == 0 || h == 0 || polygons.is_empty() {
-        return vec![0.0; w * h];
+        return (0, 0, 0, 0, Vec::new());
     }
 
-    // Precompute edge list `(x0, y0, x1, y1, dir, min_y, max_y, inv_dy)` for fast scanline intersection.
     struct Edge {
         x0: f32,
         y0: f32,
@@ -108,6 +109,8 @@ pub fn rasterize_polygons_ssaa(
     }
 
     let mut edges = Vec::new();
+    let mut global_min_x = f32::INFINITY;
+    let mut global_max_x = f32::NEG_INFINITY;
     let mut global_min_y = f32::INFINITY;
     let mut global_max_y = f32::NEG_INFINITY;
 
@@ -119,6 +122,8 @@ pub fn rasterize_polygons_ssaa(
         for i in 0..m {
             let a = poly[i];
             let b = poly[(i + 1) % m];
+            global_min_x = global_min_x.min(a[0]).min(b[0]);
+            global_max_x = global_max_x.max(a[0]).max(b[0]);
             let dy = b[1] - a[1];
             if dy.abs() < 1e-6 {
                 continue;
@@ -135,24 +140,27 @@ pub fn rasterize_polygons_ssaa(
         }
     }
 
-    let mut out = vec![0.0_f32; w * h];
     if edges.is_empty() {
-        return out;
+        return (0, 0, 0, 0, Vec::new());
     }
 
+    let x_start = (global_min_x.floor() as i32).clamp(0, w as i32) as usize;
+    let x_end = (global_max_x.ceil() as i32 + 1).clamp(0, w as i32) as usize;
     let y_start = (global_min_y.floor() as i32).clamp(0, h as i32) as usize;
     let y_end = (global_max_y.ceil() as i32 + 1).clamp(0, h as i32) as usize;
-    if y_start >= y_end {
-        return out;
+    if x_start >= x_end || y_start >= y_end {
+        return (0, 0, 0, 0, Vec::new());
     }
 
-    // 4x vertical x 4x horizontal supersampling via exact analytical horizontal coverage per sub-scanline!
-    // Using 4 vertical sub-rows + analytical sub-pixel X intervals gives 4x SSAA quality with much higher speed.
+    let rw = x_end - x_start;
+    let rh = y_end - y_start;
+    let x_off = x_start as f32;
+    let mut out = vec![0.0_f32; rw * rh];
+
     const SUB_Y: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
     const WEIGHT_Y: f32 = 0.25;
 
-    let rows = &mut out[y_start * w..y_end * w];
-    rows.par_chunks_mut(w).enumerate().for_each(|(row_off, row)| {
+    let raster_row = |row_off: usize, row: &mut [f32]| {
         let py = (y_start + row_off) as f32;
         let mut crossings: Vec<(f32, i32)> = Vec::with_capacity(16);
 
@@ -188,12 +196,41 @@ pub fn rasterize_polygons_ssaa(
                 if !was_inside && inside {
                     span_start = cx;
                 } else if was_inside && !inside {
-                    accumulate_span(row, w, span_start, cx, WEIGHT_Y);
+                    accumulate_span(row, rw, span_start - x_off, cx - x_off, WEIGHT_Y);
                 }
             }
         }
-    });
+    };
 
+    if rw * rh >= 65_536 {
+        out.par_chunks_mut(rw).enumerate().for_each(|(row_off, row)| raster_row(row_off, row));
+    } else {
+        for (row_off, row) in out.chunks_exact_mut(rw).enumerate() {
+            raster_row(row_off, row);
+        }
+    }
+
+    (x_start, y_start, rw, rh, out)
+}
+
+pub fn rasterize_polygons_ssaa(
+    polygons: &[Vec<[f32; 2]>],
+    width: u32,
+    height: u32,
+    fill_rule: FillRule,
+) -> Vec<f32> {
+    let w = width as usize;
+    let h = height as usize;
+    let mut out = vec![0.0_f32; w * h];
+    let (rx0, ry0, rw, rh, roi) = rasterize_polygons_ssaa_roi(polygons, width, height, fill_rule);
+    if rw == 0 || rh == 0 {
+        return out;
+    }
+    for ly in 0..rh {
+        let dst_off = (ry0 + ly) * w + rx0;
+        let src_off = ly * rw;
+        out[dst_off..dst_off + rw].copy_from_slice(&roi[src_off..src_off + rw]);
+    }
     out
 }
 
@@ -436,8 +473,119 @@ pub fn apply_masks_to_image(image: &mut ImageF32, masks: &[Mask], time: f64) {
     apply_masks_to_image_scaled(image, masks, time, 1.0);
 }
 
+/// Fast path for a single un-inverted `MaskMode::Add` mask with zero feather and zero expansion.
+/// Returns `Some((rx0, ry0, rw, rh, cov_roi, opacity))` without allocating a full-canvas buffer.
+pub fn try_single_add_mask_roi(
+    masks: &[Mask],
+    width: u32,
+    height: u32,
+    time: f64,
+    scale: f32,
+) -> Option<(usize, usize, usize, usize, Vec<f32>, f32)> {
+    let mut active_iter = masks.iter().filter(|m| m.mode != MaskMode::None);
+    let m = active_iter.next()?;
+    if active_iter.next().is_some() || m.mode != MaskMode::Add || m.inverted {
+        return None;
+    }
+    let expansion = m.expansion.eval_at(time).as_f64().unwrap_or(0.0) as f32 * scale;
+    if expansion.abs() >= 0.05 {
+        return None;
+    }
+    let feather = m.feather.eval_at(time).as_vec2().unwrap_or([0.0, 0.0]);
+    let fx = feather[0].abs() as f32 * scale;
+    let fy = feather[1].abs() as f32 * scale;
+    if fx >= 0.05 || fy >= 0.05 {
+        return None;
+    }
+    let path = m.path.eval_at(time).as_path().cloned()?;
+    let mut poly = flatten_bezier_path(&path, 0.35);
+    if (scale - 1.0).abs() > 1e-4 {
+        for pt in &mut poly {
+            pt[0] *= scale;
+            pt[1] *= scale;
+        }
+    }
+    let opacity = (m.opacity.eval_at(time).as_f64().unwrap_or(100.0) * 0.01).clamp(0.0, 1.0) as f32;
+    let (rx0, ry0, rw, rh, cov) = rasterize_polygons_ssaa_roi(&[poly], width, height, FillRule::NonZero);
+    Some((rx0, ry0, rw, rh, cov, opacity))
+}
+
+/// Crops `image` to a pre-rasterized mask ROI `(rx0, ry0, rw, rh, cov, opacity)` and multiplies
+/// alpha in one pass, returning `(cropped_image, adjusted_origin)`.
+pub fn crop_image_with_mask_roi(
+    image: &ImageF32,
+    origin: [f32; 2],
+    rx0: usize,
+    ry0: usize,
+    rw: usize,
+    rh: usize,
+    cov: &[f32],
+    opacity: f32,
+) -> (ImageF32, [f32; 2]) {
+    if rw == 0 || rh == 0 || opacity <= 1e-6 || image.is_empty() {
+        return (ImageF32::new(0, 0), origin);
+    }
+    let sw = image.width as usize;
+    let sh = image.height as usize;
+    let x1 = (rx0 + rw).min(sw);
+    let y1 = (ry0 + rh).min(sh);
+    if rx0 >= x1 || ry0 >= y1 {
+        return (ImageF32::new(0, 0), origin);
+    }
+    let cw = x1 - rx0;
+    let ch = y1 - ry0;
+    let mut out = ImageF32::new(cw as u32, ch as u32);
+    for ly in 0..ch {
+        let src_row = &image.data[((ry0 + ly) * sw + rx0) * 4..((ry0 + ly) * sw + rx0 + cw) * 4];
+        let dst_row = &mut out.data[ly * cw * 4..(ly + 1) * cw * 4];
+        let cov_row = &cov[ly * rw..ly * rw + cw];
+        dst_row.copy_from_slice(src_row);
+        for lx in 0..cw {
+            let m = (cov_row[lx] * opacity).clamp(0.0, 1.0);
+            dst_row[lx * 4 + 3] *= m;
+        }
+    }
+    (out, [origin[0] - rx0 as f32, origin[1] - ry0 as f32])
+}
+
 /// Multiplies `image`'s alpha channel by all masks on the layer, scaled by `scale`.
 pub fn apply_masks_to_image_scaled(image: &mut ImageF32, masks: &[Mask], time: f64, scale: f32) {
+    if let Some((rx0, ry0, rw, rh, cov, opacity)) =
+        try_single_add_mask_roi(masks, image.width, image.height, time, scale)
+    {
+        let w = image.width as usize;
+        let h = image.height as usize;
+        if rw == 0 || rh == 0 || opacity <= 1e-6 {
+            for px in image.data.chunks_exact_mut(4) {
+                px[3] = 0.0;
+            }
+            return;
+        }
+        let y_end = (ry0 + rh).min(h);
+        let x_end = (rx0 + rw).min(w);
+        // Zero alpha above and below ROI.
+        for px in image.data[..ry0 * w * 4].chunks_exact_mut(4) {
+            px[3] = 0.0;
+        }
+        for px in image.data[y_end * w * 4..].chunks_exact_mut(4) {
+            px[3] = 0.0;
+        }
+        // Inside ROI rows: zero left/right margins and multiply inside ROI.
+        for ly in 0..(y_end - ry0) {
+            let row = &mut image.data[(ry0 + ly) * w * 4..(ry0 + ly + 1) * w * 4];
+            for x in 0..rx0 {
+                row[x * 4 + 3] = 0.0;
+            }
+            let cov_row = &cov[ly * rw..(ly + 1) * rw];
+            for lx in 0..(x_end - rx0) {
+                row[(rx0 + lx) * 4 + 3] *= (cov_row[lx] * opacity).clamp(0.0, 1.0);
+            }
+            for x in x_end..w {
+                row[x * 4 + 3] = 0.0;
+            }
+        }
+        return;
+    }
     let Some(mask_buf) = evaluate_layer_masks_scaled(masks, image.width, image.height, time, scale) else {
         return;
     };

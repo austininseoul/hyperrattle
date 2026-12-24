@@ -1,6 +1,5 @@
 //! Frame rendering and export.
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rattlefx_engine::compositor::RenderOptions;
 use rattlefx_engine::export::{
@@ -31,25 +30,10 @@ fn render_frames(
     times: &[f64],
     opts: &RenderOptions,
 ) -> Result<Vec<ImageF32>, BridgeError> {
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(times.len()).max(1);
-    let next = AtomicUsize::new(0);
-    let work = || {
-        let mut out = Vec::new();
-        while let Some(&t) = times.get(next.fetch_add(1, Ordering::Relaxed)) {
-            out.push((t, session.render_frame_at(comp_id, t, opts).map(|f| f.color)));
-        }
-        out
-    };
-    let mut frames = std::thread::scope(|s| {
-        let handles: Vec<_> = (0..workers).map(|_| s.spawn(work)).collect();
-        let mut all = Vec::with_capacity(times.len());
-        for h in handles {
-            all.extend(h.join().map_err(|_| BridgeError::new("render-error", "render worker panicked"))?);
-        }
-        Ok::<_, BridgeError>(all)
-    })?;
-    frames.sort_by(|a, b| a.0.total_cmp(&b.0));
-    frames.into_iter().map(|(_, f)| f.map_err(|e| BridgeError::new("render-error", e))).collect()
+    session
+        .render_frames_batch(comp_id, times, opts, None)
+        .map(|frames| frames.into_iter().map(|f| f.color).collect())
+        .map_err(|e| BridgeError::new("render-error", e))
 }
 
 pub fn render_frame(
@@ -107,13 +91,19 @@ pub fn render_to_bytes(
     let end = opts.end_secs.unwrap_or(doc.duration).max(start + 1.0 / fps);
     let count = (((end - start) * fps - 1e-6).ceil() as usize).max(1);
     let times: Vec<f64> = (0..count).map(|i| start + i as f64 / fps).collect();
+    let mix = mix_comp_audio(&session.project, comp_id, start, end, SAMPLE_RATE);
+    let audio = mix.map(|m| AudioClip { sample_rate: m.sample_rate, channels: 2, samples: m.samples });
+    let audio = audio.as_ref();
+    if format == ExportFormat::Mp4H264 {
+        return session
+            .render_mp4_h264_streaming(comp_id, &times, fps, audio, &opts.render_options, None)
+            .map(|(bytes, ..)| bytes)
+            .map_err(encode_error);
+    }
     let frames = render_frames(&session, comp_id, &times, &opts.render_options)?;
     if format == ExportFormat::Gif {
         return encode_gif(&frames, &GifOptions { fps, ..GifOptions::default() }).map_err(encode_error);
     }
-    let mix = mix_comp_audio(&session.project, comp_id, start, end, SAMPLE_RATE);
-    let audio = mix.map(|m| AudioClip { sample_rate: m.sample_rate, channels: 2, samples: m.samples });
-    let audio = audio.as_ref();
     match format {
         ExportFormat::Mp4Hevc => encode_mp4_hevc(&frames, audio, fps),
         ExportFormat::Mp4Av1 => encode_mp4_av1(&frames, audio, fps),

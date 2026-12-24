@@ -18,8 +18,8 @@ use crate::effects::types::EffectContext;
 use crate::gpu::{RenderBackend, with_backend};
 use crate::model::kernels::{RenderQuality, with_quality};
 use crate::model::{
-    BlendMode, Comp, FootageKind, ImageF32, Layer, LayerKind, Project, ProjectItem, PropValue,
-    Property, RenderFrame, TrackMatteType,
+    BlendMode, Comp, FootageKind, ImageF32, Layer, LayerKind, ShapeItem, ShapeTransform, Project, ProjectItem, PropValue,
+    Property, RenderFrame, TrackMatteType, Transform,
 };
 use crate::puppet::deform_image_with_puppet;
 use crate::render3d::{
@@ -29,9 +29,9 @@ use crate::render3d::{
 };
 use crate::text::render_text_layer_auto_scaled;
 
-use super::blend38::composite_image_blend;
-use super::masks::{apply_masks_to_image_scaled, apply_track_matte};
-use super::shapes::{Mat2D, render_shape_layer_scaled};
+use super::blend38::{blend_pixel_f32, composite_image_blend};
+use super::masks::{apply_masks_to_image_scaled, apply_track_matte, crop_image_with_mask_roi, try_single_add_mask_roi};
+use super::shapes::{Mat2D, render_shape_layer_scaled, render_shape_layer_tight};
 use super::styles::apply_layer_styles_scaled;
 
 /// Options controlling composition frame rendering.
@@ -63,11 +63,510 @@ impl Default for RenderOptions {
 }
 
 /// Callback executing a single visual effect by ID, cleanly decoupling `compositor` from `effects`.
-pub type EffectRunner<'a> =
-    &'a dyn Fn(&str, &HashMap<String, PropValue>, &ImageF32, &EffectContext<'_>) -> ImageF32;
+pub type EffectRunner<'a> = &'a (dyn Fn(&str, &HashMap<String, PropValue>, &ImageF32, &EffectContext<'_>) -> ImageF32 + Sync);
 
 /// Optional callback evaluating a property's JS expression, cleanly decoupling `compositor` from `expr`.
-pub type ExprEvalFn<'a> = &'a dyn Fn(&Project, &Comp, &Layer, &Property, f64) -> Option<PropValue>;
+pub type ExprEvalFn<'a> = &'a (dyn Fn(&Project, &Comp, &Layer, &Property, f64) -> Option<PropValue> + Sync);
+
+/// Renders a single frame of composition `comp_id` at `time` seconds into a multi-channel `RenderFrame`.
+/// Pre-rasterized local source buffers for time-invariant layers across multi-frame renders,
+/// keyed by `(comp_id, layer_uid)`.
+pub type StaticSourceCache = HashMap<(u64, u64), (ImageF32, [f32; 2], f32)>;
+
+/// Pre-rasterized tight-ROI mask buffers for static single-Add masks, keyed by `(comp_id, layer_uid)`.
+pub type StaticMaskCache = HashMap<(u64, u64), (usize, usize, usize, usize, Vec<f32>, f32)>;
+
+/// Precomputed multi-frame batch rendering plan: static layer & static Precomp cache (tight-cropped),
+/// static mask ROI cache, and optional pre-composited static bottom-layer backdrop.
+pub struct BatchRenderPlan {
+    pub sources: StaticSourceCache,
+    pub masks: StaticMaskCache,
+    pub base_image: Option<ImageF32>,
+    /// Number of top layers (`0..dynamic_top_count`) in the root comp that still need per-frame rendering.
+    pub dynamic_top_count: usize,
+}
+
+#[inline]
+fn is_prop_static(p: &Property) -> bool {
+    p.keyframes.is_empty() && !(p.expression_enabled && p.expression.is_some())
+}
+
+fn is_transform_static(t: &Transform) -> bool {
+    is_prop_static(&t.anchor_point)
+        && is_prop_static(&t.position)
+        && t.position_x.as_ref().is_none_or(is_prop_static)
+        && t.position_y.as_ref().is_none_or(is_prop_static)
+        && t.position_z.as_ref().is_none_or(is_prop_static)
+        && is_prop_static(&t.scale)
+        && is_prop_static(&t.orientation)
+        && is_prop_static(&t.x_rotation)
+        && is_prop_static(&t.y_rotation)
+        && is_prop_static(&t.z_rotation)
+        && is_prop_static(&t.opacity)
+}
+
+fn are_masks_static(layer: &Layer) -> bool {
+    layer.masks.iter().all(|m| {
+        m.mode == crate::model::MaskMode::None
+            || (is_prop_static(&m.path)
+                && is_prop_static(&m.feather)
+                && is_prop_static(&m.opacity)
+                && is_prop_static(&m.expansion))
+    })
+}
+
+fn is_shape_transform_static(t: &ShapeTransform) -> bool {
+    is_prop_static(&t.anchor_point)
+        && is_prop_static(&t.position)
+        && is_prop_static(&t.scale)
+        && is_prop_static(&t.skew)
+        && is_prop_static(&t.skew_axis)
+        && is_prop_static(&t.rotation)
+        && is_prop_static(&t.opacity)
+}
+
+fn is_shape_list_static(items: &[ShapeItem]) -> bool {
+    for item in items {
+        if !item.enabled() {
+            continue;
+        }
+        let ok = match item {
+            ShapeItem::Group { items: g, transform, .. } => {
+                is_shape_transform_static(transform) && is_shape_list_static(g)
+            }
+            ShapeItem::Rect { size, position, roundness, .. } => {
+                is_prop_static(size) && is_prop_static(position) && is_prop_static(roundness)
+            }
+            ShapeItem::Ellipse { size, position, .. } => is_prop_static(size) && is_prop_static(position),
+            ShapeItem::Polystar {
+                points,
+                position,
+                rotation,
+                inner_radius,
+                outer_radius,
+                inner_roundness,
+                outer_roundness,
+                ..
+            } => {
+                is_prop_static(points)
+                    && is_prop_static(position)
+                    && is_prop_static(rotation)
+                    && is_prop_static(inner_radius)
+                    && is_prop_static(outer_radius)
+                    && is_prop_static(inner_roundness)
+                    && is_prop_static(outer_roundness)
+            }
+            ShapeItem::Path { path, .. } => is_prop_static(path),
+            ShapeItem::Fill { color, opacity, .. } => is_prop_static(color) && is_prop_static(opacity),
+            ShapeItem::Stroke { color, opacity, width, miter_limit, dashes, dash_offset, .. } => {
+                is_prop_static(color)
+                    && is_prop_static(opacity)
+                    && is_prop_static(width)
+                    && is_prop_static(miter_limit)
+                    && is_prop_static(dash_offset)
+                    && dashes.iter().all(is_prop_static)
+            }
+            ShapeItem::GradientFill { start_point, end_point, highlight_length, highlight_angle, opacity, .. } => {
+                is_prop_static(start_point)
+                    && is_prop_static(end_point)
+                    && is_prop_static(highlight_length)
+                    && is_prop_static(highlight_angle)
+                    && is_prop_static(opacity)
+            }
+            ShapeItem::GradientStroke {
+                start_point,
+                end_point,
+                highlight_length,
+                highlight_angle,
+                opacity,
+                width,
+                miter_limit,
+                dashes,
+                dash_offset,
+                ..
+            } => {
+                is_prop_static(start_point)
+                    && is_prop_static(end_point)
+                    && is_prop_static(highlight_length)
+                    && is_prop_static(highlight_angle)
+                    && is_prop_static(opacity)
+                    && is_prop_static(width)
+                    && is_prop_static(miter_limit)
+                    && is_prop_static(dash_offset)
+                    && dashes.iter().all(is_prop_static)
+            }
+            ShapeItem::TrimPaths { start, end, offset, .. } => {
+                is_prop_static(start) && is_prop_static(end) && is_prop_static(offset)
+            }
+            ShapeItem::Repeater { copies, offset, transform, start_opacity, end_opacity, .. } => {
+                is_prop_static(copies)
+                    && is_prop_static(offset)
+                    && is_shape_transform_static(transform)
+                    && is_prop_static(start_opacity)
+                    && is_prop_static(end_opacity)
+            }
+            ShapeItem::RoundCorners { radius, .. } => is_prop_static(radius),
+            ShapeItem::OffsetPaths { amount, miter_limit, copies, copy_offset, .. } => {
+                is_prop_static(amount)
+                    && is_prop_static(miter_limit)
+                    && is_prop_static(copies)
+                    && is_prop_static(copy_offset)
+            }
+            ShapeItem::ZigZag { size, ridges_per_segment, .. } => {
+                is_prop_static(size) && is_prop_static(ridges_per_segment)
+            }
+            ShapeItem::Twist { angle, center, .. } => is_prop_static(angle) && is_prop_static(center),
+            ShapeItem::PuckerBloat { amount, .. } => is_prop_static(amount),
+            ShapeItem::MergePaths { .. } => true,
+            ShapeItem::WigglePaths { .. } | ShapeItem::WiggleTransform { .. } => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/// Crops `img` to the tight bounding box of non-empty pixels (alpha or RGB > 1e-6), shifting `origin`.
+fn tight_crop_image(img: ImageF32, origin: [f32; 2]) -> (ImageF32, [f32; 2]) {
+    if img.is_empty() {
+        return (img, origin);
+    }
+    let w = img.width as usize;
+    let h = img.height as usize;
+    let mut min_x = w;
+    let mut max_x = 0usize;
+    let mut min_y = h;
+    let mut max_y = 0usize;
+    for y in 0..h {
+        let row = &img.data[y * w * 4..(y + 1) * w * 4];
+        let mut row_hit = false;
+        for x in 0..w {
+            let i = x * 4;
+            if row[i + 3] > 1e-6 || row[i].abs() > 1e-6 || row[i + 1].abs() > 1e-6 || row[i + 2].abs() > 1e-6 {
+                if x < min_x {
+                    min_x = x;
+                }
+                if x > max_x {
+                    max_x = x;
+                }
+                row_hit = true;
+            }
+        }
+        if row_hit {
+            if y < min_y {
+                min_y = y;
+            }
+            if y > max_y {
+                max_y = y;
+            }
+        }
+    }
+    if min_x > max_x || min_y > max_y {
+        return (ImageF32::new(0, 0), origin);
+    }
+    let cw = max_x - min_x + 1;
+    let ch = max_y - min_y + 1;
+    if cw * ch * 100 >= w * h * 85 {
+        return (img, origin);
+    }
+    let mut out = ImageF32::new(cw as u32, ch as u32);
+    for ly in 0..ch {
+        let src_off = ((min_y + ly) * w + min_x) * 4;
+        let dst_off = ly * cw * 4;
+        out.data[dst_off..dst_off + cw * 4].copy_from_slice(&img.data[src_off..src_off + cw * 4]);
+    }
+    (out, [origin[0] - min_x as f32, origin[1] - min_y as f32])
+}
+
+fn is_comp_fully_static(project: &Project, comp_id: u64, min_t: f64, max_t: f64, depth: u32) -> bool {
+    if depth >= 6 {
+        return false;
+    }
+    let Some(comp) = project.comp_by_id(comp_id) else {
+        return false;
+    };
+    if comp.has_solo_layers() {
+        return false;
+    }
+    for l in &comp.layers {
+        if !l.enabled {
+            continue;
+        }
+        if matches!(l.kind, LayerKind::Camera | LayerKind::Light | LayerKind::Null) {
+            continue;
+        }
+        if l.in_point > min_t + 1e-9 || l.out_point < max_t - 1e-9 {
+            return false;
+        }
+        if l.is_3d
+            || l.adjustment_layer
+            || l.kind == LayerKind::Adjustment
+            || l.track_matte != TrackMatteType::None
+            || !l.layer_styles.is_empty()
+            || !is_transform_static(&l.transform)
+            || !is_layer_source_static(project, l, min_t, max_t, depth + 1)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_layer_source_static(project: &Project, layer: &Layer, min_t: f64, max_t: f64, depth: u32) -> bool {
+    if !layer.enabled {
+        return false;
+    }
+    if layer.puppet.as_ref().is_some_and(|p| p.enabled && !p.pins.is_empty()) {
+        return false;
+    }
+    if !are_masks_static(layer) {
+        return false;
+    }
+    if layer.effects_active && layer.effects.iter().any(|e| e.enabled) {
+        return false;
+    }
+    match layer.kind {
+        LayerKind::Solid | LayerKind::Guide | LayerKind::Footage => true,
+        LayerKind::Shape => is_shape_list_static(&layer.shapes),
+        LayerKind::Text => layer
+            .text
+            .as_ref()
+            .is_some_and(|doc| is_prop_static(&doc.source_text) && doc.animators.is_empty()),
+        LayerKind::Precomp => {
+            if layer.time_remap.as_ref().is_some_and(|p| !is_prop_static(p)) {
+                return false;
+            }
+            let Some(sub_id) = layer.source_id else {
+                return false;
+            };
+            let active_min = min_t.max(layer.in_point);
+            let active_max = max_t.min(layer.out_point);
+            if active_min > active_max {
+                return true;
+            }
+            let t0 = layer.source_time_at(active_min);
+            let t1 = layer.source_time_at(active_max);
+            is_comp_fully_static(project, sub_id, t0.min(t1), t0.max(t1), depth + 1)
+        }
+        _ => false,
+    }
+}
+
+fn is_layer_static_over_range(project: &Project, layer: &Layer, min_t: f64, max_t: f64) -> bool {
+    layer.enabled
+        && layer.parent_id.is_none()
+        && layer.in_point <= min_t + 1e-9
+        && layer.out_point >= max_t - 1e-9
+        && !layer.is_3d
+        && !layer.adjustment_layer
+        && layer.kind != LayerKind::Adjustment
+        && layer.track_matte == TrackMatteType::None
+        && layer.layer_styles.is_empty()
+        && is_transform_static(&layer.transform)
+        && is_layer_source_static(project, layer, min_t, max_t, 0)
+}
+
+/// Builds a [`BatchRenderPlan`] for rendering `times` of `comp_id`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_batch_render_plan(
+    project: &Project,
+    comp_id: u64,
+    times: &[f64],
+    opts: &RenderOptions,
+    effect_runner: EffectRunner<'_>,
+    expr_eval: Option<ExprEvalFn<'_>>,
+    compute_object_ids: bool,
+) -> BatchRenderPlan {
+    let Some(comp) = project.comp_by_id(comp_id) else {
+        return BatchRenderPlan { sources: HashMap::new(), masks: HashMap::new(), base_image: None, dynamic_top_count: 0 };
+    };
+    let min_t = times.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_t = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let scale = opts.resolution_scale.clamp(0.05, 4.0);
+    let out_w = ((comp.width as f32) * scale).round().max(1.0) as u32;
+    let out_h = ((comp.height as f32) * scale).round().max(1.0) as u32;
+
+    let mut comp_queue = vec![(comp_id, min_t, max_t)];
+    let mut seen_comps = HashSet::new();
+    let mut cache_jobs: Vec<(u64, usize, f64)> = Vec::new();
+    let mut mask_jobs: Vec<(u64, usize, f64)> = Vec::new();
+    let mut has_any_text = false;
+
+    while let Some((cid, c_min, c_max)) = comp_queue.pop() {
+        if !seen_comps.insert(cid) {
+            continue;
+        }
+        let Some(c) = project.comp_by_id(cid) else { continue };
+        for (idx, l) in c.layers.iter().enumerate() {
+            if !l.enabled {
+                continue;
+            }
+            if l.kind == LayerKind::Text {
+                has_any_text = true;
+            }
+            let active_lo = c_min.max(l.in_point);
+            let active_hi = c_max.min(l.out_point);
+            let sample_t = if active_lo <= active_hi {
+                0.5 * (active_lo + active_hi)
+            } else {
+                l.in_point.max(0.0)
+            };
+            if is_layer_source_static(project, l, c_min, c_max, 0) {
+                cache_jobs.push((cid, idx, sample_t));
+            } else {
+                if !l.masks.is_empty() && are_masks_static(l) {
+                    mask_jobs.push((cid, idx, sample_t));
+                }
+                if l.kind == LayerKind::Precomp
+                    && let Some(sub_id) = l.source_id
+                {
+                    let s0 = l.source_time_at(c_min);
+                    let s1 = l.source_time_at(c_max);
+                    comp_queue.push((sub_id, s0.min(s1), s0.max(s1)));
+                }
+            }
+        }
+    }
+
+    if has_any_text {
+        let _ = crate::text::font::global_font_library();
+    }
+
+    let dummy_frame = RenderFrame::new(1, 1);
+    let empty_aux: HashMap<u64, ImageF32> = HashMap::new();
+
+    let sources: StaticSourceCache = cache_jobs
+        .par_iter()
+        .filter_map(|&(cid, idx, sample_t)| {
+            let c = project.comp_by_id(cid)?;
+            let layer = &c.layers[idx];
+            let mut visited = HashSet::new();
+            visited.insert(cid);
+            let (img, org, es) = render_layer_local_source(
+                project,
+                c,
+                layer,
+                idx,
+                scale,
+                sample_t,
+                opts,
+                effect_runner,
+                expr_eval,
+                0,
+                &mut visited,
+                &dummy_frame,
+                &empty_aux,
+                None,
+            );
+            let (img, org) = if matches!(layer.kind, LayerKind::Precomp | LayerKind::Shape) {
+                tight_crop_image(img, org)
+            } else {
+                (img, org)
+            };
+            Some(((cid, layer.uid), (img, org, es)))
+        })
+        .collect();
+
+    let masks: StaticMaskCache = mask_jobs
+        .par_iter()
+        .filter_map(|&(cid, idx, sample_t)| {
+            let c = project.comp_by_id(cid)?;
+            let layer = &c.layers[idx];
+            let eval_scale = if scale < 1.0 - 1e-4 { scale } else { 1.0 };
+            let (mw, mh) = match layer.kind {
+                LayerKind::Precomp => {
+                    let sub = layer.source_id.and_then(|id| project.comp_by_id(id))?;
+                    let w = ((sub.width as f32) * eval_scale).round().max(1.0) as u32;
+                    let h = ((sub.height as f32) * eval_scale).round().max(1.0) as u32;
+                    (w, h)
+                }
+                _ => return None,
+            };
+            let roi = try_single_add_mask_roi(&layer.masks, mw, mh, sample_t, eval_scale)?;
+            Some(((cid, layer.uid), roi))
+        })
+        .collect();
+
+    let mut plan = BatchRenderPlan {
+        sources,
+        masks,
+        base_image: None,
+        dynamic_top_count: comp.layers.len(),
+    };
+
+    let need_aux_layers = comp.layers.iter().any(|l| l.enabled && l.effects_active && !l.effects.is_empty());
+    let mut implicit_matte_indices: HashSet<usize> = HashSet::new();
+    for (idx, layer) in comp.layers.iter().enumerate() {
+        if layer.track_matte != TrackMatteType::None && layer.track_matte_layer_id.is_none() && idx > 0 {
+            implicit_matte_indices.insert(idx - 1);
+        }
+    }
+
+    if !comp.has_solo_layers() && !need_aux_layers && !opts.show_wireframes && !compute_object_ids && times.len() > 1 {
+        let bg = [
+            comp.bg_color[0] as f32,
+            comp.bg_color[1] as f32,
+            comp.bg_color[2] as f32,
+            comp.bg_color[3] as f32,
+        ];
+        let mut base = ImageF32::filled(out_w, out_h, bg);
+        let mut consumed = 0usize;
+        for idx in (0..comp.layers.len()).rev() {
+            let layer = &comp.layers[idx];
+            if matches!(layer.kind, LayerKind::Camera | LayerKind::Light | LayerKind::Null)
+                || implicit_matte_indices.contains(&idx)
+                || !layer.enabled
+            {
+                consumed += 1;
+                continue;
+            }
+            if !is_layer_static_over_range(project, layer, min_t, max_t) {
+                break;
+            }
+            let Some((local_img, local_origin, eval_scale)) = plan.sources.get(&(comp_id, layer.uid)) else {
+                break;
+            };
+            let opacity = (eval_prop_f64(project, comp, layer, &layer.transform.opacity, min_t, opts, expr_eval, 100.0)
+                * 0.01)
+                .clamp(0.0, 1.0) as f32;
+            if opacity > 1e-6 && !local_img.is_empty() {
+                let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, min_t, opts, expr_eval);
+                let to_out = if (*eval_scale - 1.0).abs() <= 1e-4 {
+                    Mat2D::scale(scale, scale)
+                        .mul(world_2d)
+                        .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+                } else {
+                    let inv_eval = 1.0 / *eval_scale;
+                    Mat2D::scale(scale, scale)
+                        .mul(world_2d)
+                        .mul(Mat2D::scale(inv_eval, inv_eval))
+                        .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+                };
+                composite_warped_direct(
+                    &mut base,
+                    None,
+                    layer.uid as u32,
+                    local_img,
+                    to_out,
+                    layer.quality_best,
+                    layer.blend_mode,
+                    opacity,
+                    layer.uid as u32,
+                    true,
+                );
+            }
+            consumed += 1;
+        }
+        for idx in (comp.layers.len() - consumed)..comp.layers.len() {
+            plan.sources.remove(&(comp_id, comp.layers[idx].uid));
+        }
+        plan.base_image = Some(base);
+        plan.dynamic_top_count = comp.layers.len() - consumed;
+    }
+
+    plan
+}
 
 /// Renders a single frame of composition `comp_id` at `time` seconds into a multi-channel `RenderFrame`.
 pub fn render_comp_frame(
@@ -78,15 +577,29 @@ pub fn render_comp_frame(
     effect_runner: EffectRunner<'_>,
     expr_eval: Option<ExprEvalFn<'_>>,
 ) -> RenderFrame {
+    render_comp_frame_with_plan(project, comp_id, time, opts, effect_runner, expr_eval, None, true, None)
+}
+
+/// Renders a single frame using an optional [`BatchRenderPlan`] and optional reusable output `ImageF32`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_comp_frame_with_plan(
+    project: &Project,
+    comp_id: u64,
+    time: f64,
+    opts: &RenderOptions,
+    effect_runner: EffectRunner<'_>,
+    expr_eval: Option<ExprEvalFn<'_>>,
+    plan: Option<&BatchRenderPlan>,
+    compute_object_ids: bool,
+    reuse_buf: Option<ImageF32>,
+) -> RenderFrame {
     let _p = crate::profile::scope(|| {
         format!(
             "FRAME comp {comp_id} @ {time:.3}s scale {} {:?} {:?}",
             opts.resolution_scale, opts.quality, opts.backend
         )
     });
-    // Warm the global font library on the pool while lower layers render, so the first text
-    // layer doesn't stall the frame on font discovery + parsing.
-    if project.comps().any(|c| c.layers.iter().any(|l| l.kind == LayerKind::Text)) {
+    if plan.is_none() && project.comps().any(|c| c.layers.iter().any(|l| l.kind == LayerKind::Text)) {
         rayon::spawn(|| {
             let _ = crate::text::font::global_font_library();
         });
@@ -98,9 +611,76 @@ pub fn render_comp_frame(
     with_backend(effective_backend, || {
         with_quality(opts.quality, || {
             let mut visited = HashSet::new();
-            render_comp_recursive(project, comp_id, time, opts, effect_runner, expr_eval, 0, &mut visited)
+            render_comp_recursive(
+                project,
+                comp_id,
+                time,
+                opts,
+                effect_runner,
+                expr_eval,
+                0,
+                &mut visited,
+                plan,
+                compute_object_ids,
+                reuse_buf,
+            )
         })
     })
+}
+
+/// Renders a batch of frame timestamps in parallel across all CPU cores while sharing a single
+/// [`BatchRenderPlan`].
+#[allow(clippy::too_many_arguments)]
+pub fn render_comp_frames_batch(
+    project: &Project,
+    comp_id: u64,
+    times: &[f64],
+    opts: &RenderOptions,
+    effect_runner: EffectRunner<'_>,
+    expr_eval: Option<ExprEvalFn<'_>>,
+    compute_object_ids: bool,
+) -> Vec<RenderFrame> {
+    if times.is_empty() {
+        return Vec::new();
+    }
+    if times.len() == 1 {
+        return vec![render_comp_frame_with_plan(
+            project,
+            comp_id,
+            times[0],
+            opts,
+            effect_runner,
+            expr_eval,
+            None,
+            compute_object_ids,
+            None,
+        )];
+    }
+    let effective_backend = match opts.backend {
+        RenderBackend::Auto => crate::gpu::active_backend(),
+        explicit => explicit,
+    };
+    let plan = with_backend(effective_backend, || {
+        with_quality(opts.quality, || {
+            build_batch_render_plan(project, comp_id, times, opts, effect_runner, expr_eval, compute_object_ids)
+        })
+    });
+    times
+        .par_iter()
+        .map(|&t| {
+            render_comp_frame_with_plan(
+                project,
+                comp_id,
+                t,
+                opts,
+                effect_runner,
+                expr_eval,
+                Some(&plan),
+                compute_object_ids,
+                None,
+            )
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -113,6 +693,9 @@ fn render_comp_recursive(
     expr_eval: Option<ExprEvalFn<'_>>,
     depth: u32,
     visited: &mut HashSet<u64>,
+    plan: Option<&BatchRenderPlan>,
+    compute_object_ids: bool,
+    reuse_buf: Option<ImageF32>,
 ) -> RenderFrame {
     let Some(comp) = project.comp_by_id(comp_id) else {
         return RenderFrame::new(1, 1);
@@ -126,19 +709,44 @@ fn render_comp_recursive(
         return RenderFrame::new(out_w, out_h);
     }
 
-    // Initialize frame with comp background color (at depth 0; nested precomps start transparent!).
-    let mut frame = if depth == 0 {
-        let bg = [
-            comp.bg_color[0] as f32,
-            comp.bg_color[1] as f32,
-            comp.bg_color[2] as f32,
-            comp.bg_color[3] as f32,
-        ];
-        RenderFrame::from_image(ImageF32::filled(out_w, out_h, bg))
+    let (mut frame, layer_count) = if depth == 0 {
+        if let Some(p) = plan
+            && let Some(ref base) = p.base_image
+            && base.width == out_w
+            && base.height == out_h
+        {
+            let img = match reuse_buf {
+                Some(mut buf) if buf.width == out_w && buf.height == out_h => {
+                    buf.data.copy_from_slice(&base.data);
+                    buf
+                }
+                _ => base.clone(),
+            };
+            (RenderFrame::from_image(img), p.dynamic_top_count.min(comp.layers.len()))
+        } else {
+            let bg = [
+                comp.bg_color[0] as f32,
+                comp.bg_color[1] as f32,
+                comp.bg_color[2] as f32,
+                comp.bg_color[3] as f32,
+            ];
+            let img = match reuse_buf {
+                Some(mut buf) if buf.width == out_w && buf.height == out_h => {
+                    for px in buf.data.chunks_exact_mut(4) {
+                        px.copy_from_slice(&bg);
+                    }
+                    buf
+                }
+                _ => ImageF32::filled(out_w, out_h, bg),
+            };
+            (RenderFrame::from_image(img), comp.layers.len())
+        }
     } else {
-        RenderFrame::new(out_w, out_h)
+        (RenderFrame::new(out_w, out_h), comp.layers.len())
     };
-    frame.ensure_object_ids();
+    if compute_object_ids {
+        frame.ensure_object_ids();
+    }
 
     let has_solo = comp.has_solo_layers();
 
@@ -151,13 +759,14 @@ fn render_comp_recursive(
         }
     }
 
+    let need_aux_layers = comp.layers.iter().any(|l| l.enabled && l.effects_active && !l.effects.is_empty());
     let mut aux_layers: HashMap<u64, ImageF32> = HashMap::new();
     let lights = collect_scene_lights(comp, time);
     let mut pending_3d_cards: Vec<LayerCard3D> = Vec::new();
     let mut rendered_any_3d = false;
 
     // Composite bottom-to-top (AE layer stack: index 0 is topmost).
-    for idx in (0..comp.layers.len()).rev() {
+    for idx in (0..layer_count).rev() {
         let layer = &comp.layers[idx];
 
         if matches!(layer.kind, LayerKind::Camera | LayerKind::Light | LayerKind::Null) {
@@ -254,7 +863,76 @@ fn render_comp_recursive(
 
         // Render 2D Layer (with optional Motion Blur shutter accumulation!).
         let _layer_prof = crate::profile::scope(|| format!("layer total `{}` (depth {depth})", layer.name));
+        let opacity = (eval_prop_f64(project, comp, layer, &layer.transform.opacity, time, opts, expr_eval, 100.0)
+            * 0.01)
+            .clamp(0.0, 1.0) as f32;
         let use_mb = opts.motion_blur && comp.motion_blur_enabled && layer.motion_blur;
+        let frame_seed = (time * comp.frame_rate.as_f64()).round() as i64;
+        let seed = (frame_seed as u32).wrapping_add(layer.uid as u32);
+
+        // Zero-allocation direct warp+composite fast path for standard 2D layers: avoids allocating
+        // a full-canvas comp-space ImageF32 (33 MB at 1080p / 132 MB at 4K) per layer per frame.
+        if !use_mb
+            && layer.layer_styles.is_empty()
+            && layer.track_matte == TrackMatteType::None
+            && !need_aux_layers
+        {
+            if opacity <= 1e-6 {
+                continue;
+            }
+            let cached = plan.and_then(|p| p.sources.get(&(comp_id, layer.uid)));
+            let owned_local;
+            let (local_img, local_origin, eval_scale) = if let Some((img, org, es)) = cached {
+                (img, *org, *es)
+            } else {
+                owned_local = render_layer_local_source(
+                    project,
+                    comp,
+                    layer,
+                    idx,
+                    scale,
+                    time,
+                    opts,
+                    effect_runner,
+                    expr_eval,
+                    depth,
+                    visited,
+                    &frame,
+                    &aux_layers,
+                    plan,
+                );
+                (&owned_local.0, owned_local.1, owned_local.2)
+            };
+            if local_img.is_empty() {
+                continue;
+            }
+            let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+            let to_out = if (eval_scale - 1.0).abs() <= 1e-4 {
+                Mat2D::scale(scale, scale)
+                    .mul(world_2d)
+                    .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+            } else {
+                let inv_eval = 1.0 / eval_scale;
+                Mat2D::scale(scale, scale)
+                    .mul(world_2d)
+                    .mul(Mat2D::scale(inv_eval, inv_eval))
+                    .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+            };
+            composite_warped_direct(
+                &mut frame.color,
+                frame.object_ids.as_mut(),
+                layer.uid as u32,
+                local_img,
+                to_out,
+                layer.quality_best,
+                layer.blend_mode,
+                opacity,
+                seed,
+                plan.is_none(),
+            );
+            continue;
+        }
+
         let rendered_comp_space = if use_mb {
             render_2d_layer_motion_blurred(
                 project,
@@ -324,17 +1002,13 @@ fn render_comp_recursive(
         }
 
         // Composite onto frame with layer's BlendMode & evaluated opacity.
-        let opacity = (eval_prop_f64(project, comp, layer, &layer.transform.opacity, time, opts, expr_eval, 100.0)
-            * 0.01)
-            .clamp(0.0, 1.0) as f32;
-        let frame_seed = (time * comp.frame_rate.as_f64()).round() as i64;
         let _p = crate::profile::scope(|| format!("  blend+ids `{}`", layer.name));
         composite_image_blend(
             &mut frame.color,
             &layer_img,
             layer.blend_mode,
             opacity,
-            (frame_seed as u32).wrapping_add(layer.uid as u32),
+            seed,
         );
 
         // Record Cryptomatte / object IDs where layer contributes opaque coverage.
@@ -347,9 +1021,9 @@ fn render_comp_recursive(
             });
         }
 
-        // Store in aux_layers for subsequent layers' Displacement / Set Matte / etc. effects
-        // (moved, not cloned: the composite above only needed a borrow).
-        aux_layers.insert(layer.uid, layer_img);
+        if need_aux_layers {
+            aux_layers.insert(layer.uid, layer_img);
+        }
     }
 
     // Flush trailing 3D bin (or wireframe-only view if requested).
@@ -481,6 +1155,7 @@ fn build_3d_card_for_layer(
         visited,
         frame,
         aux_layers,
+            None,
     );
 
     if img.is_empty() && mesh3d.is_none() {
@@ -794,6 +1469,7 @@ fn render_2d_layer_at_time(
         visited,
         frame,
         aux_layers,
+            None,
     );
     if local_img.is_empty() {
         return ImageF32::new(out_w, out_h);
@@ -841,6 +1517,7 @@ fn render_layer_local_source(
     visited: &mut HashSet<u64>,
     frame: &RenderFrame,
     aux_layers: &HashMap<u64, ImageF32>,
+    plan: Option<&BatchRenderPlan>,
 ) -> (ImageF32, [f32; 2], f32) {
     let has_active_puppet = layer.puppet.as_ref().is_some_and(|pm| pm.enabled && !pm.pins.is_empty());
     let eval_scale = if scale < 1.0 - 1e-4 && !has_active_puppet { scale } else { 1.0 };
@@ -869,8 +1546,13 @@ fn render_layer_local_source(
                 comp.height.max(1)
             };
             let origin = [w as f32 * 0.5, h as f32 * 0.5];
-            let rendered = render_shape_layer_scaled(&layer.shapes, w, h, time, origin, eval_scale);
-            (rendered, origin)
+            let has_effects = layer.effects_active && layer.effects.iter().any(|e| e.enabled);
+            if layer.masks.is_empty() && !has_active_puppet && !has_effects {
+                render_shape_layer_tight(&layer.shapes, w, h, time, origin, eval_scale)
+            } else {
+                let rendered = render_shape_layer_scaled(&layer.shapes, w, h, time, origin, eval_scale);
+                (rendered, origin)
+            }
         }
         LayerKind::Text => {
             if let Some(ref doc) = layer.text {
@@ -903,6 +1585,9 @@ fn render_layer_local_source(
                     expr_eval,
                     depth + 1,
                     visited,
+                    plan,
+                    false,
+                    None,
                 );
                 (sub_frame.color, [0.0, 0.0])
             } else {
@@ -928,8 +1613,22 @@ fn render_layer_local_source(
     }
 
     // Masks in layer-local space (scaled when evaluating at reduced preview resolution).
+    let mut origin = origin;
     if !layer.masks.is_empty() {
-        apply_masks_to_image_scaled(&mut img, &layer.masks, time, eval_scale);
+        let has_effects = layer.effects_active && layer.effects.iter().any(|e| e.enabled);
+        if !has_effects {
+            if let Some((rx0, ry0, rw, rh, cov, op)) = plan.and_then(|p| p.masks.get(&(comp.id, layer.uid))) {
+                (img, origin) = crop_image_with_mask_roi(&img, origin, *rx0, *ry0, *rw, *rh, cov, *op);
+            } else if let Some((rx0, ry0, rw, rh, cov, op)) =
+                try_single_add_mask_roi(&layer.masks, img.width, img.height, time, eval_scale)
+            {
+                (img, origin) = crop_image_with_mask_roi(&img, origin, rx0, ry0, rw, rh, &cov, op);
+            } else {
+                apply_masks_to_image_scaled(&mut img, &layer.masks, time, eval_scale);
+            }
+        } else {
+            apply_masks_to_image_scaled(&mut img, &layer.masks, time, eval_scale);
+        }
     }
 
     // Effects stack (pixel parameters scaled automatically when `eval_scale < 1.0`).
@@ -1030,6 +1729,224 @@ fn resolve_footage_image(project: &Project, layer: &Layer) -> ImageF32 {
 }
 
 /// Inverse-maps `src` into an `(out_w x out_h)` image through 2D affine matrix `forward` (`src -> out`).
+#[inline]
+fn blend_normal_dst(row: &mut [f32], i: usize, sr: f32, sg: f32, sb: f32, sa: f32) {
+    if sa <= 1e-7 {
+        return;
+    }
+    let da = row[i + 3].clamp(0.0, 1.0);
+    if sa >= 1.0 - 1e-6 || da <= 1e-7 {
+        row[i] = sr;
+        row[i + 1] = sg;
+        row[i + 2] = sb;
+        row[i + 3] = sa;
+    } else {
+        let inv_sa = 1.0 - sa;
+        let out_a = sa + da * inv_sa;
+        let inv_oa = 1.0 / out_a;
+        let da_w = da * inv_sa;
+        row[i] = (sr * sa + row[i] * da_w) * inv_oa;
+        row[i + 1] = (sg * sa + row[i + 1] * da_w) * inv_oa;
+        row[i + 2] = (sb * sa + row[i + 2] * da_w) * inv_oa;
+        row[i + 3] = out_a;
+    }
+}
+
+/// Composites `src` directly onto `dst` under affine transform `forward` over only the tight
+/// destination bounding box, eliminating per-layer full-canvas temporary `ImageF32` allocations.
+#[allow(clippy::too_many_arguments)]
+fn composite_warped_direct(
+    dst: &mut ImageF32,
+    mut object_ids: Option<&mut Vec<u32>>,
+    layer_uid: u32,
+    src: &ImageF32,
+    forward: Mat2D,
+    quality_best: bool,
+    mode: BlendMode,
+    opacity: f32,
+    seed: u32,
+    allow_inner_par: bool,
+) {
+    let out_w = dst.width;
+    let out_h = dst.height;
+    if src.is_empty() || out_w == 0 || out_h == 0 || opacity <= 1e-6 {
+        return;
+    }
+    let ow = out_w as usize;
+    let sw_u = src.width as usize;
+
+    // Fast path: pure integer translation with identity rotation/scale.
+    if (forward.a - 1.0).abs() < 1e-5
+        && (forward.d - 1.0).abs() < 1e-5
+        && forward.b.abs() < 1e-5
+        && forward.c.abs() < 1e-5
+        && (forward.tx - forward.tx.round()).abs() < 1e-4
+        && (forward.ty - forward.ty.round()).abs() < 1e-4
+    {
+        let tx = forward.tx.round() as i32;
+        let ty = forward.ty.round() as i32;
+        let x0 = tx.max(0) as usize;
+        let y0 = ty.max(0) as usize;
+        let x1 = (tx + src.width as i32).min(out_w as i32).max(0) as usize;
+        let y1 = (ty + src.height as i32).min(out_h as i32).max(0) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let sx0 = (x0 as i32 - tx) as usize;
+        let sy0 = (y0 as i32 - ty) as usize;
+        let span_w = x1 - x0;
+        let span_h = y1 - y0;
+        let dst_slice = &mut dst.data[y0 * ow * 4..y1 * ow * 4];
+        let blend_row = |ry: usize, dst_row: &mut [f32]| {
+            let y = y0 + ry;
+            let src_off = ((sy0 + ry) * sw_u + sx0) * 4;
+            let src_row = &src.data[src_off..src_off + span_w * 4];
+            if mode == BlendMode::Normal {
+                for lx in 0..span_w {
+                    let si = lx * 4;
+                    let sa = (src_row[si + 3] * opacity).clamp(0.0, 1.0);
+                    if sa <= 1e-7 {
+                        continue;
+                    }
+                    let di = (x0 + lx) * 4;
+                    blend_normal_dst(dst_row, di, src_row[si], src_row[si + 1], src_row[si + 2], sa);
+                }
+            } else {
+                let y_hash = (y as u32).wrapping_mul(0x9E37_79B1) ^ seed;
+                for lx in 0..span_w {
+                    let si = lx * 4;
+                    let x = x0 + lx;
+                    let di = x * 4;
+                    let d = [dst_row[di], dst_row[di + 1], dst_row[di + 2], dst_row[di + 3]];
+                    let s = [src_row[si], src_row[si + 1], src_row[si + 2], src_row[si + 3]];
+                    let out = blend_pixel_f32(d, s, mode, opacity, y_hash ^ (x as u32).wrapping_mul(0x1656_67B1));
+                    dst_row[di] = out[0];
+                    dst_row[di + 1] = out[1];
+                    dst_row[di + 2] = out[2];
+                    dst_row[di + 3] = out[3];
+                }
+            }
+        };
+        if allow_inner_par && span_w * span_h >= 262_144 {
+            dst_slice.par_chunks_mut(ow * 4).enumerate().for_each(|(ry, r)| blend_row(ry, r));
+        } else {
+            for (ry, r) in dst_slice.chunks_exact_mut(ow * 4).enumerate() {
+                blend_row(ry, r);
+            }
+        }
+        if let Some(ids) = object_ids.as_deref_mut() {
+            for ry in 0..span_h {
+                let id_off = (y0 + ry) * ow + x0;
+                let src_off = ((sy0 + ry) * sw_u + sx0) * 4;
+                for lx in 0..span_w {
+                    if src.data[src_off + lx * 4 + 3] * opacity > 0.25 {
+                        ids[id_off + lx] = layer_uid;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    let det = forward.a * forward.d - forward.b * forward.c;
+    if det.abs() < 1e-8 {
+        return;
+    }
+    let inv_det = 1.0 / det;
+    let ia = forward.d * inv_det;
+    let ib = -forward.b * inv_det;
+    let ic = -forward.c * inv_det;
+    let id = forward.a * inv_det;
+    let itx = -(ia * forward.tx + ic * forward.ty);
+    let ity = -(ib * forward.tx + id * forward.ty);
+
+    let sw = src.width as f32;
+    let sh = src.height as f32;
+    let corners = [
+        forward.transform_point([0.0, 0.0]),
+        forward.transform_point([sw, 0.0]),
+        forward.transform_point([sw, sh]),
+        forward.transform_point([0.0, sh]),
+    ];
+    let min_x = corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
+    let max_x = corners.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max).ceil().min(out_w as f32) as usize;
+    let min_y = corners.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
+    let max_y = corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).ceil().min(out_h as f32) as usize;
+    if min_x >= max_x || min_y >= max_y {
+        return;
+    }
+
+    let span_w = max_x - min_x;
+    let span_h = max_y - min_y;
+    let dst_slice = &mut dst.data[min_y * ow * 4..max_y * ow * 4];
+    let warp_row = |row_off: usize, dst_row: &mut [f32]| {
+        let y = min_y + row_off;
+        let dy = y as f32 + 0.5;
+        let y_hash = (y as u32).wrapping_mul(0x9E37_79B1) ^ seed;
+        let base_sx = ic * dy + itx - 0.5;
+        let base_sy = id * dy + ity - 0.5;
+        for x in min_x..max_x {
+            let dx = x as f32 + 0.5;
+            let sx = ia * dx + base_sx;
+            let sy = ib * dx + base_sy;
+            if sx < -1.0 || sy < -1.0 || sx > sw || sy > sh {
+                continue;
+            }
+            let px = if quality_best {
+                src.sample_bilinear(sx, sy)
+            } else {
+                src.get_pixel(sx.round() as i32, sy.round() as i32)
+            };
+            if px[3] <= 1e-6 && px[0].abs() <= 1e-6 && px[1].abs() <= 1e-6 && px[2].abs() <= 1e-6 {
+                continue;
+            }
+            let di = x * 4;
+            if mode == BlendMode::Normal {
+                let sa = (px[3] * opacity).clamp(0.0, 1.0);
+                blend_normal_dst(dst_row, di, px[0], px[1], px[2], sa);
+            } else {
+                let d = [dst_row[di], dst_row[di + 1], dst_row[di + 2], dst_row[di + 3]];
+                let out = blend_pixel_f32(d, px, mode, opacity, y_hash ^ (x as u32).wrapping_mul(0x1656_67B1));
+                dst_row[di] = out[0];
+                dst_row[di + 1] = out[1];
+                dst_row[di + 2] = out[2];
+                dst_row[di + 3] = out[3];
+            }
+        }
+    };
+    if allow_inner_par && span_w * span_h >= 262_144 {
+        dst_slice.par_chunks_mut(ow * 4).enumerate().for_each(|(ro, r)| warp_row(ro, r));
+    } else {
+        for (ro, r) in dst_slice.chunks_exact_mut(ow * 4).enumerate() {
+            warp_row(ro, r);
+        }
+    }
+    if let Some(ids) = object_ids.as_deref_mut() {
+        for y in min_y..max_y {
+            let dy = y as f32 + 0.5;
+            let base_sx = ic * dy + itx - 0.5;
+            let base_sy = id * dy + ity - 0.5;
+            let id_row = &mut ids[y * ow..(y + 1) * ow];
+            for x in min_x..max_x {
+                let dx = x as f32 + 0.5;
+                let sx = ia * dx + base_sx;
+                let sy = ib * dx + base_sy;
+                if sx < -1.0 || sy < -1.0 || sx > sw || sy > sh {
+                    continue;
+                }
+                let px = if quality_best {
+                    src.sample_bilinear(sx, sy)
+                } else {
+                    src.get_pixel(sx.round() as i32, sy.round() as i32)
+                };
+                if px[3] * opacity > 0.25 {
+                    id_row[x] = layer_uid;
+                }
+            }
+        }
+    }
+}
+
 fn warp_image_2d(mut src: ImageF32, out_w: u32, out_h: u32, forward: Mat2D, quality_best: bool) -> ImageF32 {
     if src.is_empty() || out_w == 0 || out_h == 0 {
         return ImageF32::new(out_w, out_h);
