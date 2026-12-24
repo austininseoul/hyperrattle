@@ -89,6 +89,16 @@ pub fn render(a: &RenderArgs) -> CmdResult {
     let mut req = RenderRequest::new(format);
     req.options = render_options(a.quality.scale, &a.quality.quality, &a.quality.backend)?;
     (req.time, req.start, req.end, req.fps) = (a.time, a.start, a.end, a.fps);
+    let preset = rattlefx_engine::export::EncodePreset::from_str_name(&a.preset)
+        .ok_or_else(|| usage_error(format!("Unknown --preset '{}'; use speed, balanced or quality", a.preset)))?;
+    req.encode = rattlefx_engine::export::VideoEncodeConfig {
+        crf: a.crf.or(Some(23.0)),
+        bitrate_kbps: a.bitrate,
+        preset,
+        intra_only: a.intra_only,
+        keyint: None,
+        bframes: 0,
+    };
     if format == ExportFormat::Lottie && [a.time, a.start, a.end, a.fps].iter().any(Option::is_some) {
         return Err(usage_error("Lottie holds the whole composition; --time, --start, --end and --fps do not apply"));
     }

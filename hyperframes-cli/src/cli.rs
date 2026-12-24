@@ -161,6 +161,18 @@ pub struct RenderArgs {
     /// Video formats: frames per second (default: the composition's)
     #[arg(long, short, allow_negative_numbers = true)]
     pub fps: Option<f64>,
+    /// Constant Rate Factor for compressed video (0..51, lower is higher quality; default: 23)
+    #[arg(long)]
+    pub crf: Option<f32>,
+    /// Target video bitrate in kbps (overrides --crf when set)
+    #[arg(long)]
+    pub bitrate: Option<u32>,
+    /// Encoder speed/quality preset: speed, balanced or quality
+    #[arg(long, default_value = "balanced")]
+    pub preset: String,
+    /// Emit all-IDR intra-only H.264 frames (fast, larger file)
+    #[arg(long)]
+    pub intra_only: bool,
     #[command(flatten)]
     pub quality: QualityArgs,
 }

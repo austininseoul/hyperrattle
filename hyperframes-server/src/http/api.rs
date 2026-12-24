@@ -294,6 +294,7 @@ pub async fn export(State(app): AppState, JsonBody(body): JsonBody<ExportBody>) 
         lottie_json: body.output.as_deref().and_then(Path::extension).is_some_and(|e| e.eq_ignore_ascii_case("json")),
         cancel: Some(Arc::clone(&cancel.0)),
         options: render_options(body.scale, &body.quality, &body.backend)?,
+            encode: Default::default(),
     };
     let turn = Arc::clone(&app.exports).acquire_owned().await.map_err(super::internal)?;
     let (out, output) = app

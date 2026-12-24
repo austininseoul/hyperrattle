@@ -381,6 +381,7 @@ pub struct ExportOptions {
     pub end_secs: Option<f64>,
     pub fps: Option<f64>,
     pub render_options: RenderOptions,
+    pub encode: rattlefx_engine::export::VideoEncodeConfig,
 }
 
 impl Default for ExportOptions {
@@ -391,6 +392,7 @@ impl Default for ExportOptions {
             end_secs: None,
             fps: None,
             render_options: RenderOptions::default(),
+            encode: rattlefx_engine::export::VideoEncodeConfig::default(),
         }
     }
 }

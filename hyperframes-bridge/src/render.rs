@@ -96,7 +96,7 @@ pub fn render_to_bytes(
     let audio = audio.as_ref();
     if format == ExportFormat::Mp4H264 {
         return session
-            .render_mp4_h264_streaming(comp_id, &times, fps, audio, &opts.render_options, None)
+            .render_mp4_h264_streaming_with_config(comp_id, &times, fps, audio, &opts.render_options, &opts.encode, None)
             .map(|(bytes, ..)| bytes)
             .map_err(encode_error);
     }

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audio_io;
+pub mod craft_codecs;
 pub mod exr;
 pub mod gif;
 pub mod h264_cavlc;
@@ -22,6 +23,7 @@ pub use image_io::{
     import_psd_as_comp, import_svg_as_shape_layer, parse_svg_path_d, read_dpx_or_cineon,
 };
 pub use lut::ColorLut;
+pub use craft_codecs::{EncodePreset, VideoEncodeConfig};
 pub use video::{
     WebmVideoCodec, encode_mov_prores, encode_mov_uncompressed, encode_mp4_av1, encode_mp4_h264, mux_mp4_h264_samples, encode_mp4_hevc,
     encode_video, encode_webm,

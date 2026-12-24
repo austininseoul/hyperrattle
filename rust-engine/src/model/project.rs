@@ -3,10 +3,11 @@
 //! history with nested undo grouping.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::image::{AudioClip, ImageF32};
+use super::image::{AudioClip, DecodedVideo, ImageF32};
 use super::layer::{GlobalLight, Layer};
 use super::time::{FrameRate, Marker};
 
@@ -82,6 +83,8 @@ pub struct FootageItem {
     pub cached_image: Option<ImageF32>,
     #[serde(skip)]
     pub cached_audio: Option<AudioClip>,
+    #[serde(skip)]
+    pub cached_video: Option<Arc<DecodedVideo>>,
     pub data_json: Option<serde_json::Value>,
     #[serde(default)]
     pub comment: String,
@@ -106,6 +109,7 @@ impl FootageItem {
             kind,
             cached_image: None,
             cached_audio: None,
+            cached_video: None,
             data_json: None,
             comment: String::new(),
             label: 3,

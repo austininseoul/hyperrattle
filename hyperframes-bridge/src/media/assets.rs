@@ -1,6 +1,7 @@
 //! Local asset resolution and import into an engine [`Project`].
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rattlefx_engine::aep::import::{import_aep as read_aep, import_aepx};
@@ -414,7 +415,11 @@ pub fn import_audio(p: &mut Project, src: &str, base: Option<&Path>) -> Result<I
         return Ok(found);
     }
     let clip = decode_pcm(&bytes)
-        .map_err(|e| format!("audio-codec-unavailable: only WAV/AIFF PCM decodes natively ({e}): {}", short(src)))?;
+        .or_else(|pcm_err| {
+            rattlefx_engine::export::craft_codecs::decode_mp4_audio_native(&bytes).map_err(|e| {
+                format!("audio-codec-unavailable: PCM ({pcm_err}) and MP4/AAC ({e}) failed: {}", short(src))
+            })
+        })?;
     let duration = clip.duration_secs();
     let id = p.alloc_uid();
     let mut item = FootageItem::new(id, file_name(&path), path, FootageKind::Audio);
@@ -427,10 +432,36 @@ pub fn import_audio(p: &mut Project, src: &str, base: Option<&Path>) -> Result<I
     Ok(Imported { item_id: id, duration: Some(duration), ..Imported::default() })
 }
 
-/// Engine-decodable video -> footage; otherwise `Err` (caller falls back to poster / procedural slate).
-pub fn import_video(_p: &mut Project, src: &str, base: Option<&Path>) -> Result<Imported, String> {
-    resolve_src(src, base)?;
-    Err(format!("video-codec-unavailable: the engine has no video demuxer/decoder: {}", short(src)))
+/// Engine-decodable video -> footage (pure-Rust MP4 H.264 + AAC decode); otherwise `Err` for poster/slate fallback.
+pub fn import_video(p: &mut Project, src: &str, base: Option<&Path>) -> Result<Imported, String> {
+    let (path, bytes) = load(src, base)?;
+    if let Some(found) = existing_footage(p, &path) {
+        return Ok(found);
+    }
+    let (video, audio) = rattlefx_engine::export::craft_codecs::decode_mp4_media_native(&bytes)
+        .map_err(|e| format!("video-codec-unavailable: {e}: {}", short(src)))?;
+    let width = video.width;
+    let height = video.height;
+    let duration = video.duration;
+    let fps = video.fps;
+    let id = p.alloc_uid();
+    let mut item = FootageItem::new(id, file_name(&path), path, FootageKind::Video);
+    item.width = width;
+    item.height = height;
+    item.duration = duration;
+    item.frame_rate = FrameRate::from_f64(fps);
+    item.has_audio = audio.is_some();
+    item.cached_audio = audio;
+    item.cached_video = Some(Arc::new(video));
+    p.add_item(ProjectItem::Footage(item));
+    Ok(Imported {
+        item_id: id,
+        is_comp: false,
+        width: f64::from(width),
+        height: f64::from(height),
+        duration: Some(duration),
+        warnings: Vec::new(),
+    })
 }
 
 /// `.json` / `.lottie`; all comps are remapped to fresh project ids.
@@ -832,7 +863,9 @@ mod tests {
         assert_eq!(import_audio(&mut p, "a.wav", Some(&d)).expect("audio").duration, Some(1.5));
         assert_eq!(natural_size("v.mp4", Some(&d)), Some((32.0, 16.0)));
         assert_eq!(natural_duration("v.mp4", Some(&d)), Some(1.5));
-        assert!(import_video(&mut p, "v.mp4", Some(&d)).is_err_and(|e| e.starts_with("video-codec-unavailable")));
+        let vid = import_video(&mut p, "v.mp4", Some(&d)).expect("native MP4 H.264 decode");
+        assert_eq!((vid.width, vid.height), (32.0, 16.0));
+        assert!(vid.duration.is_some_and(|dur| (dur - 1.5).abs() < 0.15));
     }
 
     #[test]

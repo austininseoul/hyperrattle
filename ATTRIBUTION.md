@@ -44,6 +44,7 @@ Vector stroke icons in [`rune-app/src/ui/icons.rs`](rune-app/src/ui/icons.rs) fo
 - `serde` (1) and `serde_json` (1)
 - `rayon` (1)
 - `flate2` (1)
+- `craft-video`, `craft-audio`, `craft-media` from [`storytold/craft-libs`](https://github.com/storytold/craft-libs) (MIT OR Apache-2.0 — clean-room pure-Rust H.264/HEVC/AV1/VP9/ProRes video codecs, AAC/Opus audio codecs, and ISO BMFF MP4/MOV muxing/demuxing)
 
 `rattlefx-app` (`rune-app/Cargo.toml`) additionally links `rune` and `rune-kit` from an adjacent `../rune-upstream` checkout (plus `wasm-bindgen`, `js-sys`, and `web-sys` on `wasm32` targets).
 

@@ -5,12 +5,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use hyperframes_bridge::{ExportFormat, HfElementKind, compile_to_rattlefx, parse_html, project_to_html};
+use hyperframes_bridge::{ExportFormat, compile_to_rattlefx, parse_html, project_to_html};
 use rattlefx_engine::compositor::{RenderOptions, RenderQuality};
 use rattlefx_engine::export::{
-    ExrWriteOptions, GifOptions, WebmVideoCodec, encode_gif, encode_jpeg, encode_mov_prores, encode_mp4_av1,
-    encode_mp4_h264, encode_mp4_hevc, encode_png, encode_webm, write_exr_image,
+    ExrWriteOptions, GifOptions, VideoEncodeConfig, WebmVideoCodec, encode_gif, encode_jpeg, encode_mov_prores,
+    encode_mp4_h264, encode_png, encode_webm, write_exr_image,
 };
+use rattlefx_engine::export::craft_codecs::{encode_mp4_av1_with_config, encode_mp4_hevc_with_config};
+use rattlefx_engine::model::AudioClip;
 use rattlefx_engine::gpu::RenderBackend;
 use rattlefx_engine::lottie::{export_comp_to_dotlottie, export_comp_to_lottie};
 use rattlefx_engine::model::{ImageF32, Project};
@@ -45,11 +47,12 @@ pub struct RenderRequest {
     /// Set to stop before the next frame with the code `cancelled`.
     pub cancel: Option<Arc<AtomicBool>>,
     pub options: RenderOptions,
+    pub encode: VideoEncodeConfig,
 }
 
 impl RenderRequest {
     pub fn new(format: ExportFormat) -> Self {
-        Self { format, time: None, start: None, end: None, fps: None, lottie_json: false, cancel: None, options: RenderOptions::default() }
+        Self { format, time: None, start: None, end: None, fps: None, lottie_json: false, cancel: None, options: RenderOptions::default(), encode: VideoEncodeConfig::default() }
     }
 }
 
@@ -181,9 +184,6 @@ pub fn render_html(html: &str, base_dir: Option<&Path>, req: &RenderRequest) -> 
     if unread && req.format != ExportFormat::Html {
         out.warnings.push(NO_ELEMENTS.to_string());
     }
-    if is_video(req.format) && doc.elements.iter().any(|e| e.kind == HfElementKind::Audio) {
-        out.warnings.push("Audio elements are not mixed into the export; the file has no sound".to_string());
-    }
     out.timings.parse_ms = parse_ms;
     out.timings.compile_ms = compile_ms;
     out.timings.total_ms = ms_since(started);
@@ -238,13 +238,29 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
                 frame_times(req, duration, fps)?
             };
             let scale = f64::from(req.options.resolution_scale);
+            let mix_start = req.start.unwrap_or(0.0).max(0.0);
+            let mix_end = req.end.unwrap_or(duration).max(mix_start + 1.0 / out.fps.max(1.0));
+            let audio_clip = if is_video(req.format) {
+                hyperframes_bridge::media::audio::mix_comp_audio(project, comp_id, mix_start, mix_end, 48_000)
+                    .map(|m| AudioClip { sample_rate: m.sample_rate, channels: 2, samples: m.samples })
+            } else {
+                None
+            };
             if req.format == ExportFormat::Mp4H264 {
                 let concurrency = std::thread::available_parallelism().map_or(4, |n| n.get()).min(times.len()).max(1);
                 check_memory(concurrency, f64::from(comp_w) * scale, f64::from(comp_h) * scale)?;
                 let mut session = StudioSession::new();
                 session.project = project.clone();
                 let (bytes, w, h, render_ms, encode_ms) = session
-                    .render_mp4_h264_streaming(comp_id, &times, out.fps, None, &req.options, req.cancel.as_deref())
+                    .render_mp4_h264_streaming_with_config(
+                        comp_id,
+                        &times,
+                        out.fps,
+                        audio_clip.as_ref(),
+                        &req.options,
+                        &req.encode,
+                        req.cancel.as_deref(),
+                    )
                     .map_err(|e| {
                         if e == "cancelled" {
                             HfError::new("cancelled", "The render was cancelled")
@@ -269,7 +285,7 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
 
                 check_cancel(req.cancel.as_deref())?;
                 let encode_started = Instant::now();
-                out.bytes = encode(req.format, &images, out.fps)?;
+                out.bytes = encode(req.format, &images, audio_clip.as_ref(), out.fps, &req.encode)?;
                 out.timings.encode_ms = ms_since(encode_started);
 
                 out.frames = images.len();
@@ -347,17 +363,17 @@ fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), HfError> {
     Ok(())
 }
 
-fn encode(format: ExportFormat, images: &[ImageF32], fps: f64) -> Result<Vec<u8>, HfError> {
+fn encode(format: ExportFormat, images: &[ImageF32], audio: Option<&AudioClip>, fps: f64, cfg: &VideoEncodeConfig) -> Result<Vec<u8>, HfError> {
     let first = images.first().ok_or_else(|| HfError::new("empty-range", "No frames to encode"))?;
     match format {
         ExportFormat::Png => encode_png(first),
         ExportFormat::Jpeg => encode_jpeg(first, 92),
         ExportFormat::Exr => write_exr_image(first, &ExrWriteOptions::default()),
-        ExportFormat::Mp4H264 => encode_mp4_h264(images, None, fps),
-        ExportFormat::Mp4Hevc => encode_mp4_hevc(images, None, fps),
-        ExportFormat::Mp4Av1 => encode_mp4_av1(images, None, fps),
-        ExportFormat::MovProRes => encode_mov_prores(images, None, fps, false),
-        ExportFormat::WebmVp9 => encode_webm(images, None, fps, WebmVideoCodec::Vp9)
+        ExportFormat::Mp4H264 => encode_mp4_h264(images, audio, fps),
+        ExportFormat::Mp4Hevc => encode_mp4_hevc_with_config(images, audio, fps, cfg),
+        ExportFormat::Mp4Av1 => encode_mp4_av1_with_config(images, audio, fps, cfg),
+        ExportFormat::MovProRes => encode_mov_prores(images, audio, fps, false),
+        ExportFormat::WebmVp9 => encode_webm(images, audio, fps, WebmVideoCodec::Vp9)
             .and_then(|file| webm::retime(&file, fps).ok_or_else(|| "The WebM file has an unexpected layout".to_string())),
         ExportFormat::Gif => encode_gif(images, &GifOptions { fps, ..GifOptions::default() }),
         ExportFormat::Lottie | ExportFormat::Ecproj | ExportFormat::Html => {

@@ -645,3 +645,94 @@ mod tests {
         assert!(clip.rms_dbfs() < 0.0);
     }
 }
+
+/// Compact 8-bit planar YUV 4:2:0 decoded video frame (~3 MB at 1080p vs 33 MB float RGBA).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Yuv420Frame {
+    pub width: u32,
+    pub height: u32,
+    pub y: Vec<u8>,
+    pub u: Vec<u8>,
+    pub v: Vec<u8>,
+    pub pts_secs: f64,
+    pub bt601: bool,
+}
+
+impl Yuv420Frame {
+    /// Converts this YUV 4:2:0 frame directly to an sRGB `[0.0..1.0]` RGBA [`ImageF32`].
+    pub fn to_image_f32(&self) -> ImageF32 {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let cw = w.div_ceil(2);
+        let ch = h.div_ceil(2);
+        let mut out = ImageF32::new(self.width, self.height);
+        if w == 0 || h == 0 || self.y.len() < w * h || self.u.len() < cw * ch || self.v.len() < cw * ch {
+            return out;
+        }
+        // BT.709 vs BT.601 limited-range coefficients (16..235 luma, 16..240 chroma).
+        let (kr_v, kg_u, kg_v, kb_u) = if self.bt601 {
+            (1.402_f32, -0.344_136_f32, -0.714_136_f32, 1.772_f32)
+        } else {
+            (1.5748_f32, -0.187_324_f32, -0.468_124_f32, 1.8556_f32)
+        };
+        let inv_y = 1.0_f32 / 219.0_f32;
+        let inv_c = 1.0_f32 / 224.0_f32;
+        let dst = &mut out.data;
+        for row in 0..h {
+            let cy = (row / 2).min(ch - 1);
+            let y_row = &self.y[row * w..(row + 1) * w];
+            let u_row = &self.u[cy * cw..(cy + 1) * cw];
+            let v_row = &self.v[cy * cw..(cy + 1) * cw];
+            let d_row = &mut dst[row * w * 4..(row + 1) * w * 4];
+            for x in 0..w {
+                let cx = (x / 2).min(cw - 1);
+                let l = (f32::from(y_row[x]) - 16.0) * inv_y;
+                let cb = (f32::from(u_row[cx]) - 128.0) * inv_c;
+                let cr = (f32::from(v_row[cx]) - 128.0) * inv_c;
+                let r = (l + kr_v * cr).clamp(0.0, 1.0);
+                let g = (l + kg_u * cb + kg_v * cr).clamp(0.0, 1.0);
+                let b = (l + kb_u * cb).clamp(0.0, 1.0);
+                let o = x * 4;
+                d_row[o] = r;
+                d_row[o + 1] = g;
+                d_row[o + 2] = b;
+                d_row[o + 3] = 1.0;
+            }
+        }
+        out
+    }
+}
+
+/// Decoded video stream held compactly in planar YUV 4:2:0 for O(1) random-access sampling.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedVideo {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub duration: f64,
+    pub frames: Vec<Yuv420Frame>,
+}
+
+impl DecodedVideo {
+    /// Samples the nearest decoded frame at source time `t` (seconds) and converts it to [`ImageF32`].
+    pub fn sample_at(&self, t: f64) -> Option<ImageF32> {
+        if self.frames.is_empty() {
+            return None;
+        }
+        let t = if t.is_finite() { t.max(0.0) } else { 0.0 };
+        let idx = self.frames.partition_point(|f| f.pts_secs <= t + 1e-4);
+        let chosen = if idx == 0 {
+            0
+        } else if idx >= self.frames.len() {
+            self.frames.len() - 1
+        } else {
+            let prev = idx - 1;
+            if (t - self.frames[prev].pts_secs).abs() <= (self.frames[idx].pts_secs - t).abs() {
+                prev
+            } else {
+                idx
+            }
+        };
+        Some(self.frames[chosen].to_image_f32())
+    }
+}

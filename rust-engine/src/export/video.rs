@@ -349,7 +349,17 @@ pub fn mux_mp4_h264_samples(
     )
 }
 
+#[allow(unreachable_code)]
 pub fn encode_mp4_h264(frames: &[ImageF32], audio: Option<&AudioClip>, fps: f64) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        return crate::export::craft_codecs::encode_mp4_h264_craft(
+            frames,
+            audio,
+            fps,
+            &crate::export::VideoEncodeConfig::default(),
+        );
+    }
     use rayon::prelude::*;
     use super::h264_cavlc::H264Encoder;
 
@@ -512,7 +522,17 @@ fn hevc_encode_intra_packet(img: &ImageF32) -> Vec<u8> {
 }
 
 /// Encodes frames (+ optional audio) to an ISO BMFF HEVC MP4 (`hvc1` + `hvcC`).
+#[allow(unreachable_code)]
 pub fn encode_mp4_hevc(frames: &[ImageF32], audio: Option<&AudioClip>, fps: f64) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        return crate::export::craft_codecs::encode_mp4_hevc_craft(
+            frames,
+            audio,
+            fps,
+            &crate::export::VideoEncodeConfig::default(),
+        );
+    }
     let w = frames[0].width;
     let h = frames[0].height;
     let vps = hevc_build_vps();
@@ -643,7 +663,17 @@ fn av1_encode_intra_sample(img: &ImageF32, seq_hdr_obu: &[u8], include_seq_hdr: 
 }
 
 /// Encodes frames (+ optional audio) to an ISO BMFF AV1 MP4 (`av01` + `av1C`).
+#[allow(unreachable_code)]
 pub fn encode_mp4_av1(frames: &[ImageF32], audio: Option<&AudioClip>, fps: f64) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        return crate::export::craft_codecs::encode_mp4_av1_craft(
+            frames,
+            audio,
+            fps,
+            &crate::export::VideoEncodeConfig::default(),
+        );
+    }
     let w = frames[0].width;
     let h = frames[0].height;
     let seq_hdr = av1_build_sequence_header_obu(w, h);
@@ -734,12 +764,17 @@ pub fn encode_mov_uncompressed(
 /// Writes a valid QuickTime MOV container and SMPTE RDD 36 ProRes `icpf` frame containers with
 /// frame headers, quantization matrices, picture headers, slice size tables, YCbCr slice data,
 /// and optional 16-bit alpha channel plane (`ap4h`).
+#[allow(unreachable_code)]
 pub fn encode_mov_prores(
     frames: &[ImageF32],
     audio: Option<&AudioClip>,
     fps: f64,
     include_alpha: bool,
 ) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        return crate::export::craft_codecs::encode_mov_prores_craft(frames, audio, fps, include_alpha);
+    }
     let w = frames[0].width;
     let h = frames[0].height;
     let fourcc: &[u8; 4] = if include_alpha { b"ap4h" } else { b"apch" };
@@ -1543,16 +1578,34 @@ pub fn encode_webm(
 
     let mut cluster_body = Vec::new();
     cluster_body.extend_from_slice(&ebml_uint(&[0xe7], 0)); // Cluster Timecode = 0ms
+    #[cfg(feature = "craft-codecs")]
+    let craft_vp9 = if codec == WebmVideoCodec::Vp9 {
+        Some(crate::export::craft_codecs::encode_vp9_packets_craft(
+            frames,
+            fps,
+            &crate::export::VideoEncodeConfig::default(),
+        )?)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "craft-codecs"))]
+    let craft_vp9: Option<Vec<(Vec<u8>, bool)>> = None;
+
     for (idx, frame) in frames.iter().enumerate() {
         let tc = (idx as u64 * frame_ms).min(i16::MAX as u64) as i16;
-        let payload = match codec {
-            WebmVideoCodec::Vp9 => build_vp9_keyframe_packet(frame),
-            WebmVideoCodec::Av1 => av1_encode_intra_sample(frame, seq_hdr.as_ref().unwrap(), idx == 0),
+        let (payload, is_key) = if let Some(ref pkts) = craft_vp9 {
+            (pkts[idx].0.clone(), pkts[idx].1)
+        } else {
+            let p = match codec {
+                WebmVideoCodec::Vp9 => build_vp9_keyframe_packet(frame),
+                WebmVideoCodec::Av1 => av1_encode_intra_sample(frame, seq_hdr.as_ref().unwrap(), idx == 0),
+            };
+            (p, true)
         };
         let mut block = Vec::with_capacity(4 + payload.len());
         block.push(0x81); // TrackNumber VINT = 1
         block.extend_from_slice(&tc.to_be_bytes());
-        block.push(0x80); // flags: keyframe=1
+        block.push(if is_key { 0x80 } else { 0x00 });
         block.extend_from_slice(&payload);
         cluster_body.extend_from_slice(&ebml_elem(&[0xa3], &block));
     }

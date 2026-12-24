@@ -412,7 +412,11 @@ fn is_layer_source_static(project: &Project, layer: &Layer, min_t: f64, max_t: f
         return false;
     }
     match layer.kind {
-        LayerKind::Solid | LayerKind::Guide | LayerKind::Footage => true,
+        LayerKind::Solid | LayerKind::Guide => true,
+        LayerKind::Footage => layer
+            .source_id
+            .and_then(|sid| project.footage_by_id(sid))
+            .is_none_or(|f| f.kind != FootageKind::Video && f.cached_video.is_none()),
         LayerKind::Shape => is_shape_list_static(&layer.shapes),
         LayerKind::Text => layer
             .text
@@ -1647,7 +1651,7 @@ fn render_layer_local_source(
             }
         }
         LayerKind::Footage => {
-            let mut src = resolve_footage_image(project, layer);
+            let mut src = resolve_footage_image_at(project, layer, time);
             if is_scaled && !src.is_empty() {
                 let sw = ((src.width as f32) * eval_scale).round().max(1.0) as u32;
                 let sh = ((src.height as f32) * eval_scale).round().max(1.0) as u32;
@@ -1770,13 +1774,19 @@ fn resolve_solid_source(project: &Project, comp: &Comp, layer: &Layer) -> (u32, 
     (w.max(1), h.max(1), [col[0] as f32, col[1] as f32, col[2] as f32, col[3] as f32])
 }
 
-fn resolve_footage_image(project: &Project, layer: &Layer) -> ImageF32 {
+fn resolve_footage_image_at(project: &Project, layer: &Layer, comp_time: f64) -> ImageF32 {
     let Some(sid) = layer.source_id else {
         return ImageF32::new(0, 0);
     };
     let Some(footage) = project.footage_by_id(sid) else {
         return ImageF32::new(0, 0);
     };
+    if let Some(ref video) = footage.cached_video {
+        let src_t = layer.source_time_at(comp_time);
+        if let Some(img) = video.sample_at(src_t) {
+            return img;
+        }
+    }
     if let Some(ref cached) = footage.cached_image {
         return cached.clone();
     }

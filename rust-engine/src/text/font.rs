@@ -87,12 +87,25 @@ impl FontLibrary {
     /// Searches standard asset font directories and loads all `.ttf`/`.otf` fonts found.
     pub fn load_default() -> Self {
         let mut lib = Self::empty();
-        let mut candidate_dirs: Vec<PathBuf> = vec![
-            PathBuf::from("/home/antigravity/codejunkie99/rattlefx/assets/fonts"),
+        let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+        if let Ok(extra) = std::env::var("HYPERRATTLE_FONTS_DIR") {
+            for part in extra.split(':') {
+                if !part.trim().is_empty() {
+                    candidate_dirs.push(PathBuf::from(part.trim()));
+                }
+            }
+        }
+        candidate_dirs.extend([
+            PathBuf::from("Fonts"),
+            PathBuf::from("fonts"),
             PathBuf::from("assets/fonts"),
+            PathBuf::from("../Fonts"),
             PathBuf::from("../assets/fonts"),
             PathBuf::from("../../assets/fonts"),
-        ];
+            PathBuf::from("/usr/local/share/fonts/intro-kit"),
+            PathBuf::from("/usr/local/share/fonts"),
+            PathBuf::from("/home/antigravity/codejunkie99/rattlefx/assets/fonts"),
+        ]);
         if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
             let m = PathBuf::from(manifest_dir);
             candidate_dirs.push(m.join("assets/fonts"));
@@ -101,10 +114,7 @@ impl FontLibrary {
 
         for dir in candidate_dirs {
             if dir.is_dir() {
-                let loaded = lib.load_from_dir(&dir);
-                if loaded > 0 {
-                    break;
-                }
+                let _ = lib.load_from_dir(&dir);
             }
         }
         lib
@@ -140,6 +150,9 @@ impl FontLibrary {
             let (family, style) = split_filename_family_style(stem);
             if self.register_font_bytes(&family, &style, &bytes) {
                 count += 1;
+            }
+            if !stem.eq_ignore_ascii_case(&family) {
+                let _ = self.register_font_bytes(stem, &style, &bytes);
             }
         }
         count

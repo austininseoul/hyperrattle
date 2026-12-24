@@ -1,0 +1,969 @@
+//! Production-grade pure-Rust video/audio codecs and MP4/WebM container I/O
+//! powered by `storytold/craft-libs` (`MIT OR Apache-2.0`, zero FFmpeg, zero C/C++ shared libs).
+
+#![forbid(unsafe_code)]
+
+use crate::model::{AudioClip, DecodedVideo, ImageF32};
+#[cfg(feature = "craft-codecs")]
+use crate::model::Yuv420Frame;
+
+/// Compression speed/quality trade-off preset for H.264 encoding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EncodePreset {
+    Speed,
+    #[default]
+    Balanced,
+    Quality,
+}
+
+impl EncodePreset {
+    pub fn from_str_name(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "speed" | "fast" | "ultrafast" => Some(Self::Speed),
+            "balanced" | "medium" | "default" => Some(Self::Balanced),
+            "quality" | "slow" | "high" => Some(Self::Quality),
+            _ => None,
+        }
+    }
+}
+
+/// Rate-control and codec configuration for video exports.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoEncodeConfig {
+    /// Constant Rate Factor for H.264 (`0.0..=51.0`, lower is higher quality; default `23.0`).
+    pub crf: Option<f32>,
+    /// Optional target VBR bitrate in kbps (overrides `crf` when set).
+    pub bitrate_kbps: Option<u32>,
+    /// Encoder speed/quality preset (default `Balanced`).
+    pub preset: EncodePreset,
+    /// When true, emit all-IDR intra frames via the lightweight parallel CAVLC encoder.
+    pub intra_only: bool,
+    /// Maximum GOP length in frames (`None` = ~2 seconds).
+    pub keyint: Option<u32>,
+    /// Consecutive B-frames (`0..=3`, default `2`).
+    pub bframes: u8,
+}
+
+impl Default for VideoEncodeConfig {
+    fn default() -> Self {
+        Self {
+            crf: Some(23.0),
+            bitrate_kbps: None,
+            preset: EncodePreset::Balanced,
+            intra_only: false,
+            keyint: None,
+            bframes: 0,
+        }
+    }
+}
+
+/// Planar 8-bit BT.709 limited-range YUV 4:2:0 frame buffer.
+#[derive(Clone, Debug)]
+pub struct Yuv420Planes {
+    pub width: u32,
+    pub height: u32,
+    pub y: Vec<u8>,
+    pub u: Vec<u8>,
+    pub v: Vec<u8>,
+}
+
+/// Converts linear/sRGB `[0.0..1.0]` RGBA `f32` pixels directly into BT.709 limited-range 4:2:0 planes.
+pub fn f32_rgba_to_yuv420(rgba: &[f32], w: usize, h: usize) -> Yuv420Planes {
+    let cw = w.div_ceil(2);
+    let ch = h.div_ceil(2);
+    let mut y = vec![16u8; w * h];
+    let mut u = vec![128u8; cw * ch];
+    let mut v = vec![128u8; cw * ch];
+    let expected = w * h * 4;
+    if rgba.len() < expected || w == 0 || h == 0 {
+        return Yuv420Planes { width: w as u32, height: h as u32, y, u, v };
+    }
+
+    for cy in 0..ch {
+        let y0 = cy * 2;
+        let y1 = (y0 + 1).min(h - 1);
+        let row0 = &rgba[y0 * w * 4..(y0 + 1) * w * 4];
+        let row1 = &rgba[y1 * w * 4..(y1 + 1) * w * 4];
+        let out_y0 = y0 * w;
+        let out_y1 = y1 * w;
+        let same_row = y0 == y1;
+        for cx in 0..cw {
+            let x0 = cx * 2;
+            let x1 = (x0 + 1).min(w - 1);
+
+            let p00 = x0 * 4;
+            let r00 = row0[p00].clamp(0.0, 1.0);
+            let g00 = row0[p00 + 1].clamp(0.0, 1.0);
+            let b00 = row0[p00 + 2].clamp(0.0, 1.0);
+            let l00 = 0.2126 * r00 + 0.7152 * g00 + 0.0722 * b00;
+            y[out_y0 + x0] = (16.0 + 219.0 * l00).round().clamp(16.0, 235.0) as u8;
+
+            let mut u_sum = (b00 - l00) / 1.8556;
+            let mut v_sum = (r00 - l00) / 1.5748;
+            let mut cnt = 1.0_f32;
+
+            if x1 != x0 {
+                let p01 = x1 * 4;
+                let r01 = row0[p01].clamp(0.0, 1.0);
+                let g01 = row0[p01 + 1].clamp(0.0, 1.0);
+                let b01 = row0[p01 + 2].clamp(0.0, 1.0);
+                let l01 = 0.2126 * r01 + 0.7152 * g01 + 0.0722 * b01;
+                y[out_y0 + x1] = (16.0 + 219.0 * l01).round().clamp(16.0, 235.0) as u8;
+                u_sum += (b01 - l01) / 1.8556;
+                v_sum += (r01 - l01) / 1.5748;
+                cnt += 1.0;
+            }
+            if !same_row {
+                let p10 = x0 * 4;
+                let r10 = row1[p10].clamp(0.0, 1.0);
+                let g10 = row1[p10 + 1].clamp(0.0, 1.0);
+                let b10 = row1[p10 + 2].clamp(0.0, 1.0);
+                let l10 = 0.2126 * r10 + 0.7152 * g10 + 0.0722 * b10;
+                y[out_y1 + x0] = (16.0 + 219.0 * l10).round().clamp(16.0, 235.0) as u8;
+                u_sum += (b10 - l10) / 1.8556;
+                v_sum += (r10 - l10) / 1.5748;
+                cnt += 1.0;
+
+                if x1 != x0 {
+                    let p11 = x1 * 4;
+                    let r11 = row1[p11].clamp(0.0, 1.0);
+                    let g11 = row1[p11 + 1].clamp(0.0, 1.0);
+                    let b11 = row1[p11 + 2].clamp(0.0, 1.0);
+                    let l11 = 0.2126 * r11 + 0.7152 * g11 + 0.0722 * b11;
+                    y[out_y1 + x1] = (16.0 + 219.0 * l11).round().clamp(16.0, 235.0) as u8;
+                    u_sum += (b11 - l11) / 1.8556;
+                    v_sum += (r11 - l11) / 1.5748;
+                    cnt += 1.0;
+                }
+            }
+            let inv = 1.0 / cnt;
+            u[cy * cw + cx] = (128.0 + 224.0 * u_sum * inv).round().clamp(16.0, 240.0) as u8;
+            v[cy * cw + cx] = (128.0 + 224.0 * v_sum * inv).round().clamp(16.0, 240.0) as u8;
+        }
+    }
+    Yuv420Planes { width: w as u32, height: h as u32, y, u, v }
+}
+
+/// Converts RGBA `f32` pixels into BT.709 limited-range 8-bit `u16` 4:2:0 planes (for HEVC/AV1).
+pub fn f32_rgba_to_yuv420_u16(rgba: &[f32], w: usize, h: usize) -> (Vec<u16>, Vec<u16>, Vec<u16>) {
+    let p = f32_rgba_to_yuv420(rgba, w, h);
+    (
+        p.y.into_iter().map(u16::from).collect(),
+        p.u.into_iter().map(u16::from).collect(),
+        p.v.into_iter().map(u16::from).collect(),
+    )
+}
+
+#[cfg(feature = "craft-codecs")]
+mod inner {
+    use super::*;
+    use std::io::Cursor;
+
+    use craft_media::isobmff::{
+        Av1Config, AvcConfig, Brand, CodecConfig, ColorInfo, Edit, FourCc, HevcConfig, Mp4Writer, SampleEntry,
+        TrackConfig, TrackKind, WriteSample, WriterOptions,
+    };
+
+    struct EncPacket {
+        data: Vec<u8>,
+        key: bool,
+        cto: i32,
+    }
+
+    fn fps_rational(fps: f64) -> (u32, u32) {
+        let f = if fps.is_finite() && fps > 0.01 { fps } else { 30.0 };
+        if (f - 23.976).abs() < 0.01 {
+            (24000, 1001)
+        } else if (f - 29.97).abs() < 0.01 {
+            (30000, 1001)
+        } else if (f - 59.94).abs() < 0.01 {
+            (60000, 1001)
+        } else {
+            let num = (f * 1000.0).round().max(1.0) as u32;
+            if num.is_multiple_of(1000) {
+                (num / 1000, 1)
+            } else {
+                (num, 1000)
+            }
+        }
+    }
+
+    fn tag_bt709_limited(entry: &mut SampleEntry) {
+        if let Some(v) = entry.video.as_mut() {
+            v.color = Some(ColorInfo::Nclx { primaries: 1, transfer: 1, matrix: 1, full_range: false });
+        }
+    }
+
+    fn normalize_stereo_audio(audio: &AudioClip) -> (u32, Vec<f32>, Vec<f32>) {
+        let sr = match audio.sample_rate {
+            8000 | 11025 | 12000 | 16000 | 22050 | 24000 | 32000 | 44100 | 48000 => audio.sample_rate,
+            _ => 48_000,
+        };
+        let ch = audio.channels.max(1) as usize;
+        let frames = audio.samples.len() / ch;
+        let mut left = Vec::with_capacity(frames);
+        let mut right = Vec::with_capacity(frames);
+        if ch == 1 {
+            for &s in &audio.samples {
+                let c = s.clamp(-1.0, 1.0);
+                left.push(c);
+                right.push(c);
+            }
+        } else {
+            for i in 0..frames {
+                left.push(audio.samples[i * ch].clamp(-1.0, 1.0));
+                right.push(audio.samples[i * ch + 1].clamp(-1.0, 1.0));
+            }
+        }
+        (sr, left, right)
+    }
+
+    fn mux_mp4_with_optional_aac(
+        mut entry: SampleEntry,
+        fps_num: u32,
+        fps_den: u32,
+        total_frames: u64,
+        media_start: Option<i64>,
+        packets: &[EncPacket],
+        audio: Option<&AudioClip>,
+    ) -> Result<Vec<u8>, String> {
+        tag_bt709_limited(&mut entry);
+        let has_audio = audio.is_some_and(|a| !a.samples.is_empty() && a.channels > 0 && a.sample_rate > 0);
+        let mut opts = WriterOptions::new(Brand::Mp4);
+        let movie_ts = if has_audio { 48_000u32 } else { fps_num.max(1000) };
+        opts.movie_timescale = movie_ts;
+
+        let cursor = Cursor::new(Vec::<u8>::new());
+        let mut mux = Mp4Writer::new(cursor, opts).map_err(|e| format!("MP4 mux init failed: {e}"))?;
+
+        let mut vcfg = TrackConfig::new(entry, fps_num);
+        if let Some(start) = media_start {
+            let frames_ts = i128::from(total_frames) * i128::from(fps_den);
+            let seg = (frames_ts * i128::from(movie_ts) + i128::from(fps_num) / 2) / i128::from(fps_num);
+            vcfg.edits = vec![Edit { segment_duration: seg.max(1) as u64, media_time: start, media_rate: 0x10000 }];
+        }
+        let vt = mux.add_track(vcfg).map_err(|e| format!("MP4 add video track failed: {e}"))?;
+
+        let aac_state = if let Some(clip) = audio.filter(|_| has_audio) {
+            let (sr, left, right) = normalize_stereo_audio(clip);
+            let n_samples = left.len() as u64;
+            if n_samples > 0 {
+                let enc_cfg = craft_audio::aac::EncoderConfig::cbr(sr, 2, 256_000);
+                let mut enc = craft_audio::aac::Encoder::new(enc_cfg)
+                    .map_err(|e| format!("AAC encoder init failed: {e}"))?;
+                let asc = enc.audio_specific_config();
+                let priming = enc.priming_samples() as i64;
+                let aentry = SampleEntry::aac(asc, 2, sr);
+                let mut acfg = TrackConfig::new(aentry, sr);
+                let seg = ((u128::from(n_samples) * u128::from(movie_ts)) + u128::from(sr) / 2) / u128::from(sr);
+                acfg.edits = vec![Edit { segment_duration: seg.max(1) as u64, media_time: priming, media_rate: 0x10000 }];
+                let at = mux.add_track(acfg).map_err(|e| format!("MP4 add audio track failed: {e}"))?;
+                let mut aus = enc.encode(&[&left, &right]);
+                aus.extend(enc.flush());
+                Some((at, aus))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        for p in packets {
+            mux.write_sample(
+                vt,
+                WriteSample {
+                    data: &p.data,
+                    duration: fps_den,
+                    composition_offset: p.cto,
+                    is_sync: p.key,
+                },
+            )
+            .map_err(|e| format!("MP4 write video sample failed: {e}"))?;
+        }
+
+        if let Some((at, aus)) = aac_state {
+            for au in &aus {
+                mux.write_sample(
+                    at,
+                    WriteSample {
+                        data: au,
+                        duration: 1024,
+                        composition_offset: 0,
+                        is_sync: true,
+                    },
+                )
+                .map_err(|e| format!("MP4 write audio sample failed: {e}"))?;
+            }
+        }
+
+        let cursor = mux.finish_faststart().map_err(|e| format!("MP4 finalize failed: {e}"))?;
+        Ok(cursor.into_inner())
+    }
+
+    /// Streaming High-profile H.264 encoder with P/B-frames, CABAC, CRF/VBR rate control, and AAC muxing.
+    pub struct CraftH264Stream {
+        enc: craft_video::h264::Encoder,
+        w: u32,
+        h: u32,
+        fps_num: u32,
+        fps_den: u32,
+        frames: u64,
+        packets: Vec<EncPacket>,
+    }
+
+    impl CraftH264Stream {
+        pub fn new(w: u32, h: u32, fps: f64, cfg: &VideoEncodeConfig) -> Result<Self, String> {
+            let w_even = (w & !1).max(2);
+            let h_even = (h & !1).max(2);
+            let (fps_num, fps_den) = fps_rational(fps);
+            let mut hcfg = craft_video::h264::EncoderConfig::new(w_even, h_even, fps_num, fps_den);
+            hcfg.profile = craft_video::h264::Profile::High;
+            hcfg.format = craft_video::h264::PacketFormat::LengthPrefixed;
+            hcfg.aud = false;
+            hcfg.threads = 0;
+            hcfg.bframes = cfg.bframes.min(3);
+            hcfg.keyint = cfg.keyint.unwrap_or_else(|| ((fps_num as f64 / fps_den as f64) * 2.0).round().max(1.0) as u32);
+            hcfg.preset = match cfg.preset {
+                EncodePreset::Speed => craft_video::h264::Preset::Speed,
+                EncodePreset::Balanced => craft_video::h264::Preset::Balanced,
+                EncodePreset::Quality => craft_video::h264::Preset::Quality,
+            };
+            hcfg.rate = if let Some(kbps) = cfg.bitrate_kbps {
+                let k = kbps.max(100);
+                craft_video::h264::RateControl::Vbr { target_kbps: k, max_kbps: k.saturating_mul(3) / 2 }
+            } else {
+                let crf = cfg.crf.unwrap_or(23.0).clamp(0.0, 51.0);
+                craft_video::h264::RateControl::Crf(crf)
+            };
+            hcfg.color = craft_video::h264::ColorConfig::default();
+            hcfg.writer = "HyperRattle".to_string();
+
+            let enc = craft_video::h264::Encoder::new(hcfg).map_err(|e| format!("H.264 encoder init failed: {e}"))?;
+            Ok(Self { enc, w: w_even, h: h_even, fps_num, fps_den, frames: 0, packets: Vec::new() })
+        }
+
+        pub fn encode_yuv420(&mut self, planes: &Yuv420Planes, frame_idx: u64) -> Result<(), String> {
+            let w = self.w as usize;
+            let cw = w.div_ceil(2);
+            let yuv = craft_video::h264::YuvFrame {
+                y: &planes.y,
+                u: &planes.u,
+                v: &planes.v,
+                y_stride: planes.width as usize,
+                uv_stride: (planes.width as usize).div_ceil(2).max(cw),
+            };
+            let pts = (frame_idx as i64).saturating_mul(i64::from(self.fps_den));
+            let ps = self.enc.try_encode(&yuv, pts).map_err(|e| format!("H.264 encode frame {frame_idx} failed: {e}"))?;
+            for p in ps {
+                self.packets.push(EncPacket {
+                    data: p.data,
+                    key: p.keyframe,
+                    cto: (p.pts - p.dts) as i32,
+                });
+            }
+            self.frames += 1;
+            Ok(())
+        }
+
+        pub fn finish(mut self, audio: Option<&AudioClip>) -> Result<Vec<u8>, String> {
+            for p in self.enc.flush() {
+                self.packets.push(EncPacket {
+                    data: p.data,
+                    key: p.keyframe,
+                    cto: (p.pts - p.dts) as i32,
+                });
+            }
+            let avcc = AvcConfig::parse(&self.enc.avcc()).unwrap_or_else(|_| {
+                let (sps, pps) = self.enc.sps_pps();
+                AvcConfig::new(vec![sps], vec![pps], 4)
+            });
+            let entry = SampleEntry::avc(avcc, self.w as u16, self.h as u16);
+            let media_start = (self.enc.delay() > 0).then_some(i64::from(self.fps_den));
+            mux_mp4_with_optional_aac(
+                entry,
+                self.fps_num,
+                self.fps_den,
+                self.frames,
+                media_start,
+                &self.packets,
+                audio,
+            )
+        }
+    }
+
+    /// Encoded packets and codec config for one independent H.264 GOP.
+    pub struct EncodedGop {
+        pub avcc: Vec<u8>,
+        pub sps: Vec<u8>,
+        pub pps: Vec<u8>,
+        pub packets: Vec<(Vec<u8>, bool, i32)>,
+        pub frames: u64,
+        pub delay: u32,
+    }
+
+    /// Encodes one independent GOP of YUV 4:2:0 frames into H.264 High-profile access units.
+    pub fn encode_h264_gop(
+        w: u32,
+        h: u32,
+        fps: f64,
+        cfg: &VideoEncodeConfig,
+        threads: usize,
+        yuv_frames: &[Yuv420Planes],
+    ) -> Result<EncodedGop, String> {
+        let w_even = (w & !1).max(2);
+        let h_even = (h & !1).max(2);
+        let (fps_num, fps_den) = fps_rational(fps);
+        let mut hcfg = craft_video::h264::EncoderConfig::new(w_even, h_even, fps_num, fps_den);
+        hcfg.profile = craft_video::h264::Profile::High;
+        hcfg.format = craft_video::h264::PacketFormat::LengthPrefixed;
+        hcfg.aud = false;
+        hcfg.threads = threads.max(1);
+        hcfg.bframes = 0;
+        hcfg.keyint = cfg.keyint.unwrap_or(yuv_frames.len().max(1) as u32);
+        hcfg.preset = match cfg.preset {
+            EncodePreset::Speed => craft_video::h264::Preset::Speed,
+            EncodePreset::Balanced => craft_video::h264::Preset::Balanced,
+            EncodePreset::Quality => craft_video::h264::Preset::Quality,
+        };
+        hcfg.rate = if let Some(kbps) = cfg.bitrate_kbps {
+            let k = kbps.max(100);
+            craft_video::h264::RateControl::Vbr { target_kbps: k, max_kbps: k.saturating_mul(3) / 2 }
+        } else {
+            let crf = cfg.crf.unwrap_or(23.0).clamp(0.0, 51.0);
+            craft_video::h264::RateControl::Crf(crf)
+        };
+        hcfg.color = craft_video::h264::ColorConfig::default();
+        hcfg.writer = "HyperRattle".to_string();
+
+        let mut enc = craft_video::h264::Encoder::new(hcfg).map_err(|e| format!("H.264 GOP encoder init failed: {e}"))?;
+        let cw = (w_even as usize).div_ceil(2);
+        let mut packets = Vec::with_capacity(yuv_frames.len());
+        for (i, planes) in yuv_frames.iter().enumerate() {
+            let yuv = craft_video::h264::YuvFrame {
+                y: &planes.y,
+                u: &planes.u,
+                v: &planes.v,
+                y_stride: planes.width as usize,
+                uv_stride: (planes.width as usize).div_ceil(2).max(cw),
+            };
+            let pts = (i as i64).saturating_mul(i64::from(fps_den));
+            for p in enc.try_encode(&yuv, pts).map_err(|e| format!("H.264 GOP encode failed: {e}"))? {
+                packets.push((p.data, p.keyframe, (p.pts - p.dts) as i32));
+            }
+        }
+        for p in enc.flush() {
+            packets.push((p.data, p.keyframe, (p.pts - p.dts) as i32));
+        }
+        let avcc = enc.avcc();
+        let (sps, pps) = enc.sps_pps();
+        let delay = enc.delay() as u32;
+        Ok(EncodedGop { avcc, sps, pps, packets, frames: yuv_frames.len() as u64, delay })
+    }
+
+    /// Muxes ordered encoded H.264 GOPs + optional AAC audio into a faststart MP4.
+    pub fn mux_h264_gops(
+        w: u32,
+        h: u32,
+        fps: f64,
+        gops: &[EncodedGop],
+        audio: Option<&AudioClip>,
+    ) -> Result<Vec<u8>, String> {
+        let first = gops.first().ok_or_else(|| "No GOPs to mux".to_string())?;
+        let w_even = (w & !1).max(2);
+        let h_even = (h & !1).max(2);
+        let (fps_num, fps_den) = fps_rational(fps);
+        let avcc = AvcConfig::parse(&first.avcc)
+            .unwrap_or_else(|_| AvcConfig::new(vec![first.sps.clone()], vec![first.pps.clone()], 4));
+        let entry = SampleEntry::avc(avcc, w_even as u16, h_even as u16);
+        let mut all_packets = Vec::with_capacity(gops.iter().map(|g| g.packets.len()).sum());
+        let mut total_frames = 0u64;
+        for g in gops {
+            total_frames += g.frames;
+            for (data, key, cto) in &g.packets {
+                all_packets.push(EncPacket { data: data.clone(), key: *key, cto: *cto });
+            }
+        }
+        let media_start = (first.delay > 0).then_some(i64::from(fps_den));
+        mux_mp4_with_optional_aac(entry, fps_num, fps_den, total_frames, media_start, &all_packets, audio)
+    }
+
+    /// Encodes frames (+ optional PCM audio) to Apple ProRes 422 HQ / 4444 MOV via `craft_video::prores`.
+    pub fn encode_mov_prores_craft(
+        frames: &[ImageF32],
+        audio: Option<&AudioClip>,
+        fps: f64,
+        with_alpha: bool,
+    ) -> Result<Vec<u8>, String> {
+        use rayon::prelude::*;
+        let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
+        let w = first.width.max(2);
+        let h = first.height.max(2);
+        let (fps_num, fps_den) = fps_rational(fps);
+        let profile = if with_alpha {
+            craft_video::prores::Profile::P4444
+        } else {
+            craft_video::prores::Profile::Hq
+        };
+        let chroma = if with_alpha {
+            craft_video::prores::ChromaFormat::Yuv444
+        } else {
+            craft_video::prores::ChromaFormat::Yuv422
+        };
+
+        let encoded: Result<Vec<Vec<u8>>, String> = frames
+            .par_iter()
+            .map(|img| {
+                let mut cfg = craft_video::prores::EncoderConfig::new(profile, w, h);
+                cfg.encode_alpha = with_alpha;
+                cfg.color = craft_video::prores::ColorInfo { primaries: 1, transfer: 1, matrix: 1 };
+                let mut enc = craft_video::prores::Encoder::with_config(cfg);
+                let mut fr = craft_video::prores::Frame::new(w, h, chroma, 10, with_alpha)
+                    .map_err(|e| format!("ProRes frame alloc failed: {e}"))?;
+                let wu = w as usize;
+                let hu = h as usize;
+                let cw = if with_alpha { wu } else { wu.div_ceil(2) };
+                for row in 0..hu {
+                    let src = &img.data[row * wu * 4..(row + 1) * wu * 4];
+                    let yr = &mut fr.y[row * wu..(row + 1) * wu];
+                    let cbr = &mut fr.cb[row * cw..(row + 1) * cw];
+                    let crr = &mut fr.cr[row * cw..(row + 1) * cw];
+                    let mut us = vec![0.0_f32; wu];
+                    let mut vs = vec![0.0_f32; wu];
+                    for x in 0..wu {
+                        let r = src[x * 4].clamp(0.0, 1.0);
+                        let g = src[x * 4 + 1].clamp(0.0, 1.0);
+                        let b = src[x * 4 + 2].clamp(0.0, 1.0);
+                        let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                        yr[x] = (64.0 + 876.0 * l).round().clamp(4.0, 1019.0) as u16;
+                        us[x] = (b - l) / 1.8556;
+                        vs[x] = (r - l) / 1.5748;
+                    }
+                    for cx in 0..cw {
+                        let (u, v) = if with_alpha {
+                            (us[cx], vs[cx])
+                        } else {
+                            let a = cx * 2;
+                            let b2 = (cx * 2 + 1).min(wu - 1);
+                            ((us[a] + us[b2]) * 0.5, (vs[a] + vs[b2]) * 0.5)
+                        };
+                        cbr[cx] = (512.0 + 896.0 * u).round().clamp(4.0, 1019.0) as u16;
+                        crr[cx] = (512.0 + 896.0 * v).round().clamp(4.0, 1019.0) as u16;
+                    }
+                    if let Some(ref mut alpha) = fr.alpha {
+                        let ar = &mut alpha[row * wu..(row + 1) * wu];
+                        for x in 0..wu {
+                            ar[x] = (src[x * 4 + 3].clamp(0.0, 1.0) * 1023.0).round().clamp(0.0, 1023.0) as u16;
+                        }
+                    }
+                }
+                enc.encode(&fr).map_err(|e| format!("ProRes encode failed: {e}"))
+            })
+            .collect();
+        let encoded = encoded?;
+
+        let mut opts = WriterOptions::new(Brand::Mov);
+        opts.movie_timescale = fps_num.max(1000);
+        let mut mux = Mp4Writer::new(Cursor::new(Vec::<u8>::new()), opts)
+            .map_err(|e| format!("MOV mux init failed: {e}"))?;
+        let mut entry = SampleEntry::prores(FourCc(profile.fourcc()), w as u16, h as u16);
+        if let Some(v) = entry.video.as_mut() {
+            v.color = Some(ColorInfo::Nclc { primaries: 1, transfer: 1, matrix: 1 });
+        }
+        let vt = mux.add_track(TrackConfig::new(entry, fps_num))
+            .map_err(|e| format!("MOV add video track failed: {e}"))?;
+
+        let pcm_track = if let Some(clip) = audio.filter(|a| !a.samples.is_empty() && a.channels > 0 && a.sample_rate > 0) {
+            let sr = clip.sample_rate;
+            let ch = u32::from(clip.channels.max(1));
+            let pcm = craft_media::isobmff::PcmConfig {
+                bits: 16,
+                float: false,
+                big_endian: false,
+                signed: true,
+                channels: ch,
+                sample_rate: f64::from(sr),
+            };
+            let at = mux.add_track(TrackConfig::new(SampleEntry::pcm(pcm), sr))
+                .map_err(|e| format!("MOV add PCM track failed: {e}"))?;
+            let mut raw = Vec::with_capacity(clip.samples.len() * 2);
+            for &sample in &clip.samples {
+                let s16 = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+                raw.extend_from_slice(&s16.to_le_bytes());
+            }
+            let n_frames = (clip.samples.len() / ch as usize) as u32;
+            Some((at, raw, n_frames))
+        } else {
+            None
+        };
+
+        for data in &encoded {
+            mux.write_sample(vt, WriteSample { data, duration: fps_den, composition_offset: 0, is_sync: true })
+                .map_err(|e| format!("MOV write frame failed: {e}"))?;
+        }
+        if let Some((at, raw, n_frames)) = pcm_track {
+            mux.write_sample(at, WriteSample { data: &raw, duration: n_frames, composition_offset: 0, is_sync: true })
+                .map_err(|e| format!("MOV write PCM failed: {e}"))?;
+        }
+        let cur = mux.finish_faststart().map_err(|e| format!("MOV finalize failed: {e}"))?;
+        Ok(cur.into_inner())
+    }
+
+    pub fn encode_mp4_h264_craft(
+        frames: &[ImageF32],
+        audio: Option<&AudioClip>,
+        fps: f64,
+        cfg: &VideoEncodeConfig,
+    ) -> Result<Vec<u8>, String> {
+        use rayon::prelude::*;
+        let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
+        let mut stream = CraftH264Stream::new(first.width, first.height, fps, cfg)?;
+        let yuv_frames: Vec<Yuv420Planes> = frames
+            .par_iter()
+            .map(|f| f32_rgba_to_yuv420(&f.data, f.width as usize, f.height as usize))
+            .collect();
+        for (idx, planes) in yuv_frames.iter().enumerate() {
+            stream.encode_yuv420(planes, idx as u64)?;
+        }
+        stream.finish(audio)
+    }
+
+    pub fn encode_mp4_hevc_craft(
+        frames: &[ImageF32],
+        audio: Option<&AudioClip>,
+        fps: f64,
+        cfg: &VideoEncodeConfig,
+    ) -> Result<Vec<u8>, String> {
+        use rayon::prelude::*;
+        let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
+        let w = (first.width & !1).max(2);
+        let h = (first.height & !1).max(2);
+        let (fps_num, fps_den) = fps_rational(fps);
+        let mut hcfg = craft_video::hevc::EncoderConfig::new(w, h, fps_num, fps_den);
+        hcfg.profile = craft_video::hevc::Profile::Main;
+        hcfg.colour_primaries = 1;
+        hcfg.transfer_characteristics = 1;
+        hcfg.matrix_coeffs = 1;
+        hcfg.keyint = cfg.keyint.unwrap_or_else(|| ((fps_num as f64 / fps_den as f64) * 2.0).round().max(1.0) as u32);
+        hcfg.rate = if let Some(kbps) = cfg.bitrate_kbps {
+            craft_video::hevc::RateControl::Bitrate { kbps: kbps.max(100) }
+        } else {
+            let qp = cfg.crf.unwrap_or(26.0).round().clamp(4.0, 51.0) as u8;
+            craft_video::hevc::RateControl::ConstantQp(qp)
+        };
+        let mut enc = craft_video::hevc::Encoder::new(hcfg).map_err(|e| format!("HEVC encoder init failed: {e}"))?;
+        let planes_all: Vec<(Vec<u16>, Vec<u16>, Vec<u16>)> = frames
+            .par_iter()
+            .map(|f| f32_rgba_to_yuv420_u16(&f.data, w as usize, h as usize))
+            .collect();
+        let mut packets = Vec::with_capacity(frames.len());
+        let cw = (w as usize).div_ceil(2);
+        for (y, u, v) in &planes_all {
+            let fr = craft_video::hevc::Frame { y, u, v, y_stride: w as usize, uv_stride: cw };
+            let pk = enc.encode(&fr).map_err(|e| format!("HEVC encode failed: {e}"))?;
+            packets.push(EncPacket { data: pk.data, key: pk.keyframe, cto: 0 });
+        }
+        let hvcc = HevcConfig::parse(&enc.hvcc()).unwrap_or_default();
+        let entry = SampleEntry::hevc(hvcc, w as u16, h as u16);
+        mux_mp4_with_optional_aac(entry, fps_num, fps_den, frames.len() as u64, None, &packets, audio)
+    }
+
+    pub fn encode_mp4_av1_craft(
+        frames: &[ImageF32],
+        audio: Option<&AudioClip>,
+        fps: f64,
+        cfg: &VideoEncodeConfig,
+    ) -> Result<Vec<u8>, String> {
+        use rayon::prelude::*;
+        let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
+        let w = (first.width & !1).max(2);
+        let h = (first.height & !1).max(2);
+        let (fps_num, fps_den) = fps_rational(fps);
+        let mut acfg = craft_video::av1::EncoderConfig::new(w, h, fps_num, fps_den);
+        acfg.bit_depth = 8;
+        acfg.color_primaries = 1;
+        acfg.transfer_characteristics = 1;
+        acfg.matrix_coefficients = 1;
+        acfg.keyint = cfg.keyint.unwrap_or_else(|| ((fps_num as f64 / fps_den as f64) * 2.0).round().max(1.0) as u32);
+        acfg.rate = if let Some(kbps) = cfg.bitrate_kbps {
+            craft_video::av1::RateControl::Bitrate { kbps: kbps.max(100) }
+        } else {
+            // Map CRF ~23 to AV1 qindex ~115 (0..255)
+            let crf = cfg.crf.unwrap_or(23.0).clamp(0.0, 51.0);
+            let q = ((crf / 51.0) * 255.0).round().clamp(16.0, 240.0) as u8;
+            craft_video::av1::RateControl::ConstantQ(q)
+        };
+        let mut enc = craft_video::av1::Encoder::new(acfg).map_err(|e| format!("AV1 encoder init failed: {e}"))?;
+        let planes_all: Vec<(Vec<u16>, Vec<u16>, Vec<u16>)> = frames
+            .par_iter()
+            .map(|f| f32_rgba_to_yuv420_u16(&f.data, w as usize, h as usize))
+            .collect();
+        let mut packets = Vec::with_capacity(frames.len());
+        let cw = (w as usize).div_ceil(2);
+        for (y, u, v) in &planes_all {
+            let fr = craft_video::av1::Frame { y, u, v, y_stride: w as usize, uv_stride: cw };
+            let pk = enc.encode(&fr).map_err(|e| format!("AV1 encode failed: {e}"))?;
+            packets.push(EncPacket { data: pk.data, key: pk.keyframe, cto: 0 });
+        }
+        let av1c = Av1Config::parse(&enc.av1c()).unwrap_or_default();
+        let entry = SampleEntry::video(FourCc(*b"av01"), CodecConfig::Av1(av1c), w as u16, h as u16);
+        mux_mp4_with_optional_aac(entry, fps_num, fps_den, frames.len() as u64, None, &packets, audio)
+    }
+
+    /// Encodes real compressed VP9 frames using `craft_video::vp9::Encoder`.
+    pub fn encode_vp9_packets_craft(
+        frames: &[ImageF32],
+        fps: f64,
+        cfg: &VideoEncodeConfig,
+    ) -> Result<Vec<(Vec<u8>, bool)>, String> {
+        use rayon::prelude::*;
+        let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
+        let w = (first.width & !1).max(2);
+        let h = (first.height & !1).max(2);
+        let vcfg = craft_video::vp9::EncoderConfig {
+            width: w,
+            height: h,
+            frame_rate: fps.max(1.0),
+            keyframe_interval: cfg.keyint.unwrap_or_else(|| (fps * 2.0).round().max(1.0) as u32),
+            target_kbps: cfg.bitrate_kbps,
+            quality: if let Some(crf) = cfg.crf {
+                (100.0 - (crf.clamp(0.0, 51.0) / 51.0) * 75.0).round().clamp(20.0, 98.0) as u8
+            } else {
+                72
+            },
+            ..Default::default()
+        };
+        let mut enc = craft_video::vp9::Vp9Encoder::new(vcfg);
+        let yuv_frames: Vec<Yuv420Planes> = frames
+            .par_iter()
+            .map(|f| f32_rgba_to_yuv420(&f.data, w as usize, h as usize))
+            .collect();
+        let mut out = Vec::with_capacity(frames.len());
+        for (i, p) in yuv_frames.iter().enumerate() {
+            let ef = enc.encode_frame(&p.y, &p.u, &p.v, i == 0);
+            if ef.is_empty() {
+                return Err(format!("VP9 encoder produced empty frame at index {i}"));
+            }
+            out.push((ef.data, ef.key));
+        }
+        Ok(out)
+    }
+
+    fn copy_plane_tight(src: &[u8], stride: usize, w: usize, h: usize) -> Vec<u8> {
+        if stride == w && src.len() >= w * h {
+            return src[..w * h].to_vec();
+        }
+        let mut out = vec![0u8; w * h];
+        for row in 0..h {
+            let s0 = row * stride;
+            let s1 = (s0 + w).min(src.len());
+            if s0 < s1 {
+                let copy_len = s1 - s0;
+                out[row * w..row * w + copy_len].copy_from_slice(&src[s0..s1]);
+            }
+        }
+        out
+    }
+
+    /// Decodes an MP4/MOV file into compact YUV420 video frames + optional decoded AAC stereo audio.
+    pub fn decode_mp4_media(bytes: &[u8]) -> Result<(DecodedVideo, Option<AudioClip>), String> {
+        let file = craft_media::isobmff::open(bytes).map_err(|e| format!("MP4 demux failed: {e}"))?;
+        let vtrack = file
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Video && !t.samples.is_empty() && !t.entries.is_empty() && t.timescale > 0)
+            .ok_or_else(|| "MP4 has no readable video track".to_string())?;
+
+        let avc = vtrack
+            .entries
+            .iter()
+            .find_map(|e| match &e.codec {
+                CodecConfig::Avc(cfg) => Some(cfg),
+                _ => None,
+            })
+            .ok_or_else(|| "MP4 video track is not H.264/AVC".to_string())?;
+
+        let mut dec = craft_video::h264::decode::Decoder::new();
+        dec.configure_avcc(&avc.to_bytes())
+            .map_err(|e| format!("H.264 decoder avcC config failed: {e}"))?;
+
+        let ts = f64::from(vtrack.timescale.max(1));
+        let mut frames: Vec<Yuv420Frame> = Vec::with_capacity(vtrack.samples.len());
+        let mut push_pic = |pic: craft_video::h264::decode::Picture| {
+            let w = pic.width as usize;
+            let h = pic.height as usize;
+            let cw = pic.chroma_width as usize;
+            let ch = pic.chroma_height as usize;
+            let bt601 = matches!(pic.color.matrix, 5 | 6);
+            let pts_secs = (pic.pts as f64 / ts).max(0.0);
+            frames.push(Yuv420Frame {
+                width: pic.width,
+                height: pic.height,
+                y: copy_plane_tight(&pic.y, pic.y_stride, w, h),
+                u: copy_plane_tight(&pic.u, pic.uv_stride, cw, ch),
+                v: copy_plane_tight(&pic.v, pic.uv_stride, cw, ch),
+                pts_secs,
+                bt601,
+            });
+        };
+
+        for s in &vtrack.samples {
+            let start = usize::try_from(s.offset).map_err(|_| "MP4 sample offset overflow".to_string())?;
+            let end = start.saturating_add(s.size as usize);
+            let Some(pkt) = bytes.get(start..end) else {
+                continue;
+            };
+            let pts = s.pts.saturating_add(vtrack.edit_offset);
+            let pics = dec.decode(pkt, pts).map_err(|e| format!("H.264 decode failed: {e}"))?;
+            for p in pics {
+                push_pic(p);
+            }
+        }
+        for p in dec.flush() {
+            push_pic(p);
+        }
+        if frames.is_empty() {
+            return Err("H.264 decoder produced zero frames".to_string());
+        }
+        frames.sort_by(|a, b| a.pts_secs.total_cmp(&b.pts_secs));
+
+        let width = frames[0].width;
+        let height = frames[0].height;
+        let dur_from_track = vtrack.duration as f64 / ts;
+        let fps = if frames.len() > 1 && dur_from_track > 0.01 {
+            (frames.len() as f64 / dur_from_track).clamp(1.0, 240.0)
+        } else {
+            24.0
+        };
+        let duration = dur_from_track.max(frames.len() as f64 / fps);
+
+        let audio = decode_mp4_audio_from_file(&file, bytes).ok().flatten();
+        Ok((DecodedVideo { width, height, fps, duration, frames }, audio))
+    }
+
+    fn decode_mp4_audio_from_file(
+        file: &craft_media::isobmff::Mp4File,
+        bytes: &[u8],
+    ) -> Result<Option<AudioClip>, String> {
+        let Some(atrack) = file
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && !t.samples.is_empty() && !t.entries.is_empty() && t.timescale > 0)
+        else {
+            return Ok(None);
+        };
+        let Some(aac_cfg) = atrack.entries.iter().find_map(|e| match &e.codec {
+            CodecConfig::Aac(cfg) => Some(cfg),
+            _ => None,
+        }) else {
+            return Ok(None);
+        };
+        let mut adec = craft_audio::aac::Decoder::new(&aac_cfg.asc)
+            .map_err(|e| format!("AAC decoder init failed: {e}"))?;
+        let sr = adec.sample_rate().max(8000);
+        let mut interleaved: Vec<f32> = Vec::new();
+        for s in &atrack.samples {
+            let start = usize::try_from(s.offset).map_err(|_| "MP4 audio offset overflow".to_string())?;
+            let end = start.saturating_add(s.size as usize);
+            let Some(au) = bytes.get(start..end) else {
+                continue;
+            };
+            if let Ok(chans) = adec.decode(au) {
+                if chans.is_empty() {
+                    continue;
+                }
+                let n = chans[0].len();
+                let left = &chans[0];
+                let right = chans.get(1).unwrap_or(&chans[0]);
+                interleaved.reserve(n * 2);
+                for i in 0..n {
+                    interleaved.push(left[i]);
+                    interleaved.push(right[i]);
+                }
+            }
+        }
+        if interleaved.is_empty() {
+            return Ok(None);
+        }
+        // Apply edit-list priming skip when present.
+        if atrack.edit_offset < 0 {
+            let skip_frames = (-atrack.edit_offset) as usize;
+            let skip_samples = skip_frames.saturating_mul(2).min(interleaved.len());
+            interleaved.drain(0..skip_samples);
+        }
+        Ok(Some(AudioClip { sample_rate: sr, channels: 2, samples: interleaved }))
+    }
+
+    pub fn decode_mp4_audio_only(bytes: &[u8]) -> Result<AudioClip, String> {
+        let file = craft_media::isobmff::open(bytes).map_err(|e| format!("MP4 audio demux failed: {e}"))?;
+        decode_mp4_audio_from_file(&file, bytes)?
+            .ok_or_else(|| "MP4 contains no decodable AAC audio track".to_string())
+    }
+}
+
+#[cfg(feature = "craft-codecs")]
+pub use inner::{
+    CraftH264Stream, EncodedGop, encode_h264_gop, encode_mov_prores_craft, mux_h264_gops, decode_mp4_audio_only, decode_mp4_media, encode_mp4_av1_craft, encode_mp4_h264_craft,
+    encode_mp4_hevc_craft, encode_vp9_packets_craft,
+};
+
+/// Decodes an MP4/MOV video (+ optional AAC audio) using pure-Rust `craft-libs` when compiled with `craft-codecs`.
+pub fn decode_mp4_media_native(bytes: &[u8]) -> Result<(DecodedVideo, Option<AudioClip>), String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        decode_mp4_media(bytes)
+    }
+    #[cfg(not(feature = "craft-codecs"))]
+    {
+        let _ = bytes;
+        Err("video-codec-unavailable: built without craft-codecs feature".to_string())
+    }
+}
+
+/// Decodes an MP4/M4A AAC audio track using pure-Rust `craft-libs` when compiled with `craft-codecs`.
+pub fn decode_mp4_audio_native(bytes: &[u8]) -> Result<AudioClip, String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        decode_mp4_audio_only(bytes)
+    }
+    #[cfg(not(feature = "craft-codecs"))]
+    {
+        let _ = bytes;
+        Err("audio-codec-unavailable: built without craft-codecs feature".to_string())
+    }
+}
+
+/// Encodes HEVC MP4 with explicit rate control (`craft-codecs` when enabled).
+pub fn encode_mp4_hevc_with_config(
+    frames: &[ImageF32],
+    audio: Option<&AudioClip>,
+    fps: f64,
+    cfg: &VideoEncodeConfig,
+) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        encode_mp4_hevc_craft(frames, audio, fps, cfg)
+    }
+    #[cfg(not(feature = "craft-codecs"))]
+    {
+        let _ = cfg;
+        crate::export::video::encode_mp4_hevc(frames, audio, fps)
+    }
+}
+
+/// Encodes AV1 MP4 with explicit rate control (`craft-codecs` when enabled).
+pub fn encode_mp4_av1_with_config(
+    frames: &[ImageF32],
+    audio: Option<&AudioClip>,
+    fps: f64,
+    cfg: &VideoEncodeConfig,
+) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        encode_mp4_av1_craft(frames, audio, fps, cfg)
+    }
+    #[cfg(not(feature = "craft-codecs"))]
+    {
+        let _ = cfg;
+        crate::export::video::encode_mp4_av1(frames, audio, fps)
+    }
+}
