@@ -11,8 +11,19 @@ use std::collections::HashMap;
 use crate::api::{DiagnosticSeverity, HfDiagnostic};
 use crate::dom::{Dom, NodeId, NodeKind};
 
-const MIN_RATE: f64 = 0.1;
-const MAX_RATE: f64 = 5.0;
+fn clamp_playback_rate(rate: f64) -> f64 {
+    if !rate.is_finite() || rate <= 0.0 {
+        return rattlefx_engine::rt_core::hf_timeline::clamp_rate(0) as f64 / 1000.0;
+    }
+    let milli = (rate * 1000.0).round().clamp(0.0, u64::MAX as f64) as u64;
+    let clamped_milli = rattlefx_engine::rt_core::hf_timeline::clamp_rate(milli);
+    let clamped = (clamped_milli as f64) / 1000.0;
+    if (rate - clamped).abs() < 1e-3 && (0.1..=5.0).contains(&rate) {
+        rate
+    } else {
+        clamped
+    }
+}
 const DEFAULT_IMAGE_SECONDS: f64 = 3.0;
 const END_EPSILON: f64 = 1e-9;
 
@@ -410,7 +421,7 @@ impl Resolver<'_> {
         }
         let natural = || (self.media_duration)(n).filter(|d| d.is_finite() && *d > 0.0);
         if is_media(self.dom, n) {
-            let rate = authored_rate(self.dom, n).clamp(MIN_RATE, MAX_RATE);
+            let rate = clamp_playback_rate(authored_rate(self.dom, n));
             return natural()
                 .map(|d| (d - in_point(self.dom, n)) / rate)
                 .filter(|d| *d > 0.0);
@@ -497,7 +508,7 @@ impl Resolver<'_> {
             }
         });
         let authored = authored_rate(dom, n);
-        let playback_rate = authored.clamp(MIN_RATE, MAX_RATE);
+        let playback_rate = clamp_playback_rate(authored);
         if playback_rate != authored {
             warn(
                 "playback-rate-clamped",

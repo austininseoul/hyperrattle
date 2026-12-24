@@ -519,12 +519,13 @@ fn check_layout(cx: &Ctx, out: &mut Vec<HfDiagnostic>) {
     let Some(doc) = cx.doc else { return };
     let (w, h) = (f64::from(doc.width), f64::from(doc.height));
     let tokens = cx.base_dir.map(frame_md::load_tokens).unwrap_or_default();
-    let margin = |side: &str, size: f64| {
+    let safe = rattlefx_engine::rt_core::hf_layout::action_safe_box(u64::from(doc.width), u64::from(doc.height));
+    let margin = |side: &str, default_px: f64| {
         let token = doc.frame_tokens.get(side).or_else(|| tokens.get(side));
-        token.and_then(|v| number(v.trim().trim_end_matches("px"))).unwrap_or(size * 0.05)
+        token.and_then(|v| number(v.trim().trim_end_matches("px"))).unwrap_or(default_px)
     };
-    let (top, bottom) = (margin("safe-area-top", h), margin("safe-area-bottom", h));
-    let (left, right) = (margin("safe-area-left", w), margin("safe-area-right", w));
+    let (top, bottom) = (margin("safe-area-top", safe.y as f64), margin("safe-area-bottom", safe.y as f64));
+    let (left, right) = (margin("safe-area-left", safe.x as f64), margin("safe-area-right", safe.x as f64));
     let by_id: HashMap<&str, &HfElement> = doc.elements.iter().map(|e| (e.id.as_str(), e)).collect();
     for (index, e) in doc.elements.iter().enumerate() {
         if e.lines.iter().all(|l| l.text.trim().is_empty()) {

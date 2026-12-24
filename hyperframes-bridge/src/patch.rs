@@ -107,21 +107,47 @@ impl<'a> Splices<'a> {
         }
     }
 
-    /// Edits are applied in source order; one overlapping an earlier edit is dropped.
+    /// Edits are applied in source order via the AnTT-verified `rt_core::hf_html_patch` kernel;
+    /// overlapping or invalid spans are dropped deterministically.
     fn finish(mut self) -> String {
+        use rattlefx_engine::rt_core::hf_html_patch::{
+            Patch as RtPatch, apply_patches, patches_new_len, patches_valid, span_valid,
+        };
         self.edits.sort_by_key(|(s, _)| *s);
-        let mut out = String::with_capacity(self.html.len() + 128);
-        let mut at = 0;
+        let doc_bytes = self.html.as_bytes();
+        let doc_len = doc_bytes.len() as u64;
+        let mut rt_patches: Vec<RtPatch> = Vec::with_capacity(self.edits.len());
+        let mut repl_bytes: Vec<u8> = Vec::new();
+        let mut at: usize = 0;
         for ((a, b), text) in &self.edits {
-            if *a < at || b < a || self.html.get(*a..*b).is_none() {
+            if *a < at
+                || !span_valid(*a as u64, *b as u64, doc_len)
+                || self.html.get(*a..*b).is_none()
+            {
                 continue;
             }
-            out.push_str(self.src((at, *a)));
-            out.push_str(text);
+            rt_patches.push(RtPatch {
+                start: *a as u64,
+                end: *b as u64,
+                replacement_len: text.len() as u64,
+            });
+            repl_bytes.extend_from_slice(text.as_bytes());
             at = *b;
         }
-        out.push_str(self.src((at, self.html.len())));
-        out
+        if rt_patches.is_empty() {
+            return self.html.to_string();
+        }
+        if patches_valid(&rt_patches, doc_len)
+            && let Some(new_len) = patches_new_len(&rt_patches, doc_len)
+        {
+            let mut out_bytes = vec![0u8; new_len as usize];
+            if let Some(written) = apply_patches(doc_bytes, &rt_patches, &repl_bytes, &mut out_bytes)
+                && let Ok(text) = String::from_utf8(out_bytes[..written].to_vec())
+            {
+                return text;
+            }
+        }
+        self.html.to_string()
     }
 
     /// End of the last attribute (or tag name) and the separator used before it.
