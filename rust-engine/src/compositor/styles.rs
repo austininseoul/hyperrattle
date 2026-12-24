@@ -209,6 +209,49 @@ pub fn apply_layer_styles(
 
 /// Applies all enabled `LayerStyle`s to `layer_image` at `time`, scaling pixel distances/sizes
 /// by `scale` for native reduced-resolution preview evaluation.
+fn max_style_pad(styles: &[LayerStyle], time: f64, scale: f32) -> Option<usize> {
+    let mut pad: f32 = 0.0;
+    for s in styles {
+        if !s.enabled() {
+            continue;
+        }
+        match s {
+            LayerStyle::DropShadow { distance, size, spread, .. } => {
+                let d = distance.eval_at(time).as_f64().unwrap_or(10.0).abs() as f32 * scale;
+                let sz = size.eval_at(time).as_f64().unwrap_or(10.0).abs() as f32 * scale;
+                let sp = (spread.eval_at(time).as_f64().unwrap_or(0.0).clamp(0.0, 100.0) * 0.01) as f32;
+                pad = pad.max(d + sz * (2.5 + sp) + 8.0);
+            }
+            LayerStyle::OuterGlow { size, spread, .. } => {
+                let sz = size.eval_at(time).as_f64().unwrap_or(10.0).abs() as f32 * scale;
+                let sp = (spread.eval_at(time).as_f64().unwrap_or(0.0).clamp(0.0, 100.0) * 0.01) as f32;
+                pad = pad.max(sz * (2.5 + sp) + 8.0);
+            }
+            LayerStyle::Stroke { size, .. } => {
+                let sz = size.eval_at(time).as_f64().unwrap_or(3.0).abs() as f32 * scale;
+                pad = pad.max(sz + 6.0);
+            }
+            LayerStyle::BevelEmboss { size, soften, .. } => {
+                let sz = size.eval_at(time).as_f64().unwrap_or(5.0).abs() as f32 * scale;
+                let sf = soften.eval_at(time).as_f64().unwrap_or(0.0).abs() as f32 * scale;
+                pad = pad.max(sz * 2.0 + sf * 2.0 + 8.0);
+            }
+            LayerStyle::GradientOverlay { align_with_layer, .. } if !*align_with_layer => {
+                // Non-aligned gradient depends on full canvas coordinates.
+                return None;
+            }
+            LayerStyle::InnerShadow { .. }
+            | LayerStyle::InnerGlow { .. }
+            | LayerStyle::Satin { .. }
+            | LayerStyle::ColorOverlay { .. }
+            | LayerStyle::GradientOverlay { .. } => {
+                pad = pad.max(4.0);
+            }
+        }
+    }
+    Some(pad.ceil() as usize)
+}
+
 pub fn apply_layer_styles_scaled(
     layer_image: &ImageF32,
     styles: &[LayerStyle],
@@ -219,6 +262,68 @@ pub fn apply_layer_styles_scaled(
     if layer_image.is_empty() || !styles.iter().any(|s| s.enabled()) {
         return layer_image.clone();
     }
+    // Tight-ROI fast path: crop sparse layer canvases (e.g. a 440x260 card on a 1920x1080 frame)
+    // to their non-empty alpha bounds + conservative blur/offset pad before running Gaussian blurs.
+    let w = layer_image.width as usize;
+    let h = layer_image.height as usize;
+    if w * h >= 262_144
+        && let Some(pad) = max_style_pad(styles, time, scale)
+    {
+        let mut min_x = w;
+        let mut max_x = 0usize;
+        let mut min_y = h;
+        let mut max_y = 0usize;
+        for y in 0..h {
+            let row = &layer_image.data[y * w * 4..(y + 1) * w * 4];
+            let mut hit = false;
+            for x in 0..w {
+                if row[x * 4 + 3] > 1e-6 {
+                    if x < min_x { min_x = x; }
+                    if x > max_x { max_x = x; }
+                    hit = true;
+                }
+            }
+            if hit {
+                if y < min_y { min_y = y; }
+                if y > max_y { max_y = y; }
+            }
+        }
+        if min_x > max_x || min_y > max_y {
+            return ImageF32::new(layer_image.width, layer_image.height);
+        }
+        let rx0 = min_x.saturating_sub(pad);
+        let ry0 = min_y.saturating_sub(pad);
+        let rx1 = (max_x + 1 + pad).min(w);
+        let ry1 = (max_y + 1 + pad).min(h);
+        let rw = rx1 - rx0;
+        let rh = ry1 - ry0;
+        if rw * rh * 100 < w * h * 70 {
+            let mut roi = ImageF32::new(rw as u32, rh as u32);
+            for ly in 0..rh {
+                let src_off = ((ry0 + ly) * w + rx0) * 4;
+                let dst_off = ly * rw * 4;
+                roi.data[dst_off..dst_off + rw * 4].copy_from_slice(&layer_image.data[src_off..src_off + rw * 4]);
+            }
+            let styled_roi = apply_layer_styles_scaled_inner(&roi, styles, global_light, time, scale);
+            let mut out = ImageF32::new(layer_image.width, layer_image.height);
+            for ly in 0..rh {
+                let src_off = ly * rw * 4;
+                let dst_off = ((ry0 + ly) * w + rx0) * 4;
+                out.data[dst_off..dst_off + rw * 4].copy_from_slice(&styled_roi.data[src_off..src_off + rw * 4]);
+            }
+            return out;
+        }
+    }
+    apply_layer_styles_scaled_inner(layer_image, styles, global_light, time, scale)
+}
+
+fn apply_layer_styles_scaled_inner(
+    layer_image: &ImageF32,
+    styles: &[LayerStyle],
+    global_light: GlobalLight,
+    time: f64,
+    scale: f32,
+) -> ImageF32 {
 
     let w = layer_image.width;
     let h = layer_image.height;

@@ -18,7 +18,7 @@ use crate::effects::types::EffectContext;
 use crate::gpu::{RenderBackend, with_backend};
 use crate::model::kernels::{RenderQuality, with_quality};
 use crate::model::{
-    BlendMode, Comp, FootageKind, ImageF32, Layer, LayerKind, ShapeItem, ShapeTransform, Project, ProjectItem, PropValue,
+    BlendMode, Comp, FootageKind, ImageF32, Layer, LayerKind, LayerStyle, ShapeItem, ShapeTransform, Project, ProjectItem, PropValue,
     Property, RenderFrame, TrackMatteType, Transform,
 };
 use crate::puppet::deform_image_with_puppet;
@@ -103,6 +103,91 @@ fn is_transform_static(t: &Transform) -> bool {
         && is_prop_static(&t.y_rotation)
         && is_prop_static(&t.z_rotation)
         && is_prop_static(&t.opacity)
+}
+
+fn are_layer_styles_static(layer: &Layer) -> bool {
+    layer.layer_styles.iter().all(|s| {
+        if !s.enabled() {
+            return true;
+        }
+        match s {
+            LayerStyle::DropShadow { color, opacity, angle, distance, spread, size, noise, .. } => {
+                is_prop_static(color)
+                    && is_prop_static(opacity)
+                    && is_prop_static(angle)
+                    && is_prop_static(distance)
+                    && is_prop_static(spread)
+                    && is_prop_static(size)
+                    && is_prop_static(noise)
+            }
+            LayerStyle::InnerShadow { color, opacity, angle, distance, choke, size, noise, .. } => {
+                is_prop_static(color)
+                    && is_prop_static(opacity)
+                    && is_prop_static(angle)
+                    && is_prop_static(distance)
+                    && is_prop_static(choke)
+                    && is_prop_static(size)
+                    && is_prop_static(noise)
+            }
+            LayerStyle::OuterGlow { opacity, noise, color, spread, size, range, jitter, .. } => {
+                is_prop_static(opacity)
+                    && is_prop_static(noise)
+                    && is_prop_static(color)
+                    && is_prop_static(spread)
+                    && is_prop_static(size)
+                    && is_prop_static(range)
+                    && is_prop_static(jitter)
+            }
+            LayerStyle::InnerGlow { opacity, noise, color, choke, size, range, jitter, .. } => {
+                is_prop_static(opacity)
+                    && is_prop_static(noise)
+                    && is_prop_static(color)
+                    && is_prop_static(choke)
+                    && is_prop_static(size)
+                    && is_prop_static(range)
+                    && is_prop_static(jitter)
+            }
+            LayerStyle::BevelEmboss {
+                depth,
+                size,
+                soften,
+                angle,
+                altitude,
+                highlight_color,
+                highlight_opacity,
+                shadow_color,
+                shadow_opacity,
+                ..
+            } => {
+                is_prop_static(depth)
+                    && is_prop_static(size)
+                    && is_prop_static(soften)
+                    && is_prop_static(angle)
+                    && is_prop_static(altitude)
+                    && is_prop_static(highlight_color)
+                    && is_prop_static(highlight_opacity)
+                    && is_prop_static(shadow_color)
+                    && is_prop_static(shadow_opacity)
+            }
+            LayerStyle::Satin { color, opacity, angle, distance, size, .. } => {
+                is_prop_static(color)
+                    && is_prop_static(opacity)
+                    && is_prop_static(angle)
+                    && is_prop_static(distance)
+                    && is_prop_static(size)
+            }
+            LayerStyle::ColorOverlay { color, opacity, .. } => is_prop_static(color) && is_prop_static(opacity),
+            LayerStyle::GradientOverlay { opacity, angle, scale, offset, .. } => {
+                is_prop_static(opacity)
+                    && is_prop_static(angle)
+                    && is_prop_static(scale)
+                    && is_prop_static(offset)
+            }
+            LayerStyle::Stroke { color, size, opacity, .. } => {
+                is_prop_static(color) && is_prop_static(size) && is_prop_static(opacity)
+            }
+        }
+    })
 }
 
 fn are_masks_static(layer: &Layer) -> bool {
@@ -303,7 +388,7 @@ fn is_comp_fully_static(project: &Project, comp_id: u64, min_t: f64, max_t: f64,
             || l.adjustment_layer
             || l.kind == LayerKind::Adjustment
             || l.track_matte != TrackMatteType::None
-            || !l.layer_styles.is_empty()
+            || !are_layer_styles_static(l)
             || !is_transform_static(&l.transform)
             || !is_layer_source_static(project, l, min_t, max_t, depth + 1)
         {
