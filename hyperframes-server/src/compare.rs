@@ -11,19 +11,29 @@ const TOLERANCE: f64 = 1e-6;
 
 /// Compares `project` with `compiled`, which the bridge made from `doc`.
 ///
-/// Compiling assigns new ids, so ids only have to correspond one to one.
-pub fn is_saved(project: &Project, doc: &CompositionDocument, compiled: &Project) -> bool {
+/// Compiling assigns new ids, so ids only have to correspond one to one. Returns where the first
+/// difference is, such as `'main' / items / Comp / 'main' / layers / 'Title' / label`.
+pub fn first_unsaved(project: &Project, doc: &CompositionDocument, compiled: &Project) -> Option<String> {
     if project == compiled {
-        return true;
+        return None;
     }
-    let (Ok(a), Ok(b)) = (serde_json::to_value(project), serde_json::to_value(compiled)) else { return false };
-    Matcher { doc, forward: HashMap::new(), back: HashMap::new() }.same("", &a, &b)
+    let (Ok(a), Ok(b)) = (serde_json::to_value(project), serde_json::to_value(compiled)) else {
+        return Some("project".to_string());
+    };
+    let mut matcher = Matcher { doc, forward: HashMap::new(), back: HashMap::new(), trail: Vec::new() };
+    if matcher.same("", &a, &b) {
+        return None;
+    }
+    matcher.trail.reverse();
+    Some(matcher.trail.join(" / "))
 }
 
 struct Matcher<'a> {
     doc: &'a CompositionDocument,
     forward: HashMap<u64, u64>,
     back: HashMap<u64, u64>,
+    /// The way to the difference, from the inside out.
+    trail: Vec<String>,
 }
 
 impl Matcher<'_> {
@@ -34,8 +44,16 @@ impl Matcher<'_> {
             (Value::Object(a), Value::Object(b)) => {
                 // Uids of properties are numbered apart from those of layers, and nothing refers to them.
                 let is_layer = a.contains_key("parent_id");
-                a.len() == b.len()
-                    && a.iter().all(|(k, a)| b.get(k).is_some_and(|b| (k == "uid" && !is_layer) || self.same(k, a, b)))
+                let lost = a.iter().find(|(k, a)| {
+                    !b.get(*k).is_some_and(|b| (*k == "uid" && !is_layer) || self.same(k, a, b))
+                });
+                if let Some((k, _)) = lost {
+                    self.trail.push(k.clone());
+                    if let Some(name) = a.get("name").and_then(Value::as_str) {
+                        self.trail.push(format!("'{name}'"));
+                    }
+                }
+                lost.is_none() && a.len() == b.len()
             }
             (Value::Array(a), Value::Array(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(a, b)| self.same(key, a, b))
@@ -86,17 +104,17 @@ mod tests {
     fn only_ids_may_differ() -> Result<(), Box<dyn std::error::Error>> {
         let doc = parse_html("<div data-composition-id=\"main\"></div>", None)?;
         let one = project(1, "a")?;
-        assert!(is_saved(&one, &doc, &project(40, "a")?));
-        assert!(!is_saved(&one, &doc, &project(40, "b")?));
+        assert_eq!(first_unsaved(&one, &doc, &project(40, "a")?), None);
+        assert!(first_unsaved(&one, &doc, &project(40, "b")?).is_some());
 
         let mut labelled = one.clone();
         labelled.active_comp_mut().and_then(|c| c.layers.first_mut()).ok_or("no layer")?.label = 7;
-        assert!(!is_saved(&labelled, &doc, &one));
+        assert_eq!(first_unsaved(&labelled, &doc, &one).as_deref(), Some("'main' / items / Comp / 'main' / layers / 'a' / label"));
 
         let mut parented = one.clone();
         let layer = parented.active_comp_mut().and_then(|c| c.layers.first_mut()).ok_or("no layer")?;
         layer.parent_id = Some(layer.uid);
-        assert!(!is_saved(&parented, &doc, &one));
+        assert!(first_unsaved(&parented, &doc, &one).is_some());
         Ok(())
     }
 }

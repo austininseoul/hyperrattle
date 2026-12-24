@@ -17,7 +17,7 @@ use rattlefx_engine::session::StudioSession;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::compare::is_saved;
+use crate::compare::first_unsaved;
 use crate::css::css_urls;
 use crate::error::HfError;
 use crate::guard::{guard_outputs, html_path, lock_project, write_output};
@@ -375,11 +375,11 @@ impl ProjectStore {
             }
         };
         let html_changed = html != self.html;
-        if !is_saved(&self.session.project, &doc, &compiled) {
+        if let Some(place) = first_unsaved(&self.session.project, &doc, &compiled) {
             warnings.push(if html_changed {
-                format!("'{label}' changed the HTML, but the HTML does not hold everything in the compiled project; the rest is not saved")
+                format!("'{label}' changed the HTML, but the HTML does not hold all of the project; not saved, at least: {place}")
             } else {
-                format!("'{label}' changed the compiled project, but the HTML did not capture the change; it is not saved")
+                format!("'{label}' changed the compiled project, but the HTML did not capture the change; it is not saved ({place})")
             });
         }
         let old_html = std::mem::replace(&mut self.html, html);

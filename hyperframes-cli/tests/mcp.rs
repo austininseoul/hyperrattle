@@ -235,7 +235,8 @@ fn one_history_across_html_and_engine_edits() -> Test {
     let change: Value = serde_json::from_str(result["content"][1]["text"].as_str().ok_or("no change")?)?;
     assert_eq!(change["changed"], true);
     // Either the studio is unreachable or the bridge did not write the layer to HTML.
-    assert_eq!(change["warnings"].as_array().map(Vec::len), Some(1), "{change}");
+    let expected = if change["htmlChanged"] == true { "was not notified" } else { "not saved" };
+    assert!(change["warnings"].to_string().contains(expected), "{change}");
     assert_eq!(layers(&mut s)?, initial + 1);
     assert!(s.tool("doc_inspect", json!({}))?.to_string().contains("Hero"), "read-only tools see the edit");
 
