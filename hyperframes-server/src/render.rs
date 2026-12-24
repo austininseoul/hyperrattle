@@ -1,6 +1,8 @@
 //! Native render pipeline with a per-stage timing breakdown. No browser, no FFmpeg.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use hyperframes_bridge::{ExportFormat, HfElementKind, compile_to_rattlefx, parse_html, project_to_html};
@@ -10,15 +12,19 @@ use rattlefx_engine::export::{
     encode_mp4_h264, encode_mp4_hevc, encode_png, encode_webm, write_exr_image,
 };
 use rattlefx_engine::gpu::RenderBackend;
-use rattlefx_engine::lottie::export_comp_to_dotlottie;
+use rattlefx_engine::lottie::{export_comp_to_dotlottie, export_comp_to_lottie};
 use rattlefx_engine::model::{ImageF32, Project};
 use rattlefx_engine::session::{StudioSession, build_contact_sheet};
 use serde::Serialize;
 
 use crate::error::HfError;
+use crate::store::bridge_can_patch;
 
 /// Used when the system does not report its available memory.
 const DEFAULT_FRAME_BUDGET: u64 = 8 << 30;
+
+/// Callers that render frames without [`render_html`] must pass this on when the bridge is a stub.
+pub const NO_ELEMENTS: &str = "This build's HTML bridge does not read HTML elements; the output shows an empty composition";
 
 #[derive(Clone, Debug)]
 pub struct RenderRequest {
@@ -29,12 +35,16 @@ pub struct RenderRequest {
     pub start: Option<f64>,
     pub end: Option<f64>,
     pub fps: Option<f64>,
+    /// Lottie only: write plain JSON instead of a dotLottie archive.
+    pub lottie_json: bool,
+    /// Set to stop before the next frame with the code `cancelled`.
+    pub cancel: Option<Arc<AtomicBool>>,
     pub options: RenderOptions,
 }
 
 impl RenderRequest {
     pub fn new(format: ExportFormat) -> Self {
-        Self { format, time: None, start: None, end: None, fps: None, options: RenderOptions::default() }
+        Self { format, time: None, start: None, end: None, fps: None, lottie_json: false, cancel: None, options: RenderOptions::default() }
     }
 }
 
@@ -142,6 +152,11 @@ pub fn render_options(scale: f64, quality: &str, backend: &str) -> Result<Render
 
 pub fn render_html(html: &str, base_dir: Option<&Path>, req: &RenderRequest) -> Result<RenderOutput, HfError> {
     let started = Instant::now();
+    let unread = !bridge_can_patch();
+    if unread && matches!(req.format, ExportFormat::Lottie | ExportFormat::Ecproj) {
+        return Err(HfError::new("bridge-unavailable", "This build's HTML bridge does not read HTML elements")
+            .with_hint("Use a build with the full hyperframes-bridge, or an .ecproj input"));
+    }
     let doc = parse_html(html, base_dir)?;
     let parse_ms = ms_since(started);
     let compile_started = Instant::now();
@@ -151,6 +166,9 @@ pub fn render_html(html: &str, base_dir: Option<&Path>, req: &RenderRequest) -> 
     let mut out = render_project(&project, req)?;
     if req.format == ExportFormat::Html {
         out.bytes = html.as_bytes().to_vec();
+    }
+    if unread && req.format != ExportFormat::Html {
+        out.warnings.push(NO_ELEMENTS.to_string());
     }
     if is_video(req.format) && doc.elements.iter().any(|e| e.kind == HfElementKind::Audio) {
         out.warnings.push("Audio elements are not mixed into the export; the file has no sound".to_string());
@@ -181,6 +199,11 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
     match req.format {
         ExportFormat::Html => out.bytes = project_to_html(project, None)?.into_bytes(),
         ExportFormat::Ecproj => out.bytes = project.save_ecproj_str().map_err(encode_err)?.into_bytes(),
+        ExportFormat::Lottie if req.lottie_json => {
+            let report = export_comp_to_lottie(comp, Some(project));
+            out.bytes = report.json.into_bytes();
+            out.warnings = report.warnings;
+        }
         ExportFormat::Lottie => {
             let (bytes, warnings) = export_comp_to_dotlottie(comp, Some(project)).map_err(encode_err)?;
             out.bytes = bytes;
@@ -198,7 +221,7 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
             check_memory(times.len(), f64::from(comp_w) * scale, f64::from(comp_h) * scale)?;
 
             let render_started = Instant::now();
-            let images = render_times(project, comp_id, &times, &req.options)?;
+            let images = render_times(project, comp_id, &times, &req.options, req.cancel.as_deref())?;
             out.timings.render_ms = ms_since(render_started);
 
             let encode_started = Instant::now();
@@ -225,7 +248,7 @@ pub fn render_frames(project: &Project, times: &[f64], options: &RenderOptions) 
     }
     let scale = f64::from(options.resolution_scale);
     check_memory(times.len(), f64::from(comp.width) * scale, f64::from(comp.height) * scale)?;
-    render_times(project, comp.id, times, options)
+    render_times(project, comp.id, times, options, None)
 }
 
 /// Tiles frames into one PNG, each labelled with its time.
@@ -246,12 +269,16 @@ fn render_times(
     comp_id: u64,
     times: &[f64],
     options: &RenderOptions,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<ImageF32>, HfError> {
     let mut session = StudioSession::new();
     session.project = project.clone();
     times
         .iter()
         .map(|&t| {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return Err(HfError::new("cancelled", "The render was cancelled"));
+            }
             session.render_frame_at(comp_id, t, options).map(|f| f.color).map_err(|e| HfError::new("render-error", e))
         })
         .collect()

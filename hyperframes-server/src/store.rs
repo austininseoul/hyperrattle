@@ -3,9 +3,7 @@
 //! Every edit, whether an [`HtmlPatchOp`], an engine command or a whole new document, goes
 //! through [`ProjectStore`], which writes the HTML back to disk before it reports success.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs::{self, File};
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -19,6 +17,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::HfError;
+use crate::guard::{guard_outputs, html_path, lock_project, write_output};
 
 const HISTORY_LIMIT: usize = 100;
 
@@ -35,9 +34,6 @@ pub const PROJECT_REPLACING_COMMANDS: &[&str] = &[
     "file.openRecent",
     "file.revert",
 ];
-
-/// Parameter names under which engine commands and tools take a file to write.
-const OUTPUT_PARAMS: &[&str] = &["path", "output", "output_path", "outputPath"];
 
 /// Resolves a project argument to its HTML file: a directory means its `index.html`.
 pub fn resolve_html_path(path: &Path) -> Result<PathBuf, HfError> {
@@ -105,7 +101,7 @@ impl ProjectStore {
     /// Opens a project directory or HTML file. Reads and later write-backs obey `io`.
     pub fn open(path: &Path, io: IoPolicy) -> Result<Self, HfError> {
         let checked = io.check_read(path).map_err(denied)?;
-        let html_path = io.check_read(resolve_html_path(&checked)?).map_err(denied)?;
+        let html_path = io.check_read(html_path(&checked)?).map_err(denied)?;
         let html_path = fs::canonicalize(&html_path)
             .map_err(|e| HfError::new("not-found", format!("Cannot open {}: {e}", html_path.display())))?;
         let html = read_text(&io, &html_path)?;
@@ -220,30 +216,13 @@ impl ProjectStore {
         }
         self.guard_outputs(&params)?;
         let (result, change) = self.with_session(id, |s| s.dispatch(id, params))?;
-        let value = result.map_err(|e| HfError::new("command-failed", e))?;
+        let value = result.map_err(command_error)?;
         Ok((value, change))
     }
 
     /// Refuses parameters, at any depth, that would write other output over the project's HTML.
     pub fn guard_outputs(&self, params: &Value) -> Result<(), HfError> {
-        let Some(project) = &self.path else { return Ok(()) };
-        let nested: Vec<&Value> = match params {
-            Value::Object(map) => map.values().collect(),
-            Value::Array(items) => items.iter().collect(),
-            _ => return Ok(()),
-        };
-        for value in nested {
-            self.guard_outputs(value)?;
-        }
-        let hit = OUTPUT_PARAMS.iter().filter_map(|k| params.get(*k)?.as_str()).any(|p| {
-            // A denied path is reported by the write itself.
-            self.session.io.check_write(p).is_ok_and(|p| fs::canonicalize(&p).unwrap_or(p) == *project)
-        });
-        if hit {
-            return Err(HfError::new("output-is-project", format!("{} is the open HTML project", project.display()))
-                .with_hint("Edits are saved to it automatically; choose another path for other output"));
-        }
-        Ok(())
+        self.path.as_ref().map_or(Ok(()), |project| guard_outputs(&self.session.io, project, params))
     }
 
     /// Runs `f` against the compiled session and writes any project change back to the HTML.
@@ -410,33 +389,14 @@ impl ProjectStore {
     }
 
     fn write_disk(&self, html: &str) -> Result<(), HfError> {
-        let Some(path) = &self.path else { return Ok(()) };
-        let mode = fs::metadata(path).map(|m| m.permissions()).ok();
-        // An atomic write renames over the file, which would ignore its read-only bit.
-        if mode.as_ref().is_some_and(fs::Permissions::readonly) {
-            return Err(HfError::new("io-error", format!("{} is read-only", path.display())));
-        }
-        self.session.io.write_string(path, html).map_err(denied)?;
-        if let Some(mode) = mode {
-            // The document is saved; losing a mode bit is no reason to report a failed edit.
-            let _ = fs::set_permissions(path, mode);
+        if let Some(path) = &self.path {
+            write_output(&self.session.io, path, html.as_bytes())?;
         }
         Ok(())
     }
 
-    /// Serializes read-modify-write cycles between processes. The HTML file itself cannot carry
-    /// the lock, because an atomic write replaces its inode.
     fn lock(&self) -> Result<Option<File>, HfError> {
-        let Some(path) = &self.path else { return Ok(None) };
-        let mut hasher = DefaultHasher::new();
-        path.hash(&mut hasher);
-        let lock_path = std::env::temp_dir().join(format!("hyperframes-{:016x}.lock", hasher.finish()));
-        let io_err = |e: std::io::Error| {
-            HfError::new("lock-failed", format!("Cannot lock project via {}: {e}", lock_path.display()))
-        };
-        let file = File::options().create(true).append(true).open(&lock_path).map_err(io_err)?;
-        file.lock().map_err(io_err)?;
-        Ok(Some(file))
+        self.path.as_deref().map(lock_project).transpose()
     }
 }
 
@@ -486,6 +446,11 @@ fn css_urls(css: &str) -> impl Iterator<Item = &str> {
 
 fn read_text(io: &IoPolicy, path: &Path) -> Result<String, HfError> {
     io.read_to_string(path).map_err(denied)
+}
+
+/// Maps a failed engine command to an error; commands report denied paths as plain text too.
+pub fn command_error(message: String) -> HfError {
+    if message.starts_with("Access denied") { denied(message) } else { HfError::new("command-failed", message) }
 }
 
 /// Maps an [`IoPolicy`] message to an error code callers can branch on.

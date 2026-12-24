@@ -7,7 +7,7 @@ use hyperframes_bridge::{
 };
 use hyperframes_server::HfError;
 use hyperframes_server::render::{
-    RenderRequest, contact_sheet, extension, format_name, is_still, is_video, render_frames, render_html, render_options, render_project,
+    NO_ELEMENTS, RenderRequest, contact_sheet, extension, format_name, is_still, is_video, render_frames, render_html, render_options, render_project,
     spread_times,
 };
 use hyperframes_server::store::{bridge_can_patch, resolve_html_path};
@@ -23,7 +23,6 @@ use crate::output::{CmdResult, Report, usage_error};
 
 const DEFAULT_SNAPSHOT_COUNT: usize = 5;
 const CONTACT_SHEET_MAX_SIDE: u32 = 2400;
-const NO_ELEMENTS: &str = "This build's HTML bridge does not read HTML elements; the output shows an empty composition";
 
 enum Source {
     Html(String),
@@ -99,8 +98,9 @@ pub fn render(a: &RenderArgs) -> CmdResult {
     }
     let output = output.unwrap_or_else(|| input.project_dir().join(format!("{}.{}", input.name(), extension(format))));
     check_target(&input, &output)?;
+    req.lottie_json = ext_of(&output) == "json";
 
-    let mut out = match &input.source {
+    let out = match &input.source {
         Source::Html(html) => render_html(html, Some(&input.dir), &req)?,
         Source::Ecproj(project) => {
             let mut out = render_project(project, &req)?;
@@ -109,13 +109,6 @@ pub fn render(a: &RenderArgs) -> CmdResult {
             out
         }
     };
-    if format == ExportFormat::Lottie && ext_of(&output) == "json" {
-        let project = input.project()?;
-        out.bytes = export_comp_to_lottie(project.active_comp().ok_or_else(no_comp)?, Some(&project)).json.into_bytes();
-    }
-    if input.is_unread_html() {
-        out.warnings.push(NO_ELEMENTS.to_string());
-    }
     write_file(&output, &out.bytes)?;
 
     let t = &out.timings;

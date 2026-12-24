@@ -4,6 +4,7 @@
 
 pub mod client;
 pub mod error;
+pub mod guard;
 pub mod http;
 pub mod inspect;
 pub mod lint;

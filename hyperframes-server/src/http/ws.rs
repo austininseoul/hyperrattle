@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::timeout;
 
-use super::api::{FrameSpec, parse_ops, render_frame, run_command};
+use super::api::{FrameSpec, render_frame, run_command};
+use crate::guard::parse_ops;
 use super::{ApiError, App, GRACE, MAX_BODY, stopped};
 use crate::error::HfError;
 use crate::store::{Change, ProjectStore, resolve_html_path};

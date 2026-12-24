@@ -1,6 +1,6 @@
 //! `/api/*` handlers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Json;
@@ -9,13 +9,14 @@ use axum::extract::rejection::{BytesRejection, QueryRejection};
 use axum::extract::{FromRequest, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hyperframes_bridge::{ExportFormat, HtmlPatchOp};
+use hyperframes_bridge::ExportFormat;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{ApiError, App};
 use crate::error::HfError;
+use crate::guard::parse_ops;
 use crate::render::{RenderOutput, RenderRequest, extension, format_name, mime, render_html, render_options, render_project};
 use crate::store::{Change, ProjectStore, denied};
 use crate::{inspect, lint as linter};
@@ -114,18 +115,6 @@ pub async fn set_html(State(app): AppState, JsonBody(body): JsonBody<HtmlBody>) 
 pub async fn patch(State(app): AppState, JsonBody(body): JsonBody<Value>) -> Reply {
     let ops = parse_ops(body)?;
     edit(&app, move |s| s.patch(&ops)).await
-}
-
-/// Accepts `{"ops": ...}`, an array of operations or one operation.
-pub fn parse_ops(mut value: Value) -> Result<Vec<HtmlPatchOp>, HfError> {
-    if let Some(ops) = value.get_mut("ops") {
-        value = ops.take();
-    }
-    let ops = if value.is_array() { value } else { Value::Array(vec![value]) };
-    serde_json::from_value(ops).map_err(|e| {
-        HfError::new("invalid-patch", format!("Invalid patch operation: {e}"))
-            .with_hint(r#"Send {"ops":[{"op":"set_text","element_id":"title","text":"Hi"}]}"#)
-    })
 }
 
 #[derive(Deserialize)]
@@ -276,6 +265,8 @@ pub async fn export(State(app): AppState, JsonBody(body): JsonBody<ExportBody>) 
         start: body.start,
         end: body.end,
         fps: body.fps,
+        lottie_json: body.output.as_deref().and_then(Path::extension).is_some_and(|e| e.eq_ignore_ascii_case("json")),
+        cancel: None,
         options: render_options(body.scale, &body.quality, &body.backend)?,
     };
     let (out, output) = app.run(move |a| render_export(a, &request, body.output)).await?;
