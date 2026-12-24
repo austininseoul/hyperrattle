@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = [
+    "rust-engine",
+    "hyperframes-bridge",
+    "hyperframes-cli",
+    "hyperframes-server",
+]
+exclude = [
+    "hyperframes-wasm",
+    "rune-app",
+    "tools/ui-harness",
+]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
