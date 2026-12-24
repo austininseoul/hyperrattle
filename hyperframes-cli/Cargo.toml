@@ -1,6 +1,7 @@
 [package]
 name = "hyperframes-cli"
 version = "0.1.0"
+publish = false
 edition = "2024"
 description = "HyperRattle unified HyperFrames-compatible CLI and MCP server"
 license = "Apache-2.0"

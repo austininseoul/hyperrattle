@@ -1,6 +1,7 @@
 [package]
 name = "rattlefx-app"
 version = "0.1.0"
+publish = false
 edition = "2024"
 description = "RattleFX: motion graphics and visual effects desktop & web studio, built with the Rune framework"
 license = "Apache-2.0"
