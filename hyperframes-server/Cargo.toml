@@ -1,6 +1,7 @@
 [package]
 name = "hyperframes-server"
 version = "0.1.0"
+publish = false
 edition = "2024"
 description = "HyperRattle live studio HTTP + WebSocket daemon"
 license = "Apache-2.0"

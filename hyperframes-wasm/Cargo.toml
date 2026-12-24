@@ -1,6 +1,7 @@
 [package]
 name = "hyperframes-wasm"
 version = "0.1.0"
+publish = false
 edition = "2024"
 description = "HyperRattle WebAssembly engine bindings for Web Studio and <hyperframes-player>"
 license = "Apache-2.0"

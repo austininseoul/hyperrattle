@@ -1,6 +1,7 @@
 [package]
 name = "rattlefx-engine"
 version = "0.1.0"
+publish = false
 edition = "2024"
 description = "RattleFX motion graphics and VFX compositing engine: 1:1 transpiled Anthropic Rattle core + 308 32-bit float effects + 3D ray-traced shadows + JS expressions + pure-Rust video/EXR/Lottie export + CLI & stdio MCP server"
 license = "Apache-2.0"
