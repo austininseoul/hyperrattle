@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<title>Orbit</title>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lottie-web@5.12.2/build/player/lottie.min.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:1920px; height:1080px; overflow:hidden; background:#070912; }
+  #root { position:relative; width:1920px; height:1080px; overflow:hidden; font-family:Inter, sans-serif; color:#F5F7FF; }
+  #stage { position:absolute; left:0; top:0; width:1920px; height:1080px; z-index:0; }
+  /* The matte sits under the opaque background so browsers without track mattes never show it. */
+  #wipe { position:absolute; left:96px; top:330px; width:920px; height:360px; background:#fff; z-index:-1; transform-origin:0% 50%; }
+  #bg { position:absolute; left:0; top:0; width:1920px; height:1080px; background:radial-gradient(circle at 75% 50%, #172048 0%, #070912 60%); z-index:0; }
+  #orbit { position:absolute; left:1024px; top:140px; width:800px; height:800px; z-index:1; }
+  #eyebrow { position:absolute; left:100px; top:270px; font:600 24px "JetBrains Mono", monospace; letter-spacing:5px; color:#FF8447; z-index:2; }
+  #headline { position:absolute; left:96px; top:330px; width:920px; height:360px; font-size:160px; line-height:172px; font-weight:800; letter-spacing:-6px; z-index:2; }
+  #headline div { white-space:nowrap; }
+  #accent { color:#FB4BA3; }
+  #rule { position:absolute; left:100px; top:714px; width:180px; height:6px; border-radius:3px; background:#335CFF; transform-origin:0% 50%; z-index:2; }
+  #caption { position:absolute; left:100px; top:754px; width:820px; font-size:30px; line-height:44px; color:#A7B0C8; z-index:2; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="lottie-hybrid" data-width="1920" data-height="1080" data-start="0" data-duration="6" data-fps="30">
+  <div id="stage" class="clip" data-start="0" data-duration="6" data-track-index="0"
+       data-fx="color-grading(temperature=-8,contrast=14,vibrance=22,saturation=106,vignette_amount=-1.2)">
+    <div id="wipe"></div>
+    <div id="bg"></div>
+    <div id="orbit" data-lottie-src="assets/orbit.json" data-fx="glow(glow_threshold=45,glow_radius=48,glow_intensity=1.4)"></div>
+    <div id="eyebrow">ONE ENGINE · EVERY LAYER</div>
+    <div id="headline" data-track-matte="alpha:#wipe">
+      <div>Motion,</div>
+      <div id="accent">in orbit.</div>
+    </div>
+    <div id="rule"></div>
+    <p id="caption">Vector animation, HDR bloom and film grading, composed natively.</p>
+  </div>
+</div>
+<script>
+(function () {
+  if (typeof lottie !== "undefined") {
+    var player = lottie.loadAnimation({
+      container: document.getElementById("orbit"),
+      renderer: "svg",
+      loop: false,
+      autoplay: false,
+      path: "assets/orbit.json"
+    });
+    window.__hfLottie = window.__hfLottie || [];
+    window.__hfLottie.push(player);
+  }
+  var tl = gsap.timeline({ paused: true });
+  tl.fromTo("#eyebrow", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.6, ease: "power3.out" }, 0.3);
+  tl.fromTo("#wipe", { scaleX: 0 }, { scaleX: 1, duration: 1.3, ease: "expo.inOut" }, 0.5);
+  tl.fromTo("#headline", { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 1.1, ease: "power3.out" }, 0.6);
+  tl.fromTo("#rule", { scaleX: 0 }, { scaleX: 1, duration: 0.6, ease: "expo.out" }, 1.5);
+  tl.fromTo("#caption", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.7, ease: "power2.out" }, 1.6);
+  tl.to({}, { duration: 0 }, 6);
+  window.__timelines = window.__timelines || {};
+  window.__timelines["lottie-hybrid"] = tl;
+})();
+</script>
+</body>
+</html>
