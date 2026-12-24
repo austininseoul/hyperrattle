@@ -177,7 +177,7 @@ fn fill_yuv420(planes: &mut [Plane<u8>; 3], rgba: &[u8], row_pixels: usize) {
     let stride = luma.cfg.stride;
     let rows = luma.data_origin_mut().chunks_mut(stride).zip(rgba.chunks_exact(row_pixels * 4));
     for (out, row) in rows.take(height) {
-        for (y, px) in out[..width].iter_mut().zip(row.chunks_exact(4)) {
+        for (y, px) in out[..width].iter_mut().zip(row.as_chunks::<4>().0) {
             let (r, g, b) = (i32::from(px[0]), i32::from(px[1]), i32::from(px[2]));
             *y = ((11_966 * r + 40_254 * g + 4_064 * b + (16 << 16) + 32_768) >> 16) as u8;
         }
@@ -188,7 +188,7 @@ fn fill_yuv420(planes: &mut [Plane<u8>; 3], rgba: &[u8], row_pixels: usize) {
     for ((cb_row, cr_row), pair) in chroma.zip(rgba.chunks_exact(row_pixels * 8)).take(height / 2) {
         let (top, bottom) = pair.split_at(row_pixels * 4);
         let out = cb_row[..width / 2].iter_mut().zip(&mut cr_row[..width / 2]);
-        for ((cb, cr), (a, b)) in out.zip(top.chunks_exact(8).zip(bottom.chunks_exact(8))) {
+        for ((cb, cr), (a, b)) in out.zip(top.as_chunks::<8>().0.iter().zip(bottom.as_chunks::<8>().0)) {
             let sum = |c: usize| i32::from(a[c]) + i32::from(a[c + 4]) + i32::from(b[c]) + i32::from(b[c + 4]);
             let (r, g, b) = (sum(0), sum(1), sum(2));
             // Each row of coefficients sums to zero, so greys stay exactly neutral.
@@ -206,7 +206,7 @@ mod tests {
         let mut enc = Av1Encoder::new(66, 34, 5000, 1000).unwrap();
         for i in 0..frames {
             let mut rgba = vec![255; 67 * 35 * 4];
-            for (p, px) in rgba.chunks_exact_mut(4).enumerate() {
+            for (p, px) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 px[0] = (p as u32 + i * 9) as u8;
             }
             enc.push(&rgba, 67).unwrap();

@@ -838,8 +838,10 @@ impl H264Encoder {
             let cb_line = &mut cb_plane.data[at..at + chroma_stride];
             let cr_line = &mut cr_plane.data[at..at + chroma_stride];
             for (cx, (((up, low), cb), cr)) in upper[..self.width]
-                .chunks_exact_mut(2)
-                .zip(lower[..self.width].chunks_exact_mut(2))
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(lower[..self.width].as_chunks_mut::<2>().0.iter_mut())
                 .zip(cb_line)
                 .zip(cr_line)
                 .enumerate()

@@ -42,8 +42,8 @@ fn tokenize(src: &str) -> Vec<(Tok, Span)> {
             i = start + rest.find('\n').unwrap_or(rest.len());
             continue;
         }
-        if rest.starts_with("/*") {
-            i = rest[2..].find("*/").map_or(src.len(), |e| start + e + 4);
+        if let Some(after) = rest.strip_prefix("/*") {
+            i = after.find("*/").map_or(src.len(), |e| start + e + 4);
             continue;
         }
         let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';

@@ -464,7 +464,7 @@ pub(crate) mod tests {
     }
 
     fn u32s(data: &[u8]) -> Vec<u32> {
-        data.chunks_exact(4).map(|c| u32::from_be_bytes(c.try_into().unwrap())).collect()
+        data.as_chunks::<4>().0.iter().map(|&c| u32::from_be_bytes(c)).collect()
     }
 
     fn track() -> TrackInfo {

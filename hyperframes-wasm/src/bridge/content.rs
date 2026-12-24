@@ -319,7 +319,7 @@ impl Cx<'_> {
             let path = self.outline([pad; 2], 0.0);
             let white = fill(&mut || self.project.alloc_uid(), &Paint::Solid([1.0; 4]), 1.0, FillRule::NonZero, [0.0; 2]);
             let mask = render_shape_layer(&[path, white], image.width, image.height, 0.0, [0.0; 2]);
-            for (p, m) in image.data.chunks_exact_mut(4).zip(mask.data.chunks_exact(4)) {
+            for (p, m) in image.data.as_chunks_mut::<4>().0.iter_mut().zip(mask.data.as_chunks::<4>().0) {
                 p[3] *= m[3];
             }
         }

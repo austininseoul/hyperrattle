@@ -39,7 +39,7 @@ enum Still {
 }
 
 enum Sink {
-    H264 { encoder: H264Encoder, track: TrackInfo, samples: Vec<Sample> },
+    H264 { encoder: Box<H264Encoder>, track: TrackInfo, samples: Vec<Sample> },
     Av1 { encoder: Box<Av1Encoder>, track: TrackInfo, webm: bool },
     Gif(Box<GifEncoder<Vec<u8>>>),
     Still { kind: Still, bytes: Vec<u8> },
@@ -110,7 +110,7 @@ impl Exporter {
                 TrackInfo { width: width as u16, height: height as u16, rate_num: rate.0, rate_den: rate.1 };
             if matches!(format.as_str(), "mp4" | "h264") {
                 let encoder =
-                    H264Encoder::new(width, height, f64::from(rate.0) / f64::from(rate.1), H264_QP);
+                    Box::new(H264Encoder::new(width, height, f64::from(rate.0) / f64::from(rate.1), H264_QP));
                 Sink::H264 { encoder, track, samples: Vec::new() }
             } else {
                 let encoder = Box::new(Av1Encoder::new(width, height, rate.0, rate.1)?);
@@ -157,7 +157,7 @@ impl Exporter {
                     Still::Png => encode_png(&image),
                     Still::Jpeg => {
                         // JPEG has no alpha: show what a viewer shows over black.
-                        for px in image.data.chunks_exact_mut(4) {
+                        for px in image.data.as_chunks_mut::<4>().0 {
                             let a = px[3].clamp(0.0, 1.0);
                             px[..3].iter_mut().for_each(|c| *c = c.clamp(0.0, 1.0) * a);
                         }
@@ -170,7 +170,7 @@ impl Exporter {
             Sink::Gif(encoder) => {
                 let mut rgba = image.to_rgba8();
                 drop(image);
-                for px in rgba.chunks_exact_mut(4) {
+                for px in rgba.as_chunks_mut::<4>().0 {
                     // GIF transparency is one bit.
                     if px[3] < 128 {
                         px.fill(0);
@@ -259,7 +259,7 @@ fn frame_rate(fps: f64) -> (u32, u32) {
 /// The 8-bit values `encode_png` writes, composited over black because video has no alpha.
 fn opaque_rgba(image: ImageF32) -> Vec<u8> {
     let mut rgba = image.to_rgba8();
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = u32::from(px[3]);
         if a != 255 {
             px[..3].iter_mut().for_each(|c| *c = ((u32::from(*c) * a + 127) / 255) as u8);

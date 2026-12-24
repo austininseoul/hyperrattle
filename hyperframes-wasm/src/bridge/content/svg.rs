@@ -316,7 +316,7 @@ impl Walk<'_, '_> {
             }
             "polyline" | "polygon" => {
                 let v = numbers(css.get("points").map_or("", String::as_str));
-                let vertices = v.chunks_exact(2).map(|p| BezierVertex::corner(p[0], p[1])).collect();
+                let vertices = v.as_chunks::<2>().0.iter().map(|p| BezierVertex::corner(p[0], p[1])).collect();
                 vec![BezierPath { vertices, closed: tag == "polygon" }]
             }
             "svg" | "g" | "a" => {
