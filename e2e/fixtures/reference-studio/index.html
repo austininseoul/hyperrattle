@@ -1,0 +1,62 @@
+<!doctype html>
+<!--
+  E2E reference double - not HyperRattle.
+  A small canvas-2D page that satisfies e2e/lib/contract.mjs so that e2e/selftest.mjs can prove the
+  E2E suite passes on a correct studio and fails on a broken one. It says nothing about the product.
+-->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>E2E reference double - not HyperRattle</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="studio.css">
+<script type="module" src="studio.js"></script>
+</head>
+<body>
+<div class="banner">E2E reference double - not HyperRattle</div>
+<header>
+  <select data-testid="demo-select" aria-label="Demo composition"></select>
+  <span data-testid="engine-status" data-engine-status="loading">loading</span>
+  <span class="spacer"></span>
+  <button data-testid="html-drawer-toggle" aria-expanded="false">HTML</button>
+  <button data-testid="graph-editor-toggle" aria-expanded="false">Graph</button>
+  <button data-testid="theme-toggle">Light theme</button>
+  <div class="export">
+    <button data-testid="export-menu" aria-haspopup="menu" aria-expanded="false">Export</button>
+    <div role="menu" hidden>
+      <button role="menuitem" data-testid="export-png">PNG frame</button>
+      <button role="menuitem" data-testid="export-mp4">MP4 video</button>
+    </div>
+  </div>
+</header>
+<section class="work">
+  <ul class="layers" aria-label="Layers"></ul>
+  <main id="viewport"><canvas data-testid="viewport-canvas"></canvas></main>
+  <aside>
+    <div role="tablist">
+      <button role="tab" data-testid="inspector-tab" aria-selected="true">Inspector</button>
+      <button role="tab" data-testid="effects-tab" aria-selected="false">Effects</button>
+    </div>
+    <div data-panel="inspector">
+      <p class="selected"></p>
+      <label>X <input type="number" data-testid="inspector-x" aria-label="X"></label>
+    </div>
+    <div data-panel="effects" hidden>
+      <input type="search" data-testid="effects-search" placeholder="Search effects">
+      <div class="effects"></div>
+    </div>
+  </aside>
+</section>
+<div class="timeline">
+  <button data-testid="play-toggle">Play</button>
+  <input type="range" data-testid="timeline-scrubber" aria-label="Time" min="0" max="3" step="0.01" value="0">
+  <output data-testid="timecode">00:00:00:00</output>
+</div>
+<div data-testid="html-drawer" class="drawer" hidden>
+  <textarea data-testid="html-source" aria-label="HTML source" spellcheck="false" wrap="off"></textarea>
+</div>
+<div data-testid="graph-editor" class="drawer" hidden>
+  <svg data-testid="graph-canvas" viewBox="0 0 1000 120" preserveAspectRatio="none"></svg>
+</div>
+</body>
+</html>

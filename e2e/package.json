@@ -1,0 +1,13 @@
+{
+  "name": "hyperrattle-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs",
+    "selftest": "node selftest.mjs",
+    "proofs": "node capture-proofs.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

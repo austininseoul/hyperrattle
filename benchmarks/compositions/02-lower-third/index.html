@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Lower third</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-Medium.ttf") format("truetype");
+        font-weight: 500;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-SemiBold.ttf") format("truetype");
+        font-weight: 600;
+        font-style: normal;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #17324d;
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #17324d;
+        font-family: "Inter";
+      }
+      .clip {
+        position: absolute;
+        left: 0px;
+        top: 0px;
+        width: 1920px;
+        height: 1080px;
+      }
+      .layer {
+        position: absolute;
+        left: 0px;
+        top: 0px;
+        width: 1920px;
+        height: 1080px;
+      }
+      #hills-far {
+        left: -60px;
+        width: 2040px;
+      }
+      #place-name {
+        position: absolute;
+        left: 120px;
+        top: 56px;
+        width: 700px;
+        height: 56px;
+        font-size: 44px;
+        line-height: 56px;
+        font-weight: 600;
+        letter-spacing: -1px;
+        white-space: nowrap;
+        color: #ffffff;
+      }
+      .panel {
+        position: absolute;
+        left: 120px;
+        top: 800px;
+        width: 760px;
+        height: 170px;
+        background: #ffffff;
+      }
+      .icon {
+        position: absolute;
+        left: 120px;
+        top: 800px;
+        width: 170px;
+        height: 170px;
+      }
+      .name {
+        position: absolute;
+        left: 210px;
+        top: 26px;
+        width: 520px;
+        height: 68px;
+        font-size: 56px;
+        line-height: 68px;
+        font-weight: 600;
+        letter-spacing: -1.5px;
+        white-space: nowrap;
+        color: #10243a;
+      }
+      .role {
+        position: absolute;
+        left: 212px;
+        top: 98px;
+        width: 520px;
+        height: 44px;
+        font-size: 32px;
+        line-height: 44px;
+        font-weight: 500;
+        white-space: nowrap;
+        color: #42566b;
+      }
+      .rule {
+        position: absolute;
+        left: 120px;
+        top: 970px;
+        width: 760px;
+        height: 8px;
+        transform-origin: 0% 50%;
+      }
+      #speaker-rule {
+        background: #ff7a45;
+      }
+      #topic-rule {
+        background: #ffc83d;
+      }
+      #next-rule {
+        background: #35b8a6;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="lower-third"
+      data-start="0"
+      data-duration="4"
+      data-width="1920"
+      data-height="1080"
+      data-fps="30"
+    >
+      <div id="scene">
+        <svg id="sky" class="layer" width="1920" height="1080" viewBox="0 0 1920 1080">
+          <defs>
+            <linearGradient id="sky-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#1d3f63" />
+              <stop offset="0.45" stop-color="#d9796a" />
+              <stop offset="0.7" stop-color="#ffc58a" />
+            </linearGradient>
+          </defs>
+          <rect x="0" y="0" width="1920" height="1080" fill="url(#sky-fill)" />
+        </svg>
+        <svg id="sun" class="layer" width="1920" height="1080" viewBox="0 0 1920 1080">
+          <circle cx="620" cy="560" r="130" fill="#ffe9b8" />
+        </svg>
+        <svg id="hills-far" class="layer" data-layout-allow-overflow width="2040" height="1080" viewBox="0 0 2040 1080">
+          <path d="M0 640 L260 560 L520 650 L820 540 L1120 660 L1440 570 L1760 660 L2040 590 L2040 1080 L0 1080 Z" fill="#a85d68" />
+        </svg>
+        <svg id="sea" class="layer" width="1920" height="1080" viewBox="0 0 1920 1080">
+          <rect x="0" y="690" width="1920" height="390" fill="#2b5273" />
+          <rect x="500" y="722" width="240" height="6" fill="#ffd9a0" />
+          <rect x="540" y="748" width="160" height="6" fill="#ffd9a0" />
+          <rect x="575" y="774" width="90" height="6" fill="#ffd9a0" />
+        </svg>
+      </div>
+
+      <div id="lighthouse">
+        <svg id="beam" class="layer" width="1920" height="1080" viewBox="0 0 1920 1080">
+          <polygon points="1500,322 0,120 0,430" fill="#fff3cf" />
+        </svg>
+        <svg id="tower" class="layer" width="1920" height="1080" viewBox="0 0 1920 1080">
+          <path d="M1130 1080 L1230 860 L1370 780 L1640 760 L1920 700 L1920 1080 Z" fill="#17324d" />
+          <polygon points="1448,380 1552,380 1584,790 1416,790" fill="#f7f4ee" />
+          <polygon points="1440,480 1560,480 1567,570 1433,570" fill="#d9483b" />
+          <polygon points="1426,660 1574,660 1581,750 1419,750" fill="#d9483b" />
+          <rect x="1430" y="364" width="140" height="18" fill="#10243a" />
+          <rect x="1462" y="286" width="76" height="78" fill="#ffe08a" />
+          <polygon points="1450,286 1550,286 1500,232" fill="#10243a" />
+        </svg>
+      </div>
+
+      <div id="place-name">Harrow Point Light</div>
+
+      <div id="speaker" class="clip" data-start="0" data-duration="1.25" data-track-index="1">
+        <span id="speaker-panel" class="panel">
+          <span id="speaker-name" class="name">Mara Ellison</span>
+          <span id="speaker-role" class="role">Lighthouse keeper</span>
+        </span>
+        <span id="speaker-rule" class="rule"></span>
+      </div>
+
+      <div id="topic" class="clip" data-start="speaker + 0.05" data-duration="1.25" data-track-index="2">
+        <span id="topic-panel" class="panel">
+          <span id="topic-name" class="name">12 s rotation</span>
+          <span id="topic-role" class="role">Seen 19 miles</span>
+        </span>
+        <span id="topic-rule" class="rule"></span>
+      </div>
+
+      <div id="next" class="clip" data-start="topic" data-duration="1.25" data-track-index="3">
+        <span id="next-panel" class="panel">
+          <span id="next-name" class="name">Next: fog season</span>
+          <span id="next-role" class="role">Four grey months</span>
+        </span>
+        <span id="next-rule" class="rule"></span>
+      </div>
+
+      <svg id="speaker-icon" class="icon" width="170" height="170" viewBox="0 0 170 170">
+        <rect x="0" y="0" width="170" height="170" fill="#ff7a45" />
+        <circle cx="85" cy="62" r="26" fill="#10243a" />
+        <path d="M35 134 A50 38 0 0 1 135 134 Z" fill="#10243a" />
+      </svg>
+      <svg id="topic-icon" class="icon" width="170" height="170" viewBox="0 0 170 170">
+        <rect x="0" y="0" width="170" height="170" fill="#ffc83d" />
+        <circle cx="85" cy="85" r="44" fill="none" stroke="#10243a" stroke-width="10" />
+        <path d="M85 58 L85 85 L106 98" fill="none" stroke="#10243a" stroke-width="10" />
+      </svg>
+      <svg id="next-icon" class="icon" width="170" height="170" viewBox="0 0 170 170">
+        <rect x="0" y="0" width="170" height="170" fill="#35b8a6" />
+        <rect x="35" y="52" width="100" height="12" fill="#10243a" />
+        <rect x="50" y="79" width="85" height="12" fill="#10243a" />
+        <rect x="35" y="106" width="70" height="12" fill="#10243a" />
+      </svg>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#sun", { y: 0 }, { y: 110, duration: 4, ease: "none" }, 0);
+      tl.fromTo("#hills-far", { x: -30 }, { x: 30, duration: 4, ease: "none" }, 0);
+      tl.fromTo("#beam", { opacity: 0.1 }, { opacity: 0.45, duration: 2, ease: "power1.inOut" }, 0);
+      tl.to("#beam", { opacity: 0.1, duration: 2, ease: "power1.inOut" }, 2);
+
+      tl.fromTo("#speaker-panel", { x: -80, opacity: 0 }, { x: 0, opacity: 1, duration: 0.4, ease: "power3.out" }, 0.05);
+      tl.fromTo("#speaker-icon", { x: -80, opacity: 0 }, { x: 0, opacity: 1, duration: 0.4, ease: "power3.out" }, 0.05);
+      tl.to("#speaker-icon", { opacity: 0, duration: 0.1, ease: "power1.in" }, 1.15);
+      tl.fromTo("#speaker-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power2.inOut" }, 0.15);
+      tl.to("#speaker-panel", { opacity: 0, duration: 0.1, ease: "power1.in" }, 1.15);
+      tl.to("#speaker-rule", { opacity: 0, duration: 0.1, ease: "power1.in" }, 1.15);
+
+      tl.fromTo("#topic-panel", { x: -80, opacity: 0 }, { x: 0, opacity: 1, duration: 0.3, ease: "power3.out" }, 1.3);
+      tl.fromTo("#topic-icon", { x: -80, opacity: 0 }, { x: 0, opacity: 1, duration: 0.3, ease: "power3.out" }, 1.3);
+      tl.to("#topic-icon", { opacity: 0, duration: 0.1, ease: "power1.in" }, 2.45);
+      tl.fromTo("#topic-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power2.inOut" }, 1.35);
+      tl.to("#topic-panel", { opacity: 0, duration: 0.1, ease: "power1.in" }, 2.45);
+      tl.to("#topic-rule", { opacity: 0, duration: 0.1, ease: "power1.in" }, 2.45);
+
+      tl.fromTo("#next-panel", { x: -80, opacity: 0 }, { x: 0, opacity: 1, duration: 0.3, ease: "power3.out" }, 2.55);
+      tl.fromTo("#next-icon", { x: -80, opacity: 0 }, { x: 0, opacity: 1, duration: 0.3, ease: "power3.out" }, 2.55);
+      tl.to("#next-icon", { opacity: 0, duration: 0.1, ease: "power1.in" }, 3.7);
+      tl.fromTo("#next-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power2.inOut" }, 2.6);
+      tl.to("#next-panel", { opacity: 0, duration: 0.1, ease: "power1.in" }, 3.7);
+      tl.to("#next-rule", { opacity: 0, duration: 0.1, ease: "power1.in" }, 3.7);
+      window.__timelines["lower-third"] = tl;
+    </script>
+  </body>
+</html>

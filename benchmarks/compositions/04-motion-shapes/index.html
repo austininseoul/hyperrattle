@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Motion shapes</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #e9edf5;
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #e9edf5;
+      }
+      .clip {
+        position: absolute;
+        left: 0px;
+        top: 0px;
+        width: 1920px;
+        height: 1080px;
+      }
+      .shape {
+        position: absolute;
+        transform-origin: 50% 50%;
+      }
+      #orbit {
+        left: 320px;
+        top: -100px;
+        width: 1280px;
+        height: 1280px;
+      }
+      #ring {
+        left: 520px;
+        top: 100px;
+        width: 880px;
+        height: 880px;
+      }
+      #square {
+        left: 710px;
+        top: 290px;
+        width: 500px;
+        height: 500px;
+      }
+      #disc,
+      #half {
+        left: 740px;
+        top: 320px;
+        width: 440px;
+        height: 440px;
+      }
+      #triangle {
+        left: 840px;
+        top: 440px;
+        width: 240px;
+        height: 200px;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="motion-shapes"
+      data-start="0"
+      data-duration="3"
+      data-width="1920"
+      data-height="1080"
+      data-fps="30"
+    >
+      <div id="backdrop">
+        <svg id="orbit" class="shape" data-layout-allow-overflow width="1280" height="1280" viewBox="0 0 1280 1280">
+          <circle cx="640" cy="640" r="636" fill="none" stroke="#2447ff" stroke-width="4" />
+          <circle cx="640" cy="640" r="530" fill="none" stroke="#2447ff" stroke-width="4" />
+        </svg>
+      </div>
+
+      <svg id="corners" class="clip" data-start="1.7" data-duration="1.3" data-track-index="0" width="1920" height="1080" viewBox="0 0 1920 1080" data-layout-allow-overflow>
+        <path id="corner-1" d="M0 0 L320 0 A320 320 0 0 1 0 320 Z" fill="#12a57c" />
+        <path id="corner-2" d="M1920 0 L1920 320 A320 320 0 0 1 1600 0 Z" fill="#ffc52e" />
+        <path id="corner-3" d="M1920 1080 L1600 1080 A320 320 0 0 1 1920 760 Z" fill="#12a57c" />
+        <path id="corner-4" d="M0 1080 L0 760 A320 320 0 0 1 320 1080 Z" fill="#ff4b3a" />
+      </svg>
+
+      <div id="shapes">
+        <svg id="ring" class="shape" width="880" height="880" viewBox="0 0 880 880">
+          <circle cx="440" cy="440" r="400" fill="none" stroke="#15171f" stroke-width="80" />
+        </svg>
+        <svg id="square" class="shape" width="500" height="500" viewBox="0 0 500 500">
+          <rect x="0" y="0" width="500" height="500" fill="#2447ff" />
+        </svg>
+        <svg id="disc" class="shape" width="440" height="440" viewBox="0 0 440 440">
+          <circle cx="220" cy="220" r="220" fill="#ffc52e" />
+        </svg>
+        <svg id="half" class="shape" width="440" height="440" viewBox="0 0 440 440">
+          <path d="M0 220 L440 220 A220 220 0 0 1 0 220 Z" fill="#ff4b3a" />
+        </svg>
+        <svg id="triangle" class="shape" width="240" height="200" viewBox="0 0 240 200">
+          <polygon points="120,0 240,200 0,200" fill="#15171f" />
+        </svg>
+      </div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#orbit", { scale: 0.2, opacity: 0 }, { scale: 1, opacity: 0.35, duration: 2.6, ease: "power2.out" }, 0);
+
+      tl.fromTo("#disc", { x: -680, y: 0, scale: 0.2, opacity: 0.4 }, { scale: 0.5, opacity: 1, duration: 0.4, ease: "power3.out" }, 0);
+      tl.fromTo("#square", { x: -340, y: 0, scale: 0.2, rotation: -90, opacity: 0.4 }, { scale: 0.44, rotation: 0, opacity: 1, duration: 0.4, ease: "power3.out" }, 0.05);
+      tl.fromTo("#triangle", { x: 0, y: 0, scale: 0.2, rotation: 0, opacity: 0.4 }, { scale: 1, opacity: 1, duration: 0.4, ease: "power3.out" }, 0.1);
+      tl.fromTo("#half", { x: 340, y: -55, scale: 0.2, rotation: 0, opacity: 0.4 }, { scale: 0.5, opacity: 1, duration: 0.4, ease: "power3.out" }, 0.15);
+      tl.fromTo("#ring", { x: 680, y: 0, scale: 0.1, opacity: 0.4 }, { scale: 0.25, opacity: 1, duration: 0.4, ease: "power3.out" }, 0.2);
+
+      tl.to("#disc", { y: 220, scale: 0.7, opacity: 0.85, duration: 0.6, ease: "power2.inOut" }, 0.75);
+      tl.to("#square", { y: -200, scale: 0.6, rotation: 45, duration: 0.6, ease: "power2.inOut" }, 0.78);
+      tl.to("#triangle", { y: 180, scale: 1.4, rotation: 180, duration: 0.6, ease: "power2.inOut" }, 0.81);
+      tl.to("#half", { y: -200, scale: 0.8, rotation: 90, duration: 0.6, ease: "power2.inOut" }, 0.84);
+      tl.to("#ring", { y: 220, scale: 0.4, opacity: 0.85, duration: 0.6, ease: "power2.inOut" }, 0.87);
+
+      tl.to("#ring", { x: 0, y: 0, scale: 1, opacity: 1, duration: 0.65, ease: "power3.inOut" }, 1.6);
+      tl.to("#square", { x: 0, y: 0, scale: 1, duration: 0.65, ease: "power3.inOut" }, 1.65);
+      tl.to("#disc", { x: 0, y: 0, scale: 1, opacity: 1, duration: 0.65, ease: "power3.inOut" }, 1.65);
+      tl.to("#half", { x: 0, y: 0, scale: 1, rotation: 0, duration: 0.65, ease: "power3.inOut" }, 1.7);
+      tl.to("#triangle", { x: 0, y: -90, scale: 0.7, rotation: 360, duration: 0.65, ease: "power3.inOut" }, 1.7);
+
+      tl.fromTo("#corner-1", { x: -320, y: -320 }, { x: 0, y: 0, duration: 0.5, ease: "power3.out" }, 1.9);
+      tl.fromTo("#corner-2", { x: 320, y: -320 }, { x: 0, y: 0, duration: 0.5, ease: "power3.out" }, 1.95);
+      tl.fromTo("#corner-3", { x: 320, y: 320 }, { x: 0, y: 0, duration: 0.5, ease: "power3.out" }, 2);
+      tl.fromTo("#corner-4", { x: -320, y: 320 }, { x: 0, y: 0, duration: 0.5, ease: "power3.out" }, 2.05);
+      window.__timelines["motion-shapes"] = tl;
+    </script>
+  </body>
+</html>
