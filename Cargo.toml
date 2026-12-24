@@ -8,8 +8,6 @@ members = [
 ]
 exclude = [
     "hyperframes-wasm",
-    "rune-app",
-    "tools/ui-harness",
 ]
 
 [profile.release]
