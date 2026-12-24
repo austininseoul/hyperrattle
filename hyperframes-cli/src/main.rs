@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
 
-fn main() {
-    println!("hyperframes (HyperRattle 0.1.0)");
+fn main() -> std::process::ExitCode {
+    hyperframes_cli::main_entry()
 }

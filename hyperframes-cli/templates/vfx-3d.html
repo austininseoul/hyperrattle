@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width={{width}}, height={{height}}" />
+    <title>Three lenses</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root { --ground: #0c1016; --ink: #f2f0ea; --accent: #ffb454; --card: #1d2632; --muted: #a9b4c2; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); }
+      #root { position: relative; width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); font-family: Inter, sans-serif; color: var(--ink); }
+      .clip { position: absolute; }
+      .display { font-weight: 900; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; }
+      #ground { left: 0; top: 0; width: {{width}}px; height: {{height}}px; background: var(--ground); z-index: 0; }
+      #open-a { left: {{x 192}}px; top: {{y 340}}px; width: {{w 1536}}px; font-size: {{u 190}}px; text-align: center; z-index: 2; }
+      #open-b { left: {{x 192}}px; top: {{y 540}}px; width: {{w 1536}}px; font-size: {{u 190}}px; text-align: center; color: var(--accent); z-index: 2; }
+      .card { top: {{y 250}}px; width: {{w 440}}px; height: {{h 580}}px; border-radius: {{u 28}}px; background: var(--card); z-index: 2; }
+      .card p { position: absolute; left: {{w 44}}px; width: {{w 352}}px; }
+      .card .focal { top: {{h 60}}px; font-size: {{u 168}}px; }
+      .card .angle { top: {{h 330}}px; font-size: {{u 56}}px; font-weight: 700; line-height: 1.1; color: var(--accent); }
+      .card .use { top: {{h 410}}px; font-size: {{u 36}}px; line-height: 1.3; color: var(--muted); }
+      #card-wide { left: {{x 240}}px; }
+      #card-normal { left: {{x 740}}px; }
+      #card-tele { left: {{x 1240}}px; }
+      #end-a { left: {{x 192}}px; top: {{y 370}}px; width: {{w 1536}}px; font-size: {{u 176}}px; text-align: center; z-index: 2; }
+      #end-b { left: {{x 192}}px; top: {{y 560}}px; width: {{w 1536}}px; font-size: {{u 176}}px; text-align: center; color: var(--accent); z-index: 2; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="{{duration}}" data-width="{{width}}" data-height="{{height}}" data-fps="{{fps}}">
+      <div id="ground" class="clip" data-start="{{t 0}}" data-duration="{{len 0 10}}" data-track-index="0" data-fx='[{"effect_id":"ec.stylize.ccvignette","params":{"amount":70}},{"effect_id":"ec.noise.addgrain","params":{"intensity":0.3,"monochromatic":true}}]'></div>
+
+      <!-- Title -->
+      <h1 id="open-a" class="clip display" data-start="{{t 0}}" data-duration="{{len 0 2.6}}" data-track-index="1">One subject.</h1>
+      <h1 id="open-b" class="clip display" data-start="{{t 0}}" data-duration="{{len 0 2.6}}" data-track-index="2" data-fx='[{"effect_id":"ec.stylize.glow","params":{"glow_threshold":55,"glow_radius":{{u 28}},"glow_intensity":0.6}}]'>Three lenses.</h1>
+
+      <!-- Three cards turn into place, then the 85 mm steps forward -->
+      <div id="card-wide" class="clip card" data-start="{{t 2.6}}" data-duration="{{len 2.6 7.6}}" data-track-index="1" data-fx='[{"effect_id":"ec.perspective.beveledges","params":{"edge_thickness":0.01,"light_intensity":0.5}},{"effect_id":"ec.generate.cclightsweep","params":{"direction":-30,"width":{{u 90}},"sweep_intensity":30}},{"effect_id":"ec.perspective.dropshadow","params":{"opacity":60,"distance":{{u 24}},"softness":{{u 60}}}}]'>
+        <p id="wide-focal" class="focal display">24</p>
+        <p id="wide-angle" class="angle">84° of view</p>
+        <p id="wide-use" class="use">The whole room.</p>
+      </div>
+      <div id="card-normal" class="clip card" data-start="{{t 2.6}}" data-duration="{{len 2.6 7.6}}" data-track-index="2" data-fx='[{"effect_id":"ec.perspective.beveledges","params":{"edge_thickness":0.01,"light_intensity":0.5}},{"effect_id":"ec.generate.cclightsweep","params":{"direction":-30,"width":{{u 90}},"sweep_intensity":30}},{"effect_id":"ec.perspective.dropshadow","params":{"opacity":60,"distance":{{u 24}},"softness":{{u 60}}}}]'>
+        <p id="normal-focal" class="focal display">35</p>
+        <p id="normal-angle" class="angle">63° of view</p>
+        <p id="normal-use" class="use">The person in it.</p>
+      </div>
+      <div id="card-tele" class="clip card" data-start="{{t 2.6}}" data-duration="{{len 2.6 7.6}}" data-track-index="3" data-fx='[{"effect_id":"ec.perspective.beveledges","params":{"edge_thickness":0.01,"light_intensity":0.5}},{"effect_id":"ec.generate.cclightsweep","params":{"direction":-30,"width":{{u 90}},"sweep_intensity":30}},{"effect_id":"ec.perspective.dropshadow","params":{"opacity":60,"distance":{{u 24}},"softness":{{u 60}}}}]'>
+        <p id="tele-focal" class="focal display">85</p>
+        <p id="tele-angle" class="angle">29° of view</p>
+        <p id="tele-use" class="use">Only the face.</p>
+      </div>
+
+      <!-- Close -->
+      <h1 id="end-a" class="clip display" data-start="{{t 7.6}}" data-duration="{{len 7.6 10}}" data-track-index="1">Move the lens.</h1>
+      <h1 id="end-b" class="clip display" data-start="{{t 7.6}}" data-duration="{{len 7.6 10}}" data-track-index="2" data-fx='[{"effect_id":"ec.stylize.glow","params":{"glow_threshold":55,"glow_radius":{{u 28}},"glow_intensity":0.6}}]'>Move the story.</h1>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      tl.fromTo("#open-a", { opacity: 0, z: -{{u 600}}, transformPerspective: {{u 1400}} }, { opacity: 1, z: 0, duration: {{t 0+0.9}}, ease: "expo.out" }, {{t 0+0.1}});
+      tl.fromTo("#open-b", { opacity: 0, z: -{{u 600}}, transformPerspective: {{u 1400}} }, { opacity: 1, z: 0, duration: {{t 0+0.9}}, ease: "expo.out" }, {{t 0+0.5}});
+      tl.to("#open-a", { opacity: 0, z: {{u 500}}, duration: {{t 0+0.35}}, ease: "power3.in" }, {{t 2.6-0.37}});
+      tl.to("#open-b", { opacity: 0, z: {{u 500}}, duration: {{t 0+0.35}}, ease: "power3.in" }, {{t 2.6-0.37}});
+
+      tl.fromTo("#card-wide", { opacity: 0, rotationY: 115, z: -{{u 500}}, transformPerspective: {{u 1600}} }, { opacity: 1, rotationY: 17, z: 0, duration: {{t 0+1.1}}, ease: "expo.out" }, {{t 2.6+0.05}});
+      tl.fromTo("#card-normal", { opacity: 0, rotationY: 80, z: -{{u 500}}, transformPerspective: {{u 1600}} }, { opacity: 1, rotationY: 0, z: 0, duration: {{t 0+1.1}}, ease: "expo.out" }, {{t 2.6+0.23}});
+      tl.fromTo("#card-tele", { opacity: 0, rotationY: 45, z: -{{u 500}}, transformPerspective: {{u 1600}} }, { opacity: 1, rotationY: -18, z: 0, duration: {{t 0+1.1}}, ease: "expo.out" }, {{t 2.6+0.41}});
+
+      tl.to("#card-wide", { rotationY: 40, z: -{{u 260}}, opacity: 0.45, duration: {{t 0+0.8}}, ease: "power2.inOut" }, {{t 5.2}});
+      tl.to("#card-normal", { rotationY: 25, z: -{{u 260}}, opacity: 0.45, duration: {{t 0+0.8}}, ease: "power2.inOut" }, {{t 5.2+0.05}});
+      tl.to("#card-tele", { rotationY: 0, z: {{u 160}}, x: -{{u 60}}, duration: {{t 0+0.8}}, ease: "power2.inOut" }, {{t 5.2+0.1}});
+      tl.to("#card-wide", { opacity: 0, z: {{u 400}}, duration: {{t 0+0.3}}, ease: "power3.in" }, {{t 7.6-0.32}});
+      tl.to("#card-normal", { opacity: 0, z: {{u 400}}, duration: {{t 0+0.3}}, ease: "power3.in" }, {{t 7.6-0.32}});
+      tl.to("#card-tele", { opacity: 0, z: {{u 400}}, duration: {{t 0+0.3}}, ease: "power3.in" }, {{t 7.6-0.32}});
+
+      tl.fromTo("#end-a", { opacity: 0, rotationX: -70, transformPerspective: {{u 1400}}, transformOrigin: "50% 100%" }, { opacity: 1, rotationX: 0, duration: {{t 0+0.8}}, ease: "expo.out" }, {{t 7.6+0.05}});
+      tl.fromTo("#end-b", { opacity: 0, rotationX: -70, transformPerspective: {{u 1400}}, transformOrigin: "50% 100%" }, { opacity: 1, rotationX: 0, duration: {{t 0+0.8}}, ease: "expo.out" }, {{t 7.6+0.3}});
+
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

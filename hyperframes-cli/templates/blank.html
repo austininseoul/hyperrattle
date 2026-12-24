@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width={{width}}, height={{height}}" />
+    <title>Blank</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root { --ground: #f3f1ec; --ink: #17181a; --accent: #1f4bd8; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); }
+      #root { position: relative; width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); font-family: Inter, sans-serif; }
+      .clip { position: absolute; }
+      #rule { left: {{x 192}}px; top: {{y 432}}px; width: {{u 96}}px; height: {{u 10}}px; background: var(--accent); }
+      #title { left: {{x 192}}px; top: {{y 480}}px; width: {{w 1536}}px; font-size: {{u 136}}px; font-weight: 900; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="{{duration}}" data-width="{{width}}" data-height="{{height}}" data-fps="{{fps}}">
+      <div id="rule" class="clip" data-start="0" data-duration="{{len 0 5}}" data-track-index="0"></div>
+      <h1 id="title" class="clip" data-start="0" data-duration="{{len 0 5}}" data-track-index="1">The first frame.</h1>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#rule", { scaleX: 0, transformOrigin: "0% 50%" }, { scaleX: 1, duration: {{t 0+0.6}}, ease: "expo.out" }, {{t 0+0.1}});
+      tl.fromTo("#title", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.4}}, ease: "power4.out" }, {{t 0+0.3}});
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

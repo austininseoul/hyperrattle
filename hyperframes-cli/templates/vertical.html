@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width={{width}}, height={{height}}" />
+    <title>Three fixes for bitter coffee</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root { --ground: #221510; --ink: #fbf1df; --accent: #f2b33d; --muted: #c9b59b; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); }
+      #root { position: relative; width: {{width}}px; height: {{height}}px; overflow: hidden; background: var(--ground); font-family: Inter, sans-serif; color: var(--ink); }
+      .clip { position: absolute; }
+      .display { font-weight: 900; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; }
+      #ground { left: 0; top: 0; width: {{width}}px; height: {{height}}px; background: var(--ground); z-index: 0; }
+      #hook-a { left: {{x 108}}px; top: {{y 560}}px; width: {{w 864}}px; font-size: {{u 190}}px; z-index: 2; }
+      #hook-b { left: {{x 108}}px; top: {{y 750}}px; width: {{w 864}}px; font-size: {{u 190}}px; z-index: 2; }
+      #hook-c { left: {{x 108}}px; top: {{y 1000}}px; width: {{w 864}}px; font-size: {{u 64}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
+      #one-number { left: {{x 108}}px; top: {{y 380}}px; width: {{w 864}}px; font-size: {{u 400}}px; color: var(--accent); z-index: 2; }
+      #one-a { left: {{x 108}}px; top: {{y 860}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
+      #one-b { left: {{x 108}}px; top: {{y 980}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
+      #one-note { left: {{x 108}}px; top: {{y 1150}}px; width: {{w 800}}px; font-size: {{u 54}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
+      #two-number { left: {{x 108}}px; top: {{y 380}}px; width: {{w 864}}px; font-size: {{u 400}}px; color: var(--accent); z-index: 2; }
+      #two-a { left: {{x 108}}px; top: {{y 860}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
+      #two-b { left: {{x 108}}px; top: {{y 980}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
+      #two-note { left: {{x 108}}px; top: {{y 1150}}px; width: {{w 800}}px; font-size: {{u 54}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
+      #three-number { left: {{x 108}}px; top: {{y 380}}px; width: {{w 864}}px; font-size: {{u 360}}px; color: var(--accent); z-index: 2; }
+      #three-a { left: {{x 108}}px; top: {{y 860}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
+      #three-b { left: {{x 108}}px; top: {{y 980}}px; width: {{w 864}}px; font-size: {{u 112}}px; z-index: 2; }
+      #three-note { left: {{x 108}}px; top: {{y 1150}}px; width: {{w 800}}px; font-size: {{u 54}}px; color: var(--muted); font-weight: 400; line-height: 1.25; z-index: 2; }
+      #flood { left: 0; top: 0; width: {{width}}px; height: {{height}}px; background: var(--accent); z-index: 1; }
+      #close-a { left: {{x 108}}px; top: {{y 640}}px; width: {{w 864}}px; font-size: {{u 200}}px; color: var(--ground); z-index: 2; }
+      #close-b { left: {{x 108}}px; top: {{y 840}}px; width: {{w 864}}px; font-size: {{u 200}}px; color: var(--ground); z-index: 2; }
+      #close-c { left: {{x 108}}px; top: {{y 1090}}px; width: {{w 864}}px; font-size: {{u 60}}px; color: var(--ground); font-weight: 700; line-height: 1.2; z-index: 2; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="{{duration}}" data-width="{{width}}" data-height="{{height}}" data-fps="{{fps}}">
+      <div id="ground" class="clip" data-start="{{t 0}}" data-duration="{{len 0 10}}" data-track-index="0" data-fx='[{"effect_id":"ec.noise.addgrain","params":{"intensity":0.25,"monochromatic":true}}]'></div>
+
+      <!-- Hook -->
+      <h1 id="hook-a" class="clip display" data-start="{{t 0}}" data-duration="{{len 0 2.2}}" data-track-index="1">Bitter</h1>
+      <h1 id="hook-b" class="clip display" data-start="{{t 0}}" data-duration="{{len 0 2.2}}" data-track-index="2">coffee?</h1>
+      <p id="hook-c" class="clip" data-start="{{t 0}}" data-duration="{{len 0 2.2}}" data-track-index="3">Fix it in three steps.</p>
+
+      <!-- Step one -->
+      <p id="one-number" class="clip display" data-start="{{t 2.2}}" data-duration="{{len 2.2 4.2}}" data-track-index="1">+1</p>
+      <h2 id="one-a" class="clip display" data-start="{{t 2.2}}" data-duration="{{len 2.2 4.2}}" data-track-index="2">Grind coarser</h2>
+      <h2 id="one-b" class="clip display" data-start="{{t 2.2}}" data-duration="{{len 2.2 4.2}}" data-track-index="3">by one click.</h2>
+      <p id="one-note" class="clip" data-start="{{t 2.2}}" data-duration="{{len 2.2 4.2}}" data-track-index="4">Too fine a grind pulls out the bitter part.</p>
+
+      <!-- Step two -->
+      <p id="two-number" class="clip display" data-start="{{t 4.2}}" data-duration="{{len 4.2 6.2}}" data-track-index="1">93°</p>
+      <h2 id="two-a" class="clip display" data-start="{{t 4.2}}" data-duration="{{len 4.2 6.2}}" data-track-index="2">Cool the water</h2>
+      <h2 id="two-b" class="clip display" data-start="{{t 4.2}}" data-duration="{{len 4.2 6.2}}" data-track-index="3">a little.</h2>
+      <p id="two-note" class="clip" data-start="{{t 4.2}}" data-duration="{{len 4.2 6.2}}" data-track-index="4">Wait 30 seconds after the boil.</p>
+
+      <!-- Step three -->
+      <p id="three-number" class="clip display" data-start="{{t 6.2}}" data-duration="{{len 6.2 8.2}}" data-track-index="1">1:16</p>
+      <h2 id="three-a" class="clip display" data-start="{{t 6.2}}" data-duration="{{len 6.2 8.2}}" data-track-index="2">Weigh it</h2>
+      <h2 id="three-b" class="clip display" data-start="{{t 6.2}}" data-duration="{{len 6.2 8.2}}" data-track-index="3">every time.</h2>
+      <p id="three-note" class="clip" data-start="{{t 6.2}}" data-duration="{{len 6.2 8.2}}" data-track-index="4">15 g of coffee to 240 g of water.</p>
+
+      <!-- Close: the accent floods the frame -->
+      <div id="flood" class="clip" data-start="{{t 8.2}}" data-duration="{{len 8.2 10}}" data-track-index="5"></div>
+      <h1 id="close-a" class="clip display" data-start="{{t 8.2}}" data-duration="{{len 8.2 10}}" data-track-index="1">Brew it</h1>
+      <h1 id="close-b" class="clip display" data-start="{{t 8.2}}" data-duration="{{len 8.2 10}}" data-track-index="2">again.</h1>
+      <p id="close-c" class="clip" data-start="{{t 8.2}}" data-duration="{{len 8.2 10}}" data-track-index="3">Save this for tomorrow.</p>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      tl.fromTo("#hook-a", { x: -{{u 200}}, opacity: 0 }, { x: 0, opacity: 1, duration: {{t 0+0.6}}, ease: "expo.out" }, {{t 0+0.05}});
+      tl.fromTo("#hook-b", { x: {{u 200}}, opacity: 0 }, { x: 0, opacity: 1, duration: {{t 0+0.6}}, ease: "expo.out" }, {{t 0+0.2}});
+      tl.fromTo("#hook-c", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.4}}, ease: "power2.out" }, {{t 0+0.8}});
+      tl.to("#hook-a", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 2.2-0.25}});
+      tl.to("#hook-b", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 2.2-0.25}});
+      tl.to("#hook-c", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 2.2-0.25}});
+
+      tl.fromTo("#one-number", { scale: 0.6, opacity: 0, transformOrigin: "0% 100%" }, { scale: 1, opacity: 1, duration: {{t 0+0.6}}, ease: "back.out(1.4)" }, {{t 2.2+0.02}});
+      tl.fromTo("#one-a", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 2.2+0.25}});
+      tl.fromTo("#one-b", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 2.2+0.35}});
+      tl.fromTo("#one-note", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.4}}, ease: "power2.out" }, {{t 2.2+0.65}});
+      tl.to("#one-number", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 4.2-0.25}});
+      tl.to("#one-a", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 4.2-0.25}});
+      tl.to("#one-b", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 4.2-0.25}});
+      tl.to("#one-note", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 4.2-0.25}});
+
+      tl.fromTo("#two-number", { scale: 0.6, opacity: 0, transformOrigin: "0% 100%" }, { scale: 1, opacity: 1, duration: {{t 0+0.6}}, ease: "back.out(1.4)" }, {{t 4.2+0.02}});
+      tl.fromTo("#two-a", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 4.2+0.25}});
+      tl.fromTo("#two-b", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 4.2+0.35}});
+      tl.fromTo("#two-note", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.4}}, ease: "power2.out" }, {{t 4.2+0.65}});
+      tl.to("#two-number", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 6.2-0.25}});
+      tl.to("#two-a", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 6.2-0.25}});
+      tl.to("#two-b", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 6.2-0.25}});
+      tl.to("#two-note", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 6.2-0.25}});
+
+      tl.fromTo("#three-number", { scale: 0.6, opacity: 0, transformOrigin: "0% 100%" }, { scale: 1, opacity: 1, duration: {{t 0+0.6}}, ease: "back.out(1.4)" }, {{t 6.2+0.02}});
+      tl.fromTo("#three-a", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 6.2+0.25}});
+      tl.fromTo("#three-b", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 6.2+0.35}});
+      tl.fromTo("#three-note", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.4}}, ease: "power2.out" }, {{t 6.2+0.65}});
+      tl.to("#three-number", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 8.2-0.25}});
+      tl.to("#three-a", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 8.2-0.25}});
+      tl.to("#three-b", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 8.2-0.25}});
+      tl.to("#three-note", { opacity: 0, duration: {{t 0+0.2}}, ease: "power3.in" }, {{t 8.2-0.25}});
+
+      tl.fromTo("#flood", { scaleY: 0, transformOrigin: "50% 100%" }, { scaleY: 1, duration: {{t 0+0.45}}, ease: "power2.inOut" }, {{t 8.2}});
+      tl.fromTo("#close-a", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 8.2+0.3}});
+      tl.fromTo("#close-b", { opacity: 0, filter: "blur({{u 8}}px)" }, { opacity: 1, filter: "blur(0px)", duration: {{t 0+0.25}}, ease: "power4.out" }, {{t 8.2+0.4}});
+      tl.fromTo("#close-c", { opacity: 0 }, { opacity: 1, duration: {{t 0+0.4}}, ease: "power2.out" }, {{t 8.2+0.7}});
+
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

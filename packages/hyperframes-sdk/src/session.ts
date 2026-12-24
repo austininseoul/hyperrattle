@@ -1,0 +1,261 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import {
+  errorFromPayload,
+  HyperRattleError,
+  resolveBinary,
+  spawnError,
+  type BinaryOptions,
+} from "./process.ts";
+import type * as T from "./types.ts";
+
+export interface SessionOptions extends BinaryOptions {
+  /** Directories the server may read and write; default: the project's directory. */
+  readRoots?: string[];
+  writeRoots?: string[];
+  studioWs?: string;
+  signal?: AbortSignal;
+}
+
+export interface CallOptions {
+  signal?: AbortSignal;
+}
+
+export interface ToolResult<T> {
+  data: T;
+  images: { data: string; mimeType: string }[];
+}
+
+interface Content {
+  type: string;
+  text?: string;
+  data?: string;
+  mimeType?: string;
+}
+
+interface Pending {
+  resolve: (result: unknown) => void;
+  reject: (error: unknown) => void;
+}
+
+const CLOSE_GRACE_MS = 2000;
+
+/** A stateful editing session over one project, backed by a `hyperframes mcp` child process. */
+export class HyperRattleSession {
+  #child: ChildProcessWithoutNullStreams;
+  #pending = new Map<number, Pending>();
+  #nextId = 1;
+  #dead: HyperRattleError | undefined;
+  #exited: Promise<void>;
+
+  private constructor(project: string, options: SessionOptions) {
+    const cwd = resolve(options.cwd ?? ".");
+    const path = resolve(cwd, project);
+    const root = statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : dirname(path);
+    const binary = resolveBinary(options);
+    const args = ["mcp"];
+    for (const dir of options.readRoots ?? [root]) args.push(`--read-root=${resolve(cwd, dir)}`);
+    for (const dir of options.writeRoots ?? [root]) args.push(`--write-root=${resolve(cwd, dir)}`);
+    if (options.studioWs) args.push(`--studio-ws=${options.studioWs}`);
+
+    const child = spawn(binary, args, { cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+    this.#child = child;
+    let stderr = "";
+    let parts: string[] = [];
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      // Lines can be megabytes (images): join only once a newline has arrived.
+      if (!chunk.includes("\n")) return void parts.push(chunk);
+      const lines = (parts.join("") + chunk).split("\n");
+      parts = [lines.pop() ?? ""];
+      for (const line of lines) this.#receive(line);
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-4096);
+    });
+    // EPIPE after an early exit; the exit handler reports it.
+    child.stdin.on("error", () => {});
+    this.#exited = new Promise((done) => {
+      child.on("error", (error) => {
+        this.#fail(spawnError(binary, error));
+        done();
+      });
+      child.on("close", (code, signal) => {
+        const detail = stderr.trim();
+        this.#fail(
+          new HyperRattleError(
+            "mcp-exited",
+            `\`${binary} mcp\` exited (${signal ?? code})${detail ? `: ${detail}` : ""}`,
+          ),
+        );
+        done();
+      });
+    });
+  }
+
+  static async open(project: string, options: SessionOptions = {}): Promise<HyperRattleSession> {
+    options.signal?.throwIfAborted();
+    const session = new HyperRattleSession(project, options);
+    try {
+      await session.#request(
+        "initialize",
+        {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "hyperframes-sdk", version: "0.1.0" },
+        },
+        options,
+      );
+      session.#send({ method: "notifications/initialized" });
+      await session.open(resolve(options.cwd ?? ".", project), options);
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+    return session;
+  }
+
+  #send(message: object): void {
+    this.#child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  }
+
+  #receive(line: string): void {
+    let message: { id?: unknown; method?: unknown; result?: unknown; error?: { code: number; message: string } };
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (typeof message?.id !== "number" || message.method !== undefined) return;
+    const pending = this.#pending.get(message.id);
+    if (!pending) return;
+    this.#pending.delete(message.id);
+    if (message.error) {
+      pending.reject(new HyperRattleError(`rpc${message.error.code}`, message.error.message));
+    } else pending.resolve(message.result);
+  }
+
+  #fail(error: HyperRattleError): void {
+    this.#dead ??= error;
+    for (const pending of this.#pending.values()) pending.reject(this.#dead);
+    this.#pending.clear();
+  }
+
+  #request(method: string, params: object, { signal }: CallOptions = {}): Promise<unknown> {
+    return new Promise((done, fail) => {
+      if (this.#dead) return fail(this.#dead);
+      signal?.throwIfAborted();
+      const id = this.#nextId++;
+      const onAbort = () => {
+        this.#pending.delete(id);
+        this.#send({ method: "notifications/cancelled", params: { requestId: id } });
+        fail(signal?.reason);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const settled = () => signal?.removeEventListener("abort", onAbort);
+      this.#pending.set(id, {
+        resolve: (result) => (settled(), done(result)),
+        reject: (error) => (settled(), fail(error)),
+      });
+      this.#send({ id, method, params });
+    });
+  }
+
+  /** Calls any MCP tool, including the engine's own. */
+  async callTool<R>(name: string, args: object = {}, options: CallOptions = {}): Promise<ToolResult<R>> {
+    const result = (await this.#request("tools/call", { name, arguments: args }, options)) as {
+      content?: Content[];
+      isError?: boolean;
+    };
+    const content = result.content ?? [];
+    const text = content.find((c) => c.type === "text")?.text ?? "";
+    let data: unknown = text;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // Plain-text tool output stays a string.
+    }
+    if (result.isError) {
+      throw errorFromPayload(data) ?? new HyperRattleError("tool-failed", text || `${name} failed`);
+    }
+    const images = content
+      .filter((c) => c.type === "image")
+      .map((c) => ({ data: c.data ?? "", mimeType: c.mimeType ?? "" }));
+    return { data: data as R, images };
+  }
+
+  async #data<R>(name: string, args: object = {}, options?: CallOptions): Promise<R> {
+    return (await this.callTool<R>(name, args, options)).data;
+  }
+
+  async open(path: string, options?: CallOptions): Promise<void> {
+    await this.#data("hf_open_html", { path }, options);
+  }
+
+  async html(options?: CallOptions): Promise<string> {
+    const data = await this.#data<string | { html: string }>("hf_get_html", {}, options);
+    return typeof data === "string" ? data : data.html;
+  }
+
+  patch(ops: object | object[], options?: CallOptions): Promise<T.Change> {
+    return this.#data("hf_patch_html", { ops: Array.isArray(ops) ? ops : [ops] }, options);
+  }
+
+  lint(options?: CallOptions): Promise<T.LintReport> {
+    return this.#data("hf_lint", {}, options);
+  }
+
+  timeline(options?: CallOptions): Promise<T.Timeline> {
+    return this.#data("hf_timeline", {}, options);
+  }
+
+  snapshot(
+    request: {
+      time?: number;
+      times?: number[];
+      count?: number;
+      scale?: number;
+      max_side?: number;
+      output_path?: string;
+    } = {},
+    options?: CallOptions,
+  ): Promise<ToolResult<unknown>> {
+    return this.callTool("hf_snapshot", request, options);
+  }
+
+  render(
+    { output, ...request }: T.RenderOptions & { output: string },
+    options?: CallOptions,
+  ): Promise<T.RenderResult> {
+    return this.#data("hf_render_video", { output_path: output, ...request }, options);
+  }
+
+  addBlock(
+    block: string,
+    request: { start?: number; duration?: number; track?: number; text?: string } = {},
+    options?: CallOptions,
+  ): Promise<unknown> {
+    return this.#data("hf_add_block", { block, ...request }, options);
+  }
+
+  undo(options?: CallOptions): Promise<T.Change> {
+    return this.#data("hf_undo", {}, options);
+  }
+
+  redo(options?: CallOptions): Promise<T.Change> {
+    return this.#data("hf_redo", {}, options);
+  }
+
+  /** Rejects pending requests with `session-closed` and waits for the child to exit. */
+  async close(): Promise<void> {
+    this.#fail(new HyperRattleError("session-closed", "the session is closed"));
+    this.#child.stdin.end();
+    const timer = setTimeout(() => this.#child.kill("SIGKILL"), CLOSE_GRACE_MS);
+    await this.#exited;
+    clearTimeout(timer);
+  }
+
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.close();
+  }
+}
