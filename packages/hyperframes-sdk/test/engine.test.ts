@@ -36,9 +36,12 @@ test("large stdout, arguments, abort and render jobs", async () => {
     name: "TimeoutError",
   });
   const job = createRenderJob({ fps: { num: 30, den: 1 }, quality: "high" });
+  const realBinary = process.env["HYPERFRAMES_BIN"];
   process.env["HYPERFRAMES_BIN"] = binary;
   await executeRenderJob(job, ".", "o.mp4");
-  delete process.env["HYPERFRAMES_BIN"];
+  // `bun test` runs every file in one process, and real.test.ts reads the variable.
+  if (realBinary === undefined) delete process.env["HYPERFRAMES_BIN"];
+  else process.env["HYPERFRAMES_BIN"] = realBinary;
   assert.equal(job.status, "complete");
 });
 

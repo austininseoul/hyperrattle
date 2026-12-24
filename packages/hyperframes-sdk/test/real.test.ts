@@ -6,10 +6,9 @@ import { test } from "node:test";
 import { HyperRattleSession, lintComposition, parseComposition } from "../src/index.ts";
 import { runCli } from "../src/process.ts";
 
-// Bun 1.5 skips a test whose options contain `skip: false`.
-const options = process.env["HYPERFRAMES_BIN"] ? {} : { skip: "set HYPERFRAMES_BIN to run against a real binary" };
+const skip = process.env["HYPERFRAMES_BIN"] ? false : "set HYPERFRAMES_BIN to run against a real binary";
 
-test("real binary: CLI and MCP session", options, async () => {
+test("real binary: CLI and MCP session", { skip }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "sdk-real-"));
   try {
     await runCli(["init", "--", dir]);
