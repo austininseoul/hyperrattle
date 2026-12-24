@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<title>Revenue Race</title>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+<style>
+  :root { --bg:#0A0D14; --surface:#121722; --line:#232B3B; --text:#F5F7FF; --muted:#8B94A9; --blue:#335CFF; --pink:#FB4BA3; --orange:#FF8447; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:1920px; height:1080px; overflow:hidden; background:#0A0D14; }
+  #root { position:relative; width:1920px; height:1080px; overflow:hidden; font-family:Inter, sans-serif; color:var(--text, #F5F7FF); }
+  #stage, #bg { position:absolute; left:0; top:0; width:1920px; height:1080px; }
+  #bg { background:var(--bg, #0A0D14); }
+  #eyebrow { position:absolute; left:96px; top:72px; font:600 22px "JetBrains Mono", monospace; letter-spacing:4px; color:var(--orange, #FF8447); }
+  #title { position:absolute; left:96px; top:112px; font-size:64px; line-height:76px; font-weight:800; letter-spacing:-1.5px; white-space:nowrap; }
+  #pill { position:absolute; right:96px; top:108px; width:330px; height:84px; border-radius:42px; background:var(--surface, #121722); border:2px solid var(--line, #232B3B); text-align:center; font:700 34px/80px "JetBrains Mono", monospace; font-variant-numeric:tabular-nums; color:var(--orange, #FF8447); animation:spring-in 0.9s linear(0, 0.36 8%, 0.82 18%, 1.08 28%, 1.14 35%, 1.06 48%, 0.98 62%, 1.01 80%, 1) 0.8s both; }
+  @keyframes spring-in { from { opacity:0; transform:translateY(28px) scale(0.85); } to { opacity:1; transform:translateY(0) scale(1); } }
+  .card { position:absolute; top:240px; height:720px; border-radius:24px; background:var(--surface, #121722); border:1px solid var(--line, #232B3B); }
+  #card-a { left:96px; width:940px; }
+  #card-b { left:1072px; width:752px; }
+  .card-title { position:absolute; left:40px; top:32px; font-size:28px; line-height:36px; font-weight:700; }
+  .card-sub { position:absolute; left:40px; top:72px; font-size:19px; line-height:26px; color:var(--muted, #8B94A9); }
+  svg { position:absolute; left:0; top:0; overflow:visible; }
+  .grid { stroke:var(--line, #232B3B); stroke-width:1; }
+  .axis { fill:var(--muted, #8B94A9); font:500 18px "JetBrains Mono", monospace; font-variant-numeric:tabular-nums; }
+  .name { fill:var(--text, #F5F7FF); font:600 24px Inter, sans-serif; }
+  .value { fill:var(--text, #F5F7FF); font:700 24px "JetBrains Mono", monospace; font-variant-numeric:tabular-nums; }
+  .blue { fill:var(--blue, #335CFF); }
+  .pink { fill:var(--pink, #FB4BA3); }
+  .orange { fill:var(--orange, #FF8447); }
+  #trend { fill:none; stroke:var(--pink, #FB4BA3); stroke-width:5; stroke-linecap:round; stroke-linejoin:round; }
+  #source { position:absolute; left:96px; top:988px; font-size:18px; line-height:24px; color:var(--muted, #8B94A9); }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="data-chart" data-width="1920" data-height="1080" data-start="0" data-duration="6" data-fps="30">
+  <div id="stage" class="clip" data-start="0" data-duration="6" data-track-index="0">
+    <div id="bg"></div>
+    <div id="eyebrow">FY2026 · REVENUE INTELLIGENCE</div>
+    <h1 id="title">Platform overtakes Core in Q4</h1>
+    <div id="pill">+62% since Q1</div>
+    <div id="card-a" class="card">
+      <div class="card-title">Revenue by product line</div>
+      <div class="card-sub">Quarterly, USD millions</div>
+      <svg id="race" width="940" height="720" viewBox="0 0 940 720"></svg>
+    </div>
+    <div id="card-b" class="card">
+      <div class="card-title">Net revenue retention</div>
+      <div class="card-sub">Monthly, percent</div>
+      <svg id="chart" width="752" height="720" viewBox="0 0 752 720"></svg>
+    </div>
+    <div id="source">Source: illustrative data</div>
+  </div>
+</div>
+<script>
+(function () {
+  var NS = "http://www.w3.org/2000/svg";
+  function el(parent, tag, attrs, text) {
+    var node = document.createElementNS(NS, tag);
+    for (var key in attrs) node.setAttribute(key, attrs[key]);
+    if (text !== undefined) node.textContent = text;
+    parent.appendChild(node);
+    return node;
+  }
+  var tl = gsap.timeline({ paused: true });
+  tl.fromTo("#eyebrow", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.5, ease: "power3.out" }, 0.1);
+  tl.fromTo("#title", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.8, ease: "expo.out" }, 0.2);
+  tl.fromTo([".card", "#source"], { opacity: 0, y: 50 }, { opacity: 1, y: 0, duration: 0.8, ease: "power3.out", stagger: 0.12 }, 0.4);
+
+  var race = document.getElementById("race");
+  var LEFT = 210, SCALE = 3, TOP = 140, ROW = 92;
+  for (var g = 0; g <= 200; g += 50) {
+    var gx = LEFT + g * SCALE;
+    el(race, "line", { x1: gx, x2: gx, y1: 126, y2: 666, "class": "grid" });
+    el(race, "text", { x: gx, y: 694, "text-anchor": "middle", "class": "axis" }, "$" + g);
+  }
+  var data = [
+    { name: "Core", color: "blue", v: [112, 128, 139, 148] },
+    { name: "Platform", color: "orange", v: [74, 103, 134, 176] },
+    { name: "Payments", color: "pink", v: [86, 94, 101, 109] },
+    { name: "Insights", color: "blue", v: [52, 66, 92, 121] },
+    { name: "Identity", color: "pink", v: [63, 71, 77, 84] },
+    { name: "Services", color: "blue", v: [41, 46, 49, 55] }
+  ];
+  function rank(index, q) {
+    var r = 0;
+    for (var j = 0; j < data.length; j++) if (data[j].v[q] > data[index].v[q]) r++;
+    return TOP + r * ROW;
+  }
+  data.forEach(function (d, i) {
+    var row = el(race, "g", { id: "row-" + i });
+    el(row, "text", { x: 40, y: 37, "class": "name" }, d.name);
+    var bar = el(row, "rect", { x: LEFT, y: 6, width: 0, height: 46, rx: 8, "class": d.color });
+    var label = el(row, "text", { x: LEFT + 14, y: 37, "class": "value" });
+    el(label, "tspan", {}, "$");
+    var num = el(label, "tspan", {}, "0");
+    el(label, "tspan", {}, "M");
+    gsap.set(row, { y: rank(i, 0) });
+    var at = 0.8 + i * 0.07;
+    tl.fromTo(row, { opacity: 0 }, { opacity: 1, duration: 0.4 }, at);
+    tl.fromTo(bar, { attr: { width: 0 } }, { attr: { width: d.v[0] * SCALE }, duration: 1, ease: "back.out(1.6)" }, at);
+    tl.fromTo(label, { x: 0 }, { x: d.v[0] * SCALE, duration: 1, ease: "back.out(1.6)" }, at);
+    tl.fromTo(num, { textContent: 0 }, { textContent: d.v[0], snap: { textContent: 1 }, duration: 1, ease: "power2.out" }, at);
+    for (var q = 1; q < 4; q++) {
+      var t = 2.4 + (q - 1) * 0.85;
+      tl.to(row, { y: rank(i, q), duration: 0.65, ease: "power3.inOut" }, t);
+      tl.to(bar, { attr: { width: d.v[q] * SCALE }, duration: 0.75, ease: "power2.inOut" }, t);
+      tl.to(label, { x: d.v[q] * SCALE, duration: 0.75, ease: "power2.inOut" }, t);
+      tl.to(num, { textContent: d.v[q], snap: { textContent: 1 }, duration: 0.75, ease: "power2.inOut" }, t);
+    }
+  });
+
+  var chart = document.getElementById("chart");
+  var values = [104, 106, 105, 109, 112, 111, 115, 118, 121, 120, 126, 131];
+  var months = ["Jan", "Mar", "May", "Jul", "Sep", "Nov"];
+  function px(i) { return 92 + i * 56; }
+  function py(v) { return 640 - (v - 100) * 12; }
+  for (var v = 100; v <= 135; v += 7) {
+    el(chart, "line", { x1: 88, x2: 712, y1: py(v), y2: py(v), "class": "grid" });
+    el(chart, "text", { x: 74, y: py(v) + 6, "text-anchor": "end", "class": "axis" }, v + "%");
+  }
+  months.forEach(function (m, i) {
+    el(chart, "text", { x: px(i * 2), y: 678, "text-anchor": "middle", "class": "axis" }, m);
+  });
+  var path = "";
+  values.forEach(function (value, i) { path += (i ? " L " : "M ") + px(i) + " " + py(value); });
+  var trend = el(chart, "path", { id: "trend", d: path });
+  var length = trend.getTotalLength();
+  trend.style.strokeDasharray = length;
+  tl.fromTo(trend, { strokeDashoffset: length }, { strokeDashoffset: 0, duration: 3.4, ease: "power1.inOut" }, 1.2);
+  var dot = el(chart, "circle", { cx: px(11), cy: py(131), r: 10, "class": "pink" });
+  tl.fromTo(dot, { scale: 0, transformOrigin: "50% 50%" }, { scale: 1, duration: 0.8, ease: "elastic.out(1,0.6)" }, 4.5);
+  var big = el(chart, "text", { x: 712, y: 160, "text-anchor": "end", "class": "value pink" }, "131%");
+  big.style.fontSize = "56px";
+  tl.fromTo(big, { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.6, ease: "back.out(1.6)" }, 4.5);
+  tl.to({}, { duration: 0 }, 6);
+
+  window.__timelines = window.__timelines || {};
+  window.__timelines["data-chart"] = tl;
+})();
+</script>
+</body>
+</html>

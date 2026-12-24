@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>HyperRattle 3D VFX Showcase</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #0a0d1c; }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a0d1c;
+        color: #ffffff;
+        font-family: "Inter", sans-serif;
+      }
+      .clip { position: absolute; inset: 0; }
+      rfx-camera, rfx-light { position: absolute; width: 0; height: 0; }
+      #wall {
+        inset: auto;
+        left: -340px;
+        top: -210px;
+        width: 2600px;
+        height: 1500px;
+        z-index: 0;
+        background: radial-gradient(ellipse 1300px 850px at 50% 48%, #4a5aa8 0%, #283268 45%, #111631 100%);
+      }
+      .card {
+        position: absolute;
+        inset: auto;
+        top: 340px;
+        height: 460px;
+        padding: 48px;
+        border-radius: 40px;
+        z-index: 1;
+      }
+      #card-space {
+        left: 600px;
+        width: 720px;
+        padding: 48px 110px;
+        text-align: center;
+        background: linear-gradient(160deg, #ffffff 0%, #d9e0ff 100%);
+        color: #12162f;
+      }
+      #card-light {
+        left: 200px;
+        width: 560px;
+        padding-right: 110px;
+        background: linear-gradient(150deg, #ffb45e 0%, #f0564a 100%);
+      }
+      #card-motion {
+        left: 1160px;
+        width: 560px;
+        padding-left: 130px;
+        background: linear-gradient(210deg, #2ed3e6 0%, #3b5bff 100%);
+      }
+      .index {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 28px;
+        font-weight: 700;
+        line-height: 36px;
+      }
+      .name { margin-top: 116px; font-size: 96px; font-weight: 800; line-height: 104px; letter-spacing: -4px; }
+      .detail { margin-top: 20px; font-size: 30px; font-weight: 500; line-height: 42px; }
+      #burst { z-index: 2; mix-blend-mode: screen; }
+      #burst-core {
+        position: absolute;
+        left: 860px;
+        top: 20px;
+        width: 200px;
+        height: 200px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(150, 170, 255, 0.55) 0%, rgba(110, 130, 255, 0) 70%);
+      }
+      #particles { z-index: 3; mix-blend-mode: screen; }
+      #copy { z-index: 4; }
+      #headline {
+        position: absolute;
+        left: 0;
+        top: 96px;
+        width: 1920px;
+        display: flex;
+        justify-content: center;
+        gap: 34px;
+        font-size: 144px;
+        font-weight: 800;
+        line-height: 164px;
+        letter-spacing: -6px;
+        white-space: nowrap;
+      }
+      .word { display: inline-block; }
+      #status {
+        position: absolute;
+        left: 0;
+        top: 920px;
+        width: 1920px;
+        height: 48px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 30px;
+        font-weight: 500;
+        line-height: 48px;
+        color: #dfe5ff;
+      }
+      #pulse {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #4df0c2;
+        animation: pulse 1.25s ease-in-out 4 both;
+      }
+      @keyframes pulse {
+        0%, 100% { transform: scale(0.8); opacity: 0.55; }
+        50% { transform: scale(1.35); opacity: 1; }
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="vfx-3d-showcase"
+      data-start="0"
+      data-duration="5"
+      data-width="1920"
+      data-height="1080"
+      data-fps="30"
+    >
+      <rfx-camera
+        id="camera"
+        data-pos-x="960"
+        data-pos-y="540"
+        data-pos-z="-2667"
+        data-target-x="960"
+        data-target-y="540"
+        data-target-z="0"
+        data-zoom="2667"
+        data-dof="true"
+        data-focus-distance="2667"
+        data-aperture="40"
+        data-expr-position="wiggle(0.3,16)"
+      ></rfx-camera>
+      <rfx-light
+        id="key-light"
+        type="spot"
+        data-pos-x="560"
+        data-pos-y="-420"
+        data-pos-z="-1500"
+        data-target-x="960"
+        data-target-y="560"
+        data-target-z="100"
+        data-color="#fff1dc"
+        data-intensity="110"
+        data-cone-angle="85"
+        data-cone-feather="70"
+        data-casts-shadows="true"
+        data-shadow-darkness="65"
+        data-shadow-diffusion="48"
+      ></rfx-light>
+      <rfx-light id="fill-light" type="ambient" data-color="#c9d4ff" data-intensity="50"></rfx-light>
+
+      <div
+        id="wall"
+        class="clip"
+        data-start="0"
+        data-duration="5"
+        data-track-index="0"
+        data-3d="true"
+        data-pos-z="280"
+        data-casts-shadows="false"
+        data-accepts-shadows="true"
+      ></div>
+
+      <article
+        id="card-space"
+        class="clip card"
+        data-start="0"
+        data-duration="5"
+        data-track-index="1"
+        data-3d="true"
+        data-pos-z="0"
+        data-casts-shadows="true"
+        data-accepts-shadows="true"
+      >
+        <p class="index">02</p>
+        <h2 class="name">Space</h2>
+        <p class="detail">Planes that truly intersect</p>
+      </article>
+      <article
+        id="card-light"
+        class="clip card"
+        data-start="0"
+        data-duration="5"
+        data-track-index="2"
+        data-3d="true"
+        data-pos-z="-85"
+        data-rot-y="-24"
+        data-casts-shadows="true"
+        data-accepts-shadows="true"
+        data-expr-position="wiggle(0.6,8)"
+      >
+        <p class="index">01</p>
+        <h2 class="name">Light</h2>
+        <p class="detail">Soft spot shadows</p>
+      </article>
+      <article
+        id="card-motion"
+        class="clip card"
+        data-start="0"
+        data-duration="5"
+        data-track-index="3"
+        data-3d="true"
+        data-pos-z="-85"
+        data-rot-y="24"
+        data-casts-shadows="true"
+        data-accepts-shadows="true"
+        data-expr-position="wiggle(0.5,8)"
+        data-expr-rotation="wiggle(0.4,0.8)"
+      >
+        <p class="index">03</p>
+        <h2 class="name">Focus</h2>
+        <p class="detail">Real lens depth</p>
+      </article>
+
+      <div
+        id="burst"
+        class="clip"
+        data-start="0"
+        data-duration="5"
+        data-track-index="4"
+        data-blend-mode="screen"
+        data-effect='[{"effect_id":"ec.generate.cclightburst","params":{"center":[960,120],"ray_length":70,"intensity":130}}]'
+      >
+        <div id="burst-core"></div>
+      </div>
+      <div
+        id="particles"
+        class="clip"
+        data-start="0"
+        data-duration="5"
+        data-track-index="5"
+        data-blend-mode="screen"
+        data-effect='[{"effect_id":"ec.sim.ccparticlesystems2","params":{"birth_rate":28,"longevity":3,"position":[960,540],"velocity":1.1,"gravity":-0.05,"birth_size":4,"death_size":1.5,"birth_color":"#ffd9a0","death_color":"#6f8cff"}}]'
+      ></div>
+
+      <div id="copy" class="clip" data-start="0" data-duration="5" data-track-index="6">
+        <h1 id="headline" data-fx="glow(radius=30,intensity=0.45)">
+          <span class="word">Depth,</span>
+          <span class="word">by</span>
+          <span class="word">design.</span>
+        </h1>
+        <div id="status"><span id="pulse"></span><span>camera + lights + particles, one HTML file</span></div>
+      </div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      const cards = ["card-space", "card-light", "card-motion"];
+
+      const words = document.querySelectorAll("#headline .word");
+      for (let i = 0; i < words.length; i++) {
+        tl.fromTo(
+          words[i],
+          { opacity: 0, y: 70 },
+          { opacity: 1, y: 0, duration: 0.7, ease: "power4.out" },
+          i === 0 ? 0.1 : "<0.12",
+        );
+      }
+
+      tl.addLabel("cards", 0.3);
+      cards.forEach((id, i) => {
+        const at = `cards+=${i * 0.16}`;
+        tl.fromTo(`#${id}`, { y: 260 }, { y: 0, duration: 1.2, ease: "expo.out" }, at);
+        tl.fromTo(`#${id}`, { opacity: 0 }, { opacity: 1, duration: 0.35, ease: "none" }, "<");
+      });
+
+      tl.fromTo("#status", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, "-=0.6");
+      tl.fromTo("#burst", { opacity: 0 }, { opacity: 1, duration: 0.8, ease: "power2.out" }, 0.2);
+      tl.to("#burst", { opacity: 0.55, duration: 1.6, ease: "sine.inOut" }, "+=0.2");
+      tl.fromTo("#particles", { opacity: 0 }, { opacity: 0.8, duration: 1, ease: "none" }, 0.4);
+
+      window.__timelines["vfx-3d-showcase"] = tl;
+    </script>
+  </body>
+</html>

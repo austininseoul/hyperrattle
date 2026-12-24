@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>HyperRattle Launch Intro</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--background, #070812);
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        font-family: var(--font-display, "Inter"), sans-serif;
+        color: var(--ink, #f7f7ff);
+        background: linear-gradient(145deg, #070812 0%, #10112a 52%, #24123f 100%);
+      }
+      .clip { position: absolute; inset: 0; }
+      #backdrop { z-index: 0; }
+      #hero { z-index: 1; }
+      #badge-clip { z-index: 2; }
+      .orb { position: absolute; border-radius: 50%; }
+      #orb-violet {
+        left: 980px;
+        top: 260px;
+        width: 1300px;
+        height: 1300px;
+        background: radial-gradient(circle, rgba(124, 92, 255, 0.62) 0%, rgba(124, 92, 255, 0.2) 38%, rgba(124, 92, 255, 0) 70%);
+      }
+      #orb-coral {
+        left: 1320px;
+        top: 640px;
+        width: 900px;
+        height: 900px;
+        background: radial-gradient(circle, rgba(255, 122, 89, 0.5) 0%, rgba(255, 122, 89, 0.14) 40%, rgba(255, 122, 89, 0) 70%);
+      }
+      #orb-cyan {
+        left: -420px;
+        top: -520px;
+        width: 1100px;
+        height: 1100px;
+        background: radial-gradient(circle, rgba(56, 217, 245, 0.24) 0%, rgba(56, 217, 245, 0) 70%);
+      }
+      #eyebrow, #wordmark, #tagline, #pills, #footer {
+        position: absolute;
+        left: var(--safe-area-left, 140px);
+      }
+      #eyebrow {
+        top: 270px;
+        font-family: var(--font-mono, "JetBrains Mono"), monospace;
+        font-size: 30px;
+        font-weight: 500;
+        line-height: 40px;
+        letter-spacing: 6px;
+        color: var(--accent-cool, #38d9f5);
+      }
+      #wordmark {
+        top: 326px;
+        display: flex;
+        font-size: 232px;
+        font-weight: 800;
+        line-height: 264px;
+        letter-spacing: -10px;
+        white-space: nowrap;
+      }
+      .word { display: inline-block; }
+      #word-rattle { color: #b9a8ff; }
+      #tagline {
+        top: 616px;
+        display: flex;
+        gap: 18px;
+        font-size: 68px;
+        font-weight: 500;
+        line-height: 84px;
+        letter-spacing: -1.5px;
+        color: var(--muted, #a9adcb);
+        white-space: nowrap;
+      }
+      #tagline .strong { color: var(--ink, #f7f7ff); }
+      #pills {
+        top: 764px;
+        display: flex;
+        align-items: center;
+        gap: 20px;
+      }
+      .pill {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        height: 76px;
+        padding: 0 32px;
+        border: 2px solid rgba(255, 255, 255, 0.16);
+        border-radius: 38px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
+        font-size: 30px;
+        font-weight: 600;
+        line-height: 40px;
+        white-space: nowrap;
+      }
+      .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--accent, #7c5cff); }
+      .dot.cool { background: var(--accent-cool, #38d9f5); }
+      .dot.warm { background: var(--accent-warm, #ff7a59); }
+      #footer { right: var(--safe-area-right, 140px); top: 930px; height: 4px; }
+      #rule {
+        width: 100%;
+        height: 4px;
+        border-radius: 2px;
+        background: linear-gradient(90deg, var(--accent, #7c5cff), var(--accent-warm, #ff7a59));
+      }
+      #badge {
+        position: absolute;
+        left: 1540px;
+        top: 112px;
+        width: 240px;
+        height: 240px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        border-radius: 72px;
+        background: linear-gradient(140deg, #ffb36b 0%, #ff7a59 48%, #e8417a 100%);
+        color: #ffffff;
+      }
+      #badge-version { font-size: 92px; font-weight: 800; line-height: 96px; letter-spacing: -4px; }
+      #badge-label {
+        font-family: var(--font-mono, "JetBrains Mono"), monospace;
+        font-size: 24px;
+        font-weight: 700;
+        line-height: 32px;
+        letter-spacing: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="launch-intro"
+      data-start="0"
+      data-duration="5"
+      data-width="1920"
+      data-height="1080"
+      data-fps="30"
+    >
+      <div id="backdrop" class="clip" data-start="0" data-duration="5" data-track-index="0">
+        <div id="orb-violet" class="orb"></div>
+        <div id="orb-coral" class="orb"></div>
+        <div id="orb-cyan" class="orb"></div>
+      </div>
+
+      <section id="hero" class="clip" data-start="0" data-duration="5" data-track-index="1">
+        <p id="eyebrow">INTRODUCING</p>
+        <h1 id="wordmark">
+          <span id="word-hyper" class="word" data-fx="drop-shadow(opacity=45,direction=180,distance=14,softness=36)">Hyper</span>
+          <span id="word-rattle" class="word" data-effect='[{"effect_id":"ec.stylize.glow","params":{"glow_threshold":40,"glow_radius":42,"glow_intensity":0.8}},{"effect_id":"ec.perspective.dropshadow","params":{"opacity":45,"direction":180,"distance":14,"softness":36}}]'>Rattle</span>
+        </h1>
+        <p id="tagline">
+          <span class="word">HTML</span>
+          <span class="word">in.</span>
+          <span class="word strong">Cinema</span>
+          <span class="word strong">out.</span>
+        </p>
+        <div id="pills">
+          <div class="pill"><span class="dot"></span><span>Native GPU render</span></div>
+          <div class="pill"><span class="dot cool"></span><span>308 effects</span></div>
+          <div class="pill"><span class="dot warm"></span><span>Zero Chromium</span></div>
+        </div>
+        <div id="footer"><div id="rule"></div></div>
+      </section>
+
+      <div id="badge-clip" class="clip" data-start="0.9" data-duration="4.1" data-track-index="2">
+        <div
+          id="badge"
+          data-layer-style='[{"type":"drop-shadow","color":"#E8417A","opacity":55,"angle":90,"distance":24,"size":56}]'
+        >
+          <span id="badge-version">1.0</span>
+          <span id="badge-label">NEW</span>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true, defaults: { ease: "expo.out", duration: 0.9 } });
+
+      const drift = [
+        { id: "orb-violet", x: -120, y: -60 },
+        { id: "orb-coral", x: -90, y: -110 },
+        { id: "orb-cyan", x: 140, y: 80 },
+      ];
+      drift.forEach(({ id, x, y }) => {
+        tl.fromTo(`#${id}`, { x: 0, y: 0 }, { x, y, duration: 5, ease: "sine.inOut" }, 0);
+      });
+
+      tl.addLabel("title", 0.15)
+        .fromTo("#eyebrow", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.6 }, "title")
+        .fromTo(
+          "#wordmark .word",
+          { opacity: 0, y: 150, scale: 0.92 },
+          { opacity: 1, y: 0, scale: 1, stagger: 0.14 },
+          "title+=0.1",
+        )
+        .fromTo(
+          "#tagline .word",
+          { opacity: 0, y: 56 },
+          { opacity: 1, y: 0, duration: 0.7, stagger: 0.08 },
+          "title+=0.45",
+        )
+        .fromTo(
+          ".pill",
+          { opacity: 0, y: 44, scale: 0.86 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.6, ease: "back.out(1.7)", stagger: 0.1 },
+          "title+=0.85",
+        )
+        .fromTo(
+          "#rule",
+          { scaleX: 0, transformOrigin: "0% 50%" },
+          { scaleX: 1, duration: 1, ease: "power3.inOut" },
+          "<",
+        );
+
+      tl.addLabel("badge", 0.95)
+        .fromTo(
+          "#badge",
+          { scale: 0, rotation: -140 },
+          { scale: 1, rotation: 10, duration: 1.1, ease: "elastic.out(1, 0.55)" },
+          "badge",
+        )
+        .fromTo("#badge", { opacity: 0 }, { opacity: 1, duration: 0.15, ease: "none" }, "badge")
+        .to("#badge", { rotation: 4, duration: 2.2, ease: "sine.inOut" }, "badge+=1.4");
+
+      window.__timelines["launch-intro"] = tl;
+    </script>
+  </body>
+</html>
