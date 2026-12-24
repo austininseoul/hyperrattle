@@ -2,6 +2,8 @@
 
 **HyperRattle** combines Anthropic's **Rattle** (`anthropics/rattle`) + **RattleFX** (After Effects-class 32-bit HDR compositor, 308 effects, 3D ray-traced soft shadows, zero-FFmpeg codecs, formal AnTT proofs) with **HyperFrames** (HTML+CSS+JS/GSAP video authoring, agentic CLI, MCP tools, and browser studio) into a single pure-Rattle/Rust backend binary (`hyperframes` / `hyperrattle`) and a pure **Vite + TypeScript** browser studio (`web-studio/`).
 
+![HyperRattle vs. HyperFrames Benchmark](docs/benchmarks.png)
+
 - **Zero Chromium** required to lint, check, snapshot, or render MP4/HEVC/AV1/ProRes/WebM/GIF/EXR/dotLottie.
 - **Zero FFmpeg** required to decode, encode, or mux video and audio (`ldd` links only `libc`, `libm`, and `libgcc_s`).
 - **Production-compressed outputs smaller than FFmpeg `libx264`**: default H.264 High profile (CABAC + P/B-frames + CRF/VBR + LC-AAC audio muxing) plus compressed HEVC, AV1, WebM VP9, and ProRes 422 HQ powered by pure-Rust MIT/Apache-2.0 [`storytold/craft-libs`](https://github.com/storytold/craft-libs).
