@@ -7,7 +7,7 @@ use hyperframes_server::{HfError, store};
 use rattlefx_engine::gpu::adapter_info;
 use serde_json::{Value, json};
 
-use crate::cli::VerifyArgs;
+use crate::cli::{BrowserArgs, VerifyArgs};
 use crate::output::{CmdResult, Report};
 
 /// Longest tail of a failed step's output that is reported.
@@ -130,6 +130,18 @@ fn engine_checks(checks: &mut Vec<Check>) {
         });
         checks.push(check(name, true, result));
     }
+}
+
+pub fn browser(_a: &BrowserArgs) -> CmdResult {
+    Ok(Report::new(
+        json!({
+            "browser": "native",
+            "required": false,
+            "path": Value::Null,
+            "engine": "hyperrattle",
+        }),
+        "native (no browser required)",
+    ))
 }
 
 pub fn doctor() -> CmdResult {

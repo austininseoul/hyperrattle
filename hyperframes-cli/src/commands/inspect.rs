@@ -25,7 +25,16 @@ fn parse(path: &Path) -> Result<(PathBuf, CompositionDocument), HfError> {
 
 pub fn check(a: &CheckArgs) -> CmdResult {
     let (file, html, base) = read(&a.path)?;
-    let report = lint::lint(&html, Some(&base));
+    let mut report = lint::lint(&html, Some(&base));
+    if a.no_contrast {
+        report.findings.retain(|f| f.code != "low-contrast");
+        let count = |s: DiagnosticSeverity| report.findings.iter().filter(|f| f.severity == s).count();
+        report.error_count = count(DiagnosticSeverity::Error);
+        report.warning_count = count(DiagnosticSeverity::Warning);
+        report.info_count = count(DiagnosticSeverity::Info);
+    }
+    let failed = report.error_count > 0 || (a.strict && report.warning_count > 0);
+    report.ok = !failed;
     let file = file.display().to_string();
     let mut text = String::new();
     for f in &report.findings {
@@ -46,7 +55,7 @@ pub fn check(a: &CheckArgs) -> CmdResult {
     ));
     let mut body = json!(report);
     body["path"] = Value::String(file);
-    Ok(Report::new(body, text).failed_if(report.error_count > 0))
+    Ok(Report::new(body, text).failed_if(failed))
 }
 
 pub fn info(a: &PathArg) -> CmdResult {

@@ -1,8 +1,9 @@
 use std::io::Write;
 use std::net::IpAddr;
-use std::num::ParseFloatError;
+use std::num::{NonZeroUsize, ParseFloatError};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::str::FromStr;
 
 use clap::error::ErrorKind;
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
@@ -57,12 +58,79 @@ pub enum Command {
     Convert(ConvertArgs),
     /// Serve the live Web Studio for a project
     Preview(PreviewArgs),
+    /// Report browser requirement (HyperRattle renders natively without a browser)
+    Browser(BrowserArgs),
     /// Check the engine, GPU, encoders and optional verifiers
     Doctor,
     /// Run the formal verification and integrity checks
     Verify(VerifyArgs),
     /// Run the MCP server on stdio
     Mcp(McpArgs),
+}
+
+const MIN_DIMENSION: u32 = 16;
+const MAX_DIMENSION: u32 = 16384;
+
+const RESOLUTION_PRESETS: &[(&str, (u32, u32))] = &[
+    ("landscape", (1920, 1080)),
+    ("landscape-1080p", (1920, 1080)),
+    ("1080p", (1920, 1080)),
+    ("landscape-4k", (3840, 2160)),
+    ("4k", (3840, 2160)),
+    ("uhd", (3840, 2160)),
+    ("portrait", (1080, 1920)),
+    ("portrait-1080p", (1080, 1920)),
+    ("portrait-4k", (2160, 3840)),
+    ("square", (1080, 1080)),
+    ("1080p-square", (1080, 1080)),
+    ("square-4k", (2160, 2160)),
+    ("4k-square", (2160, 2160)),
+    ("720p", (1280, 720)),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolutionPreset {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl FromStr for ResolutionPreset {
+    type Err = String;
+
+    fn from_str(spec: &str) -> Result<Self, Self::Err> {
+        let trimmed = spec.trim();
+        if let Some(&(_, (width, height))) =
+            RESOLUTION_PRESETS.iter().find(|(name, _)| name.eq_ignore_ascii_case(trimmed))
+        {
+            return Ok(Self { width, height });
+        }
+        let Some((w_str, h_str)) = trimmed.split_once(['x', 'X']) else {
+            return Err(format!(
+                "Unknown resolution '{spec}'; use landscape, landscape-4k, portrait, portrait-4k, square, 720p, or <W>x<H>"
+            ));
+        };
+        let (Ok(width), Ok(height)) = (w_str.parse::<u32>(), h_str.parse::<u32>()) else {
+            return Err(format!("Invalid resolution '{spec}'; expected <W>x<H> with integer dimensions"));
+        };
+        if !(MIN_DIMENSION..=MAX_DIMENSION).contains(&width) || !(MIN_DIMENSION..=MAX_DIMENSION).contains(&height) {
+            return Err(format!(
+                "Resolution {width}x{height} out of range; dimensions must be {MIN_DIMENSION}..={MAX_DIMENSION}"
+            ));
+        }
+        Ok(Self { width, height })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BrowserAction {
+    Path,
+    Ensure,
+}
+
+#[derive(Debug, Args)]
+pub struct BrowserArgs {
+    #[arg(value_enum)]
+    pub action: Option<BrowserAction>,
 }
 
 #[derive(Debug, Args)]
@@ -80,6 +148,45 @@ pub struct CheckArgs {
     /// Upstream CLI compatibility flag; checks always evaluate fresh source
     #[arg(long)]
     pub no_cache: bool,
+    /// Fail on warnings as well as errors
+    #[arg(long)]
+    pub strict: bool,
+    /// Include info-level findings in output
+    #[arg(long)]
+    pub verbose: bool,
+    /// Upstream CLI compatibility flag: timeline sample count
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub samples: Option<u32>,
+    /// Upstream CLI compatibility flag: comma-separated sample timestamps in seconds
+    #[arg(long, value_delimiter = ',', value_parser = seconds, allow_hyphen_values = true)]
+    pub at: Vec<f64>,
+    /// Upstream CLI compatibility flag: sample tween transition boundaries
+    #[arg(long)]
+    pub at_transitions: bool,
+    /// Skip low-contrast warnings
+    #[arg(long)]
+    pub no_contrast: bool,
+    /// Upstream CLI compatibility flag: capture check snapshots
+    #[arg(long)]
+    pub snapshots: bool,
+    /// Upstream CLI compatibility flag: enable frame checks
+    #[arg(long)]
+    pub frame_check: bool,
+    /// Upstream CLI compatibility flag: streaming low-memory mode
+    #[arg(long)]
+    pub low_memory_mode: bool,
+    /// Upstream CLI compatibility flag: overflow pixel tolerance
+    #[arg(long)]
+    pub tolerance: Option<f64>,
+    /// Upstream CLI compatibility flag: timeout in milliseconds
+    #[arg(long)]
+    pub timeout: Option<f64>,
+    /// Upstream CLI compatibility flag: worker count
+    #[arg(long)]
+    pub workers: Option<NonZeroUsize>,
+    /// Upstream CLI compatibility flag: caption zone specification
+    #[arg(long)]
+    pub caption_zone: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -96,17 +203,26 @@ pub enum Template {
 pub struct InitArgs {
     #[arg(default_value = ".")]
     pub dir: PathBuf,
-    #[arg(long, value_enum, default_value = "blank")]
+    #[arg(long, visible_alias = "example", value_enum, default_value = "blank")]
     pub template: Template,
-    #[arg(long, value_parser = clap::value_parser!(u32).range(16..=16384))]
+    /// Resolution preset (landscape, landscape-4k, portrait, portrait-4k, square, 720p) or <W>x<H>
+    #[arg(long)]
+    pub resolution: Option<ResolutionPreset>,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(i64::from(MIN_DIMENSION)..=i64::from(MAX_DIMENSION)))]
     pub width: Option<u32>,
-    #[arg(long, value_parser = clap::value_parser!(u32).range(16..=16384))]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(i64::from(MIN_DIMENSION)..=i64::from(MAX_DIMENSION)))]
     pub height: Option<u32>,
     #[arg(long, allow_negative_numbers = true)]
     pub fps: Option<f64>,
     /// Seconds
     #[arg(long, allow_negative_numbers = true)]
     pub duration: Option<f64>,
+    /// Upstream CLI compatibility flag: workflow skill attribution
+    #[arg(long)]
+    pub skill: Option<String>,
+    /// Upstream CLI compatibility flag: skip interactive prompts
+    #[arg(long)]
+    pub non_interactive: bool,
     /// Do not write .mcp.json
     #[arg(long)]
     pub no_mcp: bool,
@@ -144,11 +260,17 @@ pub struct RenderArgs {
     /// Project directory, .html or .ecproj file
     #[arg(default_value = ".")]
     pub path: PathBuf,
+    /// Composition HTML file to render (resolved against path if relative)
+    #[arg(long, short = 'c')]
+    pub composition: Option<PathBuf>,
     #[arg(long, short)]
     pub output: Option<PathBuf>,
     /// h264 (or mp4), hevc, av1, prores (or mov), webm, gif, exr, png, jpeg or lottie; default: from the output extension, else h264
     #[arg(long)]
     pub format: Option<String>,
+    /// Output resolution preset (landscape, landscape-4k, portrait, portrait-4k, square, 720p) or <W>x<H>
+    #[arg(long)]
+    pub resolution: Option<ResolutionPreset>,
     /// Still formats: seconds
     #[arg(long, allow_negative_numbers = true)]
     pub time: Option<f64>,
@@ -173,6 +295,18 @@ pub struct RenderArgs {
     /// Emit all-IDR intra-only H.264 frames (fast, larger file)
     #[arg(long)]
     pub intra_only: bool,
+    /// Upstream CLI compatibility flag: worker count (>= 1)
+    #[arg(long)]
+    pub workers: Option<NonZeroUsize>,
+    /// Upstream CLI compatibility flag: workflow skill attribution
+    #[arg(long)]
+    pub skill: Option<String>,
+    /// Run lint before rendering and fail if any lint errors are present
+    #[arg(long)]
+    pub strict: bool,
+    /// Upstream CLI compatibility flag: HyperRattle always streams frames in bounded memory
+    #[arg(long)]
+    pub low_memory_mode: bool,
     #[command(flatten)]
     pub quality: QualityArgs,
 }
@@ -198,6 +332,12 @@ pub struct SnapshotArgs {
     /// Upstream CLI compatibility flag: omit automatic final frame and skip contact sheet when capturing one explicit --at frame
     #[arg(long)]
     pub no_end: bool,
+    /// Upstream CLI compatibility flag: selector or x,y,w,h zoom region
+    #[arg(long)]
+    pub zoom: Option<String>,
+    /// Upstream CLI compatibility flag: zoom density multiplier
+    #[arg(long)]
+    pub zoom_scale: Option<f64>,
     #[command(flatten)]
     pub quality: QualityArgs,
 }
@@ -365,6 +505,7 @@ pub fn main_entry() -> ExitCode {
         Command::ImportAep(a) => commands::media::import_aep(&a),
         Command::Convert(a) => commands::media::convert(&a),
         Command::Preview(a) => commands::preview::run(&a, cli.json),
+        Command::Browser(a) => commands::system::browser(&a),
         Command::Doctor => commands::system::doctor(),
         Command::Verify(a) => commands::system::verify(&a),
         Command::Mcp(a) => mcp::run(&a),

@@ -87,8 +87,12 @@ pub fn run(a: &InitArgs) -> CmdResult {
     if duration * fps < 1.0 {
         return Err(usage_error(format!("--duration {duration} is shorter than one frame at {fps} fps")));
     }
-    let target =
-        Target { width: a.width.unwrap_or(src.width), height: a.height.unwrap_or(src.height), fps, duration };
+    let target = Target {
+        width: a.width.or(a.resolution.map(|r| r.width)).unwrap_or(src.width),
+        height: a.height.or(a.resolution.map(|r| r.height)).unwrap_or(src.height),
+        fps,
+        duration,
+    };
 
     let mut files = vec![
         ("index.html", fill(src.html, &src, &target)?.into_bytes()),

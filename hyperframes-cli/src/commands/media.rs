@@ -84,10 +84,26 @@ impl Input {
     }
 }
 
+fn resolve_render_input(path: &Path, composition: Option<&Path>) -> PathBuf {
+    let Some(comp) = composition else {
+        return path.to_path_buf();
+    };
+    if comp.is_absolute() || comp.exists() {
+        return comp.to_path_buf();
+    }
+    let base = if path.is_dir() {
+        path
+    } else {
+        path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(path)
+    };
+    base.join(comp)
+}
+
 pub fn render(a: &RenderArgs) -> CmdResult {
     let (format, output) = render_target(a.format.as_deref(), a.output.as_deref())?;
     let mut req = RenderRequest::new(format);
     req.options = render_options(a.quality.scale, &a.quality.quality, &a.quality.backend)?;
+    req.resolution = a.resolution.map(|r| (r.width, r.height));
     (req.time, req.start, req.end, req.fps) = (a.time, a.start, a.end, a.fps);
     let preset = rattlefx_engine::export::EncodePreset::from_str_name(&a.preset)
         .ok_or_else(|| usage_error(format!("Unknown --preset '{}'; use speed, balanced or quality", a.preset)))?;
@@ -107,7 +123,20 @@ pub fn render(a: &RenderArgs) -> CmdResult {
     }
 
     let started = Instant::now();
-    let input = Input::open(&a.path)?;
+    let input_path = resolve_render_input(&a.path, a.composition.as_deref());
+    let input = Input::open(&input_path)?;
+    if a.strict
+        && let Source::Html(html) = &input.source
+    {
+        let report = hyperframes_server::lint::lint(html, Some(&input.dir));
+        if report.error_count > 0 {
+            return Err(HfError::new(
+                "lint-failed",
+                format!("{} has {} lint error(s); render aborted by --strict", input.path.display(), report.error_count),
+            )
+            .with_hint("Run `hyperframes check` to inspect and fix the errors"));
+        }
+    }
     let load_ms = started.elapsed().as_secs_f64() * 1000.0;
     let output = output.unwrap_or_else(|| input.project_dir().join(format!("{}.{}", input.name(), extension(format))));
     check_target(&input, &output)?;

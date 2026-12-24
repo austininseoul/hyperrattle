@@ -44,6 +44,8 @@ pub struct RenderRequest {
     pub fps: Option<f64>,
     /// Lottie only: write plain JSON instead of a dotLottie archive.
     pub lottie_json: bool,
+    /// Explicit output dimensions `(width, height)`, overriding `options.resolution_scale`.
+    pub resolution: Option<(u32, u32)>,
     /// Set to stop before the next frame with the code `cancelled`.
     pub cancel: Option<Arc<AtomicBool>>,
     pub options: RenderOptions,
@@ -52,7 +54,18 @@ pub struct RenderRequest {
 
 impl RenderRequest {
     pub fn new(format: ExportFormat) -> Self {
-        Self { format, time: None, start: None, end: None, fps: None, lottie_json: false, cancel: None, options: RenderOptions::default(), encode: VideoEncodeConfig::default() }
+        Self {
+            format,
+            time: None,
+            start: None,
+            end: None,
+            fps: None,
+            lottie_json: false,
+            resolution: None,
+            cancel: None,
+            options: RenderOptions::default(),
+            encode: VideoEncodeConfig::default(),
+        }
     }
 }
 
@@ -237,7 +250,12 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
                 out.fps = fps;
                 frame_times(req, duration, fps)?
             };
-            let scale = f64::from(req.options.resolution_scale);
+            let (options, resize_to) = resolve_render_resolution(&req.options, comp_w, comp_h, req.resolution);
+            let scale = f64::from(options.resolution_scale);
+            let (mem_w, mem_h) = match resize_to {
+                Some((tw, th)) => (f64::from(tw).max(f64::from(comp_w) * scale), f64::from(th).max(f64::from(comp_h) * scale)),
+                None => (f64::from(comp_w) * scale, f64::from(comp_h) * scale),
+            };
             let mix_start = req.start.unwrap_or(0.0).max(0.0);
             let mix_end = req.end.unwrap_or(duration).max(mix_start + 1.0 / out.fps.max(1.0));
             let audio_clip = if is_video(req.format) {
@@ -246,9 +264,9 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
             } else {
                 None
             };
-            if req.format == ExportFormat::Mp4H264 {
+            if req.format == ExportFormat::Mp4H264 && resize_to.is_none() {
                 let concurrency = std::thread::available_parallelism().map_or(4, |n| n.get()).min(times.len()).max(1);
-                check_memory(concurrency, f64::from(comp_w) * scale, f64::from(comp_h) * scale)?;
+                check_memory(concurrency, mem_w, mem_h)?;
                 let mut session = StudioSession::new();
                 session.project = project.clone();
                 let (bytes, w, h, render_ms, encode_ms) = session
@@ -257,7 +275,7 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
                         &times,
                         out.fps,
                         audio_clip.as_ref(),
-                        &req.options,
+                        &options,
                         &req.encode,
                         req.cancel.as_deref(),
                     )
@@ -277,10 +295,17 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
                 let busy_ms = out.timings.render_ms + out.timings.encode_ms;
                 out.timings.fps_achieved = if busy_ms > 0.0 { out.frames as f64 * 1000.0 / busy_ms } else { 0.0 };
             } else {
-                check_memory(times.len(), f64::from(comp_w) * scale, f64::from(comp_h) * scale)?;
+                check_memory(times.len(), mem_w, mem_h)?;
 
                 let render_started = Instant::now();
-                let images = render_times(project, comp_id, &times, &req.options, req.cancel.as_deref())?;
+                let mut images = render_times(project, comp_id, &times, &options, req.cancel.as_deref())?;
+                if let Some((tw, th)) = resize_to {
+                    for image in &mut images {
+                        if image.width != tw || image.height != th {
+                            *image = image.resize_bilinear(tw, th);
+                        }
+                    }
+                }
                 out.timings.render_ms = ms_since(render_started);
 
                 check_cancel(req.cancel.as_deref())?;
@@ -332,6 +357,34 @@ pub fn contact_sheet(images: &[ImageF32], times: &[f64], max_side: u32) -> Resul
 /// `count` times spread over the composition, each in the middle of its share.
 pub fn spread_times(count: usize, duration: f64) -> Vec<f64> {
     (0..count).map(|i| duration * (i as f64 + 0.5) / count as f64).collect()
+}
+
+fn resolve_render_resolution(
+    base: &RenderOptions,
+    comp_w: u32,
+    comp_h: u32,
+    resolution: Option<(u32, u32)>,
+) -> (RenderOptions, Option<(u32, u32)>) {
+    let mut options = base.clone();
+    let Some((target_w, target_h)) = resolution else {
+        return (options, None);
+    };
+    if comp_w == 0 || comp_h == 0 {
+        return (options, Some((target_w, target_h)));
+    }
+    let scale_x = f64::from(target_w) / f64::from(comp_w);
+    let scale_y = f64::from(target_h) / f64::from(comp_h);
+    let uniform = scale_x as f32;
+    let exact_native = (0.05..=4.0).contains(&uniform)
+        && ((comp_w as f32) * uniform).round().max(1.0) as u32 == target_w
+        && ((comp_h as f32) * uniform).round().max(1.0) as u32 == target_h;
+    if exact_native {
+        options.resolution_scale = uniform;
+        (options, None)
+    } else {
+        options.resolution_scale = scale_x.max(scale_y).clamp(0.05, 4.0) as f32;
+        (options, Some((target_w, target_h)))
+    }
 }
 
 fn render_times(
