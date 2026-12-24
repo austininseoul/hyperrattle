@@ -104,8 +104,19 @@ fn decode_one(name: &str) -> Option<char> {
         "cent" => '¢',
         "sect" => '§',
         "para" => '¶',
+        "lsaquo" => '\u{2039}',
+        "rsaquo" => '\u{203a}',
         "laquo" => '«',
         "raquo" => '»',
+        "sbquo" => '\u{201a}',
+        "bdquo" => '\u{201e}',
+        "minus" => '\u{2212}',
+        "prime" => '\u{2032}',
+        "Prime" => '\u{2033}',
+        "harr" => '\u{2194}',
+        "dagger" => '\u{2020}',
+        "Dagger" => '\u{2021}',
+        "permil" => '\u{2030}',
         "infin" => '∞',
         "asymp" => '≈',
         "ne" => '≠',
@@ -417,5 +428,48 @@ mod tests {
         let d = Dom::parse(&deep);
         assert_eq!(d.descendants(0).len(), 100_000);
         assert!(d.outer_html(1).len() > 500_000);
+    }
+
+    #[test]
+    fn decodes_html5_typography_entities() {
+        assert_eq!(decode_entities("&lsaquo; Notes"), "\u{2039} Notes");
+        let dom = Dom::parse("<span>&lsaquo; Notes</span>");
+        let span = dom.query_selector(0, "span").unwrap();
+        assert_eq!(dom.text_content(span), "\u{2039} Notes");
+
+        let cases = [
+            ("&lsaquo;", "\u{2039}"),
+            ("&rsaquo;", "\u{203A}"),
+            ("&laquo;", "\u{00AB}"),
+            ("&raquo;", "\u{00BB}"),
+            ("&mdash;", "\u{2014}"),
+            ("&ndash;", "\u{2013}"),
+            ("&hellip;", "\u{2026}"),
+            ("&nbsp;", "\u{00A0}"),
+            ("&middot;", "\u{00B7}"),
+            ("&bull;", "\u{2022}"),
+            ("&lsquo;", "\u{2018}"),
+            ("&rsquo;", "\u{2019}"),
+            ("&ldquo;", "\u{201C}"),
+            ("&rdquo;", "\u{201D}"),
+            ("&times;", "\u{00D7}"),
+            ("&copy;", "\u{00A9}"),
+            ("&reg;", "\u{00AE}"),
+            ("&trade;", "\u{2122}"),
+            ("&rarr;", "\u{2192}"),
+            ("&larr;", "\u{2190}"),
+            ("&uarr;", "\u{2191}"),
+            ("&darr;", "\u{2193}"),
+            ("&deg;", "\u{00B0}"),
+            ("&plusmn;", "\u{00B1}"),
+            ("&euro;", "\u{20AC}"),
+            ("&pound;", "\u{00A3}"),
+            ("&yen;", "\u{00A5}"),
+            ("&cent;", "\u{00A2}"),
+            ("&check;", "\u{2713}"),
+        ];
+        for (entity, expected) in cases {
+            assert_eq!(decode_entities(entity), expected, "entity {entity}");
+        }
     }
 }

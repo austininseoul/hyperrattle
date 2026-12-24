@@ -14,9 +14,10 @@ name = "rattlefx-cli"
 path = "src/bin/rattlefx_cli.rs"
 
 [features]
-default = ["gpu", "craft-codecs"]
+default = ["gpu", "craft-codecs", "embedded-fonts"]
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 craft-codecs = ["dep:craft-media", "dep:craft-video", "dep:craft-audio"]
+embedded-fonts = []
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tga", "gif", "tiff", "hdr"] }

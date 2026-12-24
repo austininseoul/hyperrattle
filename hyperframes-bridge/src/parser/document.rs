@@ -86,7 +86,8 @@ pub fn parse_document(html: &str, base_dir: Option<&Path>) -> Result<Composition
     diagnostics.extend(timing_diags);
     let duration = authored.unwrap_or_else(|| derived_duration(&dom, &clips, &script.timelines));
 
-    let state = styler.solve(&dom);
+    let text_hints = animated_text_hints(&dom, &mut tracks);
+    let state = styler.solve_with_text_hints(&dom, &text_hints);
     let mut dom = state.dom.clone();
     let clips: HashMap<NodeId, ClipTiming> = clips.into_iter().map(|c| (c.node, c)).collect();
     let mut merged = compile_css_animations(
@@ -545,6 +546,29 @@ impl Styler {
         solved
     }
 
+    fn solve_with_text_hints(&self, dom: &Dom, text_hints: &HashMap<NodeId, String>) -> Rc<Solved> {
+        if text_hints.is_empty() {
+            return self.solve(dom);
+        }
+        let mut dom = dom.clone();
+        let sheets = collect_stylesheets(&dom, self.viewport);
+        materialize_pseudo_elements(&mut dom, &sheets);
+        let styles = cascade(&dom, &sheets, &self.root_vars, self.viewport);
+        let mut layout_dom = dom.clone();
+        for (&n, text) in text_hints {
+            layout_dom.set_text_content(n, text);
+        }
+        let mut layout = layout(&layout_dom, &styles, self.root, self.viewport, &|n| self.natural(&layout_dom, n));
+        for &n in text_hints.keys() {
+            if let Some(Some(b)) = layout.boxes.get_mut(n) {
+                for line in &mut b.lines {
+                    line.text.clear();
+                }
+            }
+        }
+        Rc::new(Solved { dom, sheets, styles, layout })
+    }
+
     fn natural(&self, dom: &Dom, n: NodeId) -> Option<(f64, f64)> {
         let attr_size = || num_attr(dom, n, "width").zip(num_attr(dom, n, "height"));
         match dom.tag(n) {
@@ -745,6 +769,47 @@ fn reveal_animated_display(dom: &mut Dom, styler: &Styler, tracks: &mut TrackMap
             dom.set_attr(n, "style", &format!("{style};display:{mode} !important"));
         }
     }
+}
+
+/// Elements that start empty at `t = 0` but receive text from an animated `"text"` track need
+/// intrinsic measurement text during layout so flex/block siblings reserve non-overlapping boxes
+/// while keeping their `t = 0` rendered text empty.
+fn animated_text_hints(dom: &Dom, tracks: &mut TrackMap) -> HashMap<NodeId, String> {
+    let mut hints = HashMap::new();
+    for ((n, prop), keys) in tracks.iter_mut() {
+        if prop != "text"
+            || !dom.is_element(*n)
+            || !dom.child_elements(*n).is_empty()
+            || !dom.text_content(*n).trim().is_empty()
+        {
+            continue;
+        }
+        let longest = keys
+            .iter()
+            .filter_map(|k| match &k.value {
+                Value::String(s) => Some(s.clone()),
+                Value::Null => None,
+                other => Some(other.to_string()),
+            })
+            .filter(|s| !s.trim().is_empty())
+            .max_by_key(|s| s.len());
+        let Some(longest) = longest else {
+            continue;
+        };
+        if let Some(first) = keys.first().filter(|k| k.time > 0.0).cloned() {
+            keys.insert(
+                0,
+                HfKeyframeSpec {
+                    time: 0.0,
+                    value: Value::String(String::new()),
+                    easing: "hold".into(),
+                    ..first
+                },
+            );
+        }
+        hints.insert(*n, longest);
+    }
+    hints
 }
 
 // ---- timing + tracks ----
@@ -1370,5 +1435,55 @@ mod tests {
             assert!(doc.elements.iter().any(|e| !e.lines.is_empty()), "{name}: no text");
             assert!(doc.elements.iter().any(|e| !e.keyframes.is_empty()), "{name}: no keyframes");
         }
+    }
+
+    #[test]
+    fn flex_column_animated_text_reserves_intrinsic_height_without_overlap() {
+        let html = r#"<!doctype html><html><head><style>
+            html, body { margin: 0; }
+            #root { width: 1080px; height: 1920px; position: relative; }
+            .notes-body { display: flex; flex-direction: column; gap: 28px; padding: 96px 64px 0; }
+            .note-title { font-size: 58px; font-weight: 700; line-height: 1.18; color: #fff; }
+            .note-line { font-size: 42px; font-weight: 400; line-height: 1.38; color: #e5e5ea; }
+        </style></head><body>
+            <div id="root" data-composition-id="main" data-width="1080" data-height="1920" data-duration="4" data-fps="30">
+                <div id="notes-body" class="notes-body">
+                    <div id="note-p-0" class="note-title"></div>
+                    <div id="note-p-1" class="note-line"></div>
+                </div>
+            </div>
+            <script>
+                const p0 = document.getElementById("note-p-0");
+                const p1 = document.getElementById("note-p-1");
+                const t0 = "Cook4 HyperRattle Smoke";
+                const t1 = "Pure-Rust native rendering";
+                const tl = gsap.timeline({ paused: true });
+                const st = { f: 0 };
+                function paint(f) {
+                    p0.textContent = f >= 10 ? t0.slice(0, Math.min(t0.length, f - 9)) : "";
+                    p1.textContent = f >= 60 ? t1.slice(0, Math.min(t1.length, f - 59)) : "";
+                }
+                paint(0);
+                tl.to(st, { f: 120, duration: 4, ease: "none", onUpdate() { paint(Math.round(st.f)); } }, 0);
+                window.__timelines = { main: tl };
+            </script>
+        </body></html>"#;
+        let doc = parse(html);
+        let n0 = el(&doc, "note-p-0");
+        let n1 = el(&doc, "note-p-1");
+        assert!(n0.rect.height >= 58.0, "expected title intrinsic height >= 58px, got {}", n0.rect.height);
+        assert!(n1.rect.height >= 42.0, "expected line intrinsic height >= 42px, got {}", n1.rect.height);
+        assert!(
+            n1.rect.y >= n0.rect.y + n0.rect.height + 28.0 - 0.5,
+            "note-p-1 ({}) must sit below note-p-0 ({} + {} + 28)",
+            n1.rect.y,
+            n0.rect.y,
+            n0.rect.height
+        );
+        assert_eq!(n0.text, None, "t=0 static text must remain empty");
+        assert_eq!(n1.text, None, "t=0 static text must remain empty");
+        let first_t0 = n0.keyframes.iter().find(|k| k.property == "text").unwrap();
+        assert_eq!(first_t0.time, 0.0);
+        assert_eq!(first_t0.value.as_str(), Some(""));
     }
 }

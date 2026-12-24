@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
@@ -61,6 +61,15 @@ pub struct FontLibrary {
 }
 
 const MAX_GLYPH_CACHE_ENTRIES: usize = 8192;
+const MAX_FONT_DIR_DEPTH: usize = 8;
+
+#[cfg(feature = "embedded-fonts")]
+const EMBEDDED_FONTS: [(&str, &str, &[u8]); 4] = [
+    ("Inter", "Regular", include_bytes!("../../../assets/fonts/Inter-Regular.ttf")),
+    ("Inter", "Medium", include_bytes!("../../../assets/fonts/Inter-Medium.ttf")),
+    ("Inter", "SemiBold", include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf")),
+    ("JetBrains Mono", "Regular", include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
+];
 
 static GLOBAL_FONT_LIBRARY: OnceLock<FontLibrary> = OnceLock::new();
 
@@ -84,9 +93,10 @@ impl FontLibrary {
         }
     }
 
-    /// Searches standard asset font directories and loads all `.ttf`/`.otf` fonts found.
+    /// Searches project, embedded OFL fallback, and system font directories, loading all `.ttf`/`.otf` fonts found.
     pub fn load_default() -> Self {
         let mut lib = Self::empty();
+        let mut visited = HashSet::new();
         let mut candidate_dirs: Vec<PathBuf> = Vec::new();
         if let Ok(extra) = std::env::var("HYPERRATTLE_FONTS_DIR") {
             for part in extra.split(':') {
@@ -102,9 +112,6 @@ impl FontLibrary {
             PathBuf::from("../Fonts"),
             PathBuf::from("../assets/fonts"),
             PathBuf::from("../../assets/fonts"),
-            PathBuf::from("/usr/local/share/fonts/intro-kit"),
-            PathBuf::from("/usr/local/share/fonts"),
-            PathBuf::from("/home/antigravity/codejunkie99/rattlefx/assets/fonts"),
         ]);
         if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
             let m = PathBuf::from(manifest_dir);
@@ -114,10 +121,39 @@ impl FontLibrary {
 
         for dir in candidate_dirs {
             if dir.is_dir() {
-                let _ = lib.load_from_dir(&dir);
+                let _ = lib.load_from_dir_recursive_inner(&dir, 0, &mut visited);
             }
         }
+
+        #[cfg(feature = "embedded-fonts")]
+        {
+            lib.load_embedded_fonts();
+        }
+
+        for sys_dir in [Path::new("/usr/local/share/fonts"), Path::new("/usr/share/fonts")] {
+            if sys_dir.is_dir() {
+                let _ = lib.load_from_dir_recursive_inner(sys_dir, 0, &mut visited);
+            }
+        }
+
         lib
+    }
+
+    /// Registers the embedded SIL OFL fallback faces (`Inter`, `JetBrains Mono`) when not already loaded.
+    #[cfg(feature = "embedded-fonts")]
+    pub fn load_embedded_fonts(&mut self) -> usize {
+        let mut count = 0usize;
+        for (family, style, bytes) in EMBEDDED_FONTS {
+            let family_norm = normalize_family(family);
+            let (weight, italic) = parse_style(style);
+            if self.has_face(&family_norm, weight, italic) {
+                continue;
+            }
+            if self.register_font_bytes(family, style, bytes) {
+                count += 1;
+            }
+        }
+        count
     }
 
     /// Loads all `.ttf` and `.otf` font files from `dir`, returning the number of faces loaded.
@@ -128,34 +164,95 @@ impl FontLibrary {
 
         let mut paths: Vec<PathBuf> = entries
             .filter_map(|e| e.ok().map(|entry| entry.path()))
-            .filter(|p| {
-                p.is_file()
-                    && p.extension()
-                        .and_then(|ext| ext.to_str())
-                        .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf"))
-                        .unwrap_or(false)
-            })
+            .filter(|p| is_font_file(p))
             .collect();
         paths.sort();
 
         let mut count = 0usize;
         for path in paths {
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Unknown");
-            let (family, style) = split_filename_family_style(stem);
-            if self.register_font_bytes(&family, &style, &bytes) {
+            if self.load_font_file(&path) {
                 count += 1;
-            }
-            if !stem.eq_ignore_ascii_case(&family) {
-                let _ = self.register_font_bytes(stem, &style, &bytes);
             }
         }
         count
+    }
+
+    /// Recursively loads all `.ttf` and `.otf` font files under `dir`, returning the number of faces loaded.
+    pub fn load_from_dir_recursive(&mut self, dir: &Path) -> usize {
+        let mut visited = HashSet::new();
+        self.load_from_dir_recursive_inner(dir, 0, &mut visited)
+    }
+
+    fn load_from_dir_recursive_inner(
+        &mut self,
+        dir: &Path,
+        depth: usize,
+        visited: &mut HashSet<PathBuf>,
+    ) -> usize {
+        if depth > MAX_FONT_DIR_DEPTH {
+            return 0;
+        }
+        let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        if !visited.insert(canonical) {
+            return 0;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+
+        let mut files = Vec::new();
+        let mut subdirs = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                subdirs.push(path);
+            } else if is_font_file(&path) {
+                files.push(path);
+            }
+        }
+        files.sort();
+        subdirs.sort();
+
+        let mut count = 0usize;
+        for path in files {
+            if self.load_font_file(&path) {
+                count += 1;
+            }
+        }
+        for sub in subdirs {
+            count += self.load_from_dir_recursive_inner(&sub, depth + 1, visited);
+        }
+        count
+    }
+
+    fn load_font_file(&mut self, path: &Path) -> bool {
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Unknown");
+        let (family, style) = split_filename_family_style(stem);
+        let family_norm = normalize_family(&family);
+        let (weight, italic) = parse_style(&style);
+        if self.has_face(&family_norm, weight, italic) {
+            return false;
+        }
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        let loaded = self.register_font_bytes(&family, &style, &bytes);
+        if loaded && !stem.eq_ignore_ascii_case(&family) {
+            let stem_norm = normalize_family(stem);
+            if !self.has_face(&stem_norm, weight, italic) {
+                let _ = self.register_font_bytes(stem, &style, &bytes);
+            }
+        }
+        loaded
+    }
+
+    fn has_face(&self, family_norm: &str, weight: u16, italic: bool) -> bool {
+        self.faces
+            .iter()
+            .any(|f| f.family_norm == family_norm && f.weight == weight && f.italic == italic)
     }
 
     /// Parses and registers raw TrueType/OpenType font bytes under `(family, style)`.
@@ -187,6 +284,11 @@ impl FontLibrary {
     /// Returns true if at least one TrueType/OpenType font face is loaded.
     pub fn has_loaded_fonts(&self) -> bool {
         !self.faces.is_empty()
+    }
+
+    /// Iterates over loaded `(normalized_family, weight)` pairs.
+    pub fn loaded_faces(&self) -> impl Iterator<Item = (&str, u16)> + '_ {
+        self.faces.iter().map(|f| (f.family_norm.as_str(), f.weight))
     }
 
     /// Rasterizes `ch` at `px_size` pixels using the closest loaded font face or procedural fallback.
@@ -284,10 +386,23 @@ impl FontLibrary {
         if self.faces.is_empty() {
             return None;
         }
+        let raw_family = normalize_family(family);
         let target_family = canonical_family_alias(family);
         let (target_weight, target_italic) = parse_style(style);
 
-        // 1. Exact canonical family match.
+        // 1. Exact match on the requested family name if loaded directly (e.g. system or project fonts).
+        if !raw_family.is_empty()
+            && raw_family != target_family
+            && let Some(idx) = self.best_face_matching(
+                |f| f.family_norm == raw_family,
+                target_weight,
+                target_italic,
+            )
+        {
+            return Some(idx);
+        }
+
+        // 2. Exact canonical alias match.
         if let Some(idx) = self.best_face_matching(
             |f| f.family_norm == target_family,
             target_weight,
@@ -349,17 +464,24 @@ fn normalize_family(s: &str) -> String {
         .collect()
 }
 
+fn is_font_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf"))
+}
+
 fn canonical_family_alias(family: &str) -> String {
     let norm = normalize_family(family);
     match norm.as_str() {
         "" | "inter" | "sans" | "sansserif" | "arial" | "helvetica" | "helveticaneue"
-        | "roboto" | "segoeui" | "system" | "systemui" | "default" | "opensans" | "lato" => {
-            "inter".to_string()
-        }
-        "jetbrainsmono" | "mono" | "monospace" | "courier" | "couriernew" | "consolas"
-        | "menlo" | "monaco" | "firacode" | "sourcecodepro" | "ubuntumono" | "inconsolata" => {
-            "jetbrainsmono".to_string()
-        }
+        | "applesystem" | "blinkmacsystemfont" | "sfpro" | "sfprodisplay" | "sfprotext"
+        | "uisansserif" | "roboto" | "segoeui" | "system" | "systemui" | "default"
+        | "opensans" | "lato" => "inter".to_string(),
+        "jetbrainsmono" | "mono" | "monospace" | "uimonospace" | "sfmono" | "courier"
+        | "couriernew" | "consolas" | "menlo" | "monaco" | "firacode" | "sourcecodepro"
+        | "ubuntumono" | "inconsolata" => "jetbrainsmono".to_string(),
         _ => norm,
     }
 }
@@ -681,6 +803,38 @@ mod tests {
                 );
                 assert!(glyph.coverage.iter().any(|&c| c > 0.5));
             }
+        }
+    }
+
+    #[test]
+    fn recursive_dir_discovery_and_system_stack_aliases() {
+        let base = std::env::temp_dir().join(format!("hyperrattle-font-test-{}", std::process::id()));
+        let nested = base.join("truetype").join("custom");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&nested).unwrap();
+
+        let src_font = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/Inter-Regular.ttf");
+        std::fs::copy(&src_font, nested.join("NestedSans-Regular.ttf")).unwrap();
+
+        let mut lib = FontLibrary::empty();
+        assert_eq!(lib.load_from_dir_recursive(&base), 1);
+        assert!(lib.loaded_faces().any(|(f, w)| f == "nestedsans" && w == 400));
+        let glyph = lib.rasterize_glyph("NestedSans", "Regular", 'A', 48.0);
+        assert!(glyph.width > 10 && glyph.height > 10);
+
+        let _ = std::fs::remove_dir_all(&base);
+
+        #[cfg(feature = "embedded-fonts")]
+        {
+            let mut embedded = FontLibrary::empty();
+            assert_eq!(embedded.load_embedded_fonts(), 4);
+            let inter_a = embedded.rasterize_glyph("Inter", "Regular", 'A', 48.0);
+            for fam in ["-apple-system", "BlinkMacSystemFont", "Helvetica Neue", "Arial", "sans-serif", "system-ui"] {
+                let g = embedded.rasterize_glyph(fam, "Regular", 'A', 48.0);
+                assert_eq!(g.width, inter_a.width, "family {fam} should resolve to embedded Inter");
+            }
+            let lsaquo = embedded.rasterize_glyph("-apple-system", "SemiBold", '\u{2039}', 34.0);
+            assert!(lsaquo.width > 0 && lsaquo.height > 0);
         }
     }
 }

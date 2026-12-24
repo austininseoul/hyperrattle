@@ -1,8 +1,6 @@
 //! Text measurement on the engine's own font library, so layout matches rasterisation exactly.
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use rattlefx_engine::text::global_font_library;
 
@@ -44,7 +42,7 @@ pub fn engine_font_family(css_family: &str) -> String {
         if norm == "jetbrainsmono" {
             return MONO.to_string();
         }
-        if installed_faces().iter().any(|(family, _)| *family == norm) {
+        if global_font_library().loaded_faces().any(|(family, _)| family == norm) {
             return name.to_string();
         }
         if is_monospace(&norm) {
@@ -89,7 +87,12 @@ pub fn embolden(style: &ComputedStyle) -> Option<Embolden> {
 }
 
 fn heaviest_face(family: &str) -> u32 {
-    installed_faces().iter().filter(|(f, _)| f == family).map(|(_, w)| *w).max().unwrap_or(400)
+    global_font_library()
+        .loaded_faces()
+        .filter(|(f, _)| *f == family)
+        .map(|(_, w)| u32::from(w))
+        .max()
+        .unwrap_or(400)
 }
 
 /// Advance width in px, incl. kerning and letter-spacing. Weights without a loaded face continue the per-glyph
@@ -260,59 +263,6 @@ fn is_monospace(norm: &str) -> bool {
         )
 }
 
-/// `(normalised family, weight)` of the files the engine's `FontLibrary::load_default` picks up;
-/// the library itself exposes no enumeration.
-fn installed_faces() -> &'static [(String, u32)] {
-    static FACES: OnceLock<Vec<(String, u32)>> = OnceLock::new();
-    FACES.get_or_init(|| {
-        let mut dirs = vec![
-            PathBuf::from("/home/antigravity/codejunkie99/rattlefx/assets/fonts"),
-            PathBuf::from("assets/fonts"),
-            PathBuf::from("../assets/fonts"),
-            PathBuf::from("../../assets/fonts"),
-        ];
-        if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
-            let manifest = PathBuf::from(manifest);
-            dirs.push(manifest.join("assets/fonts"));
-            dirs.push(manifest.join("../assets/fonts"));
-        }
-        dirs.iter().map(|dir| scan_fonts(dir)).find(|faces| !faces.is_empty()).unwrap_or_default()
-    })
-}
-
-fn scan_fonts(dir: &Path) -> Vec<(String, u32)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-            if ext != "ttf" && ext != "otf" {
-                return None;
-            }
-            let stem = path.file_stem()?.to_str()?;
-            let (family, style) = stem.split_once('-').or_else(|| stem.split_once('_')).unwrap_or((stem, ""));
-            Some((normalize(family), style_weight(&normalize(style))))
-        })
-        .collect()
-}
-
-fn style_weight(norm: &str) -> u32 {
-    const NAMES: [(&str, u32); 8] = [
-        ("thin", 100),
-        ("extralight", 200),
-        ("light", 300),
-        ("semibold", 600),
-        ("extrabold", 800),
-        ("black", 900),
-        ("bold", 700),
-        ("medium", 500),
-    ];
-    NAMES.iter().find(|(name, _)| norm.contains(name)).map_or(400, |(_, weight)| *weight)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,6 +312,10 @@ mod tests {
     #[test]
     fn families_map_to_shipped_fonts() {
         assert_eq!(engine_font_family("\"Inter\", sans-serif"), "Inter");
+        assert_eq!(
+            engine_font_family("-apple-system, BlinkMacSystemFont, \"Helvetica Neue\", Arial, sans-serif"),
+            "Inter"
+        );
         assert_eq!(engine_font_family("'SF Mono', Menlo, monospace"), "JetBrains Mono");
         assert_eq!(engine_font_family("Georgia, serif"), "Inter");
         assert_eq!(engine_font_family(""), "Inter");

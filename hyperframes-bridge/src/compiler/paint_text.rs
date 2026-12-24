@@ -10,7 +10,7 @@ use crate::anim::apply_track;
 use crate::api::{HfElement, HfTextLine};
 use crate::css::color::parse_color;
 use crate::css::text::{engine_font_family, engine_font_style, embolden, fit_run, measure_text, transform_text};
-use crate::css::{BgImage, ComputedStyle, TextAlignCss};
+use crate::css::{BgImage, ComputedStyle, TextAlignCss, WhiteSpace};
 use crate::vfx::styles::shadow_to_layer_style;
 
 /// The engine's disk dilation grows an edge by half a pixel less than its radius.
@@ -81,6 +81,9 @@ fn animator(l: &mut Layer, uid: &mut u64, name: &str, set: impl FnOnce(&mut Text
 pub(super) fn paint(cx: &mut PaintCx<'_>, el: &HfElement, style: &ComputedStyle) -> Vec<Layer> {
     let text_keys = keys(el, "text");
     let mut lines = el.lines.clone();
+    let wrapped = !text_keys.is_empty()
+        && lines.len() > 1
+        && !matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre);
     if !text_keys.is_empty() {
         // The rest text may be empty (typed in later) or wrapped; one layer carries every value.
         let first = lines.first().cloned().unwrap_or_else(|| HfTextLine {
@@ -100,7 +103,7 @@ pub(super) fn paint(cx: &mut PaintCx<'_>, el: &HfElement, style: &ComputedStyle)
             continue;
         }
         let name = if i == 0 { format!("{}/text", el.id) } else { format!("{}/text{}", el.id, i + 1) };
-        paint_line(cx, el, style, line, &name, &mut out);
+        paint_line(cx, el, style, line, wrapped, &name, &mut out);
     }
     out
 }
@@ -110,6 +113,7 @@ fn paint_line(
     el: &HfElement,
     style: &ComputedStyle,
     line: &HfTextLine,
+    wrapped: bool,
     name: &str,
     out: &mut Vec<Layer>,
 ) {
@@ -133,7 +137,21 @@ fn paint_line(
     let width = if line.width > 0.0 { line.width } else { measure_text(&line.text, style) };
     // Content that changes size stays attached to the edge `text-align` pins.
     let mut at = [line.x, line.baseline];
-    if !text_keys.is_empty() || !size_keys.is_empty() || !keys(el, "letterSpacing").is_empty() {
+    if wrapped {
+        let pad_l = style.padding[3].resolve(el.rect.width) + style.border_width[3];
+        let pad_r = style.padding[1].resolve(el.rect.width) + style.border_width[1];
+        let content_w = (el.rect.width - pad_l - pad_r).max(1.0);
+        let (ascent, _, _) = rattlefx_engine::text::global_font_library()
+            .line_metrics(&doc.font_family, &doc.font_style, (doc.font_size as f32).clamp(1.0, 4096.0));
+        doc.box_size = Some([content_w, el.rect.height.max(style.line_height)]);
+        doc.align = match style.text_align {
+            TextAlignCss::Center => TextAlign::Center,
+            TextAlignCss::Right => TextAlign::Right,
+            TextAlignCss::Justify => TextAlign::JustifyLeft,
+            TextAlignCss::Left => TextAlign::Left,
+        };
+        at = [el.rect.x + pad_l, line.baseline - f64::from(ascent)];
+    } else if !text_keys.is_empty() || !size_keys.is_empty() || !keys(el, "letterSpacing").is_empty() {
         match style.text_align {
             TextAlignCss::Center => {
                 doc.align = TextAlign::Center;
