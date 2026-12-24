@@ -124,6 +124,11 @@ fn gradient_background(
         src: None,
         svg_markup: None,
         html_span: (0, 0),
+        parent: None,
+        timed: false,
+        lines: Vec::new(),
+        layer_styles: Vec::new(),
+        attrs: BTreeMap::new(),
     };
     Some(place(&el, doc, assets, project)?.main)
 }

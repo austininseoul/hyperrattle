@@ -770,6 +770,11 @@ fn add_layer(layer: &Layer, z: Option<String>, taken: &mut HashSet<String>, plan
         src: None,
         svg_markup: None,
         html_span: (0, 0),
+        parent: None,
+        timed: false,
+        lines: Vec::new(),
+        layer_styles: Vec::new(),
+        attrs: BTreeMap::new(),
     };
     diff_transform(&plain, layer, &id, Some(&shell), plan);
     diff_effects(&plain, layer, &id, plan);

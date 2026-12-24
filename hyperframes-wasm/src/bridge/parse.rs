@@ -633,6 +633,7 @@ impl<'a> Context<'a> {
             frame_tokens: BTreeMap::new(),
             diagnostics: out,
             raw_html: self.dom.html.to_owned(),
+            base_dir: None,
         }
     }
 
@@ -742,6 +743,11 @@ impl<'a> Context<'a> {
             src: self.source(media).map(str::to_owned).or_else(|| owned("data-composition-src")),
             svg_markup: (kind == HfElementKind::Svg).then(|| self.dom.slice(self.dom.nodes[media].span).to_owned()),
             html_span: node.span,
+            parent: None,
+            timed: node.value("data-start").is_some() || node.value("data-duration").is_some(),
+            lines: Vec::new(),
+            layer_styles: Vec::new(),
+            attrs: BTreeMap::new(),
         }
     }
 }
