@@ -1,0 +1,499 @@
+-- Suite 10: HyperFrames Timeline: Clip Timing, References, Splits, Rates, Ramps, Nesting & Lanes
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+-- Whole milliseconds; a yes/no function gives 1 or 0.
+
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use add-mul, mul-add, mul-le-mul, mul-le-mul_right, mul_comm
+from std.Path use ap, ◌≡◌
+from rattlefx.Time use div_exact, div_lower, div_mono, div_upper
+
+abbrev pub TL_SPLIT_EPS : ℕ
+TL_SPLIT_EPS = 30
+
+abbrev pub TL_RATE_UNIT : ℕ
+TL_RATE_UNIT = 1000
+
+abbrev pub TL_MIN_RATE : ℕ
+TL_MIN_RATE = 100
+
+abbrev pub TL_MAX_RATE : ℕ
+TL_MAX_RATE = 5000
+
+abbrev pub TL_MAX_REF_DEPTH : ℕ
+TL_MAX_REF_DEPTH = 64
+
+abbrev pub TL_TICKS_PER_MS : ℕ
+TL_TICKS_PER_MS = 600
+
+abbrev pub tl_ms_to_ticks : ℕ → ℕ
+tl_ms_to_ticks ms = ms * TL_TICKS_PER_MS
+
+abbrev pub tl_ticks_to_ms : ℕ → ℕ
+tl_ticks_to_ms ticks = ticks / TL_TICKS_PER_MS
+
+abbrev pub tl_derive_end : ℕ → ℕ → ℕ
+tl_derive_end s d = s + d
+
+abbrev pub tl_derive_duration : ℕ → ℕ → ℕ
+tl_derive_duration s e = e - s
+
+abbrev pub tl_end_is_consistent : ℕ → ℕ → ℕ → ℕ
+tl_end_is_consistent s d e = 1 - (((s + d) - e) + (e - (s + d)))
+
+abbrev pub tl_ref_after : ℕ → ℕ → ℕ
+tl_ref_after e offset = e + offset
+
+abbrev pub tl_ref_before : ℕ → ℕ → ℕ
+tl_ref_before e offset = e - offset
+
+abbrev pub tl_depth_next : ℕ → ℕ
+tl_depth_next depth = min (depth + 1) TL_MAX_REF_DEPTH
+
+abbrev pub tl_depth_left : ℕ → ℕ
+tl_depth_left depth = TL_MAX_REF_DEPTH - depth
+
+abbrev pub tl_can_split : ℕ → ℕ → ℕ → ℕ
+tl_can_split s d t = min 1 (min ((t + 1) - (s + TL_SPLIT_EPS)) ((s + d + 1) - (t + TL_SPLIT_EPS)))
+
+abbrev pub tl_split_left : ℕ → ℕ → ℕ
+tl_split_left s t = t - s
+
+abbrev pub tl_split_right : ℕ → ℕ → ℕ → ℕ
+tl_split_right s d t = (s + d) - t
+
+abbrev pub tl_clamp_rate : ℕ → ℕ
+tl_clamp_rate rate = max TL_MIN_RATE (min rate TL_MAX_RATE)
+
+abbrev pub tl_source_delta : ℕ → ℕ → ℕ
+tl_source_delta t rate = t * tl_clamp_rate rate / TL_RATE_UNIT
+
+abbrev pub tl_source_time : ℕ → ℕ → ℕ → ℕ → ℕ
+tl_source_time ms t rate md = min (ms + tl_source_delta t rate) md
+
+abbrev pub tl_ramp_rate_at : ℕ → ℕ → ℕ → ℕ → ℕ
+tl_ramp_rate_at r0 r1 d t =
+  (tl_clamp_rate r0 * (d - min t d) + tl_clamp_rate r1 * min t d) / d
+
+abbrev pub tl_ramp_area : ℕ → ℕ → ℕ → ℕ → ℕ
+tl_ramp_area a b d x = a * (x * (2 * d - x)) + b * (x * x)
+
+abbrev pub tl_ramp_delta : ℕ → ℕ → ℕ → ℕ → ℕ
+tl_ramp_delta r0 r1 d t =
+  tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t d) / (2000 * d)
+
+abbrev pub tl_ramp_time : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+tl_ramp_time ms r0 r1 d t md =
+  min (ms + (tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t d) +
+    ((t - d) * tl_clamp_rate r1) * (2 * d)) / (2000 * d)) md
+
+abbrev pub tl_nested_time : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+tl_nested_time p hs trim rate sub = min (trim + tl_source_delta (p - hs) rate) sub
+
+abbrev pub tl_nested_active : ℕ → ℕ → ℕ → ℕ
+tl_nested_active p hs hd = min 1 (min ((p + 1) - hs) ((hs + hd) - p))
+
+abbrev pub tl_cut_start : ℕ → ℕ → ℕ
+tl_cut_start s hs = max s hs
+
+abbrev pub tl_cut_end : ℕ → ℕ → ℕ → ℕ → ℕ
+tl_cut_end s e hs he = max (tl_cut_start s hs) (min e he)
+
+abbrev pub tl_lane_place : ℕ → ℕ → ℕ
+tl_lane_place lane s = max lane s
+
+abbrev pub tl_lane_next_end : ℕ → ℕ → ℕ → ℕ
+tl_lane_next_end lane s d = tl_lane_place lane s + d
+
+abbrev pub tl_lane_accepts : ℕ → ℕ → ℕ
+tl_lane_accepts lane s = min 1 ((s + 1) - lane)
+
+abbrev pub tl_overlap : ℕ → ℕ → ℕ → ℕ → ℕ
+tl_overlap s1 e1 s2 e2 = min 1 (min e1 e2 - max s1 s2)
+
+-- Milliseconds and engine ticks
+
+pub tl_ticks_round_trip : (ms : ℕ) → tl_ticks_to_ms (tl_ms_to_ticks ms) ≡ ms
+tl_ticks_round_trip ms = omega
+
+pub tl_ticks_to_ms_floor : (ticks : ℕ) →
+  (tl_ms_to_ticks (tl_ticks_to_ms ticks) ≤ ticks) ×
+  (ticks < tl_ms_to_ticks (tl_ticks_to_ms ticks) + TL_TICKS_PER_MS)
+tl_ticks_to_ms_floor ticks = (omega, omega)
+
+pub tl_ticks_to_ms_mono : (a b : ℕ) → a ≤ b → tl_ticks_to_ms a ≤ tl_ticks_to_ms b
+tl_ticks_to_ms_mono a b h = omega h
+
+-- End and duration of a clip
+
+pub tl_end_not_before_start : (s d : ℕ) → s ≤ tl_derive_end s d
+tl_end_not_before_start s d = omega
+
+pub tl_duration_of_derived_end : (s d : ℕ) → tl_derive_duration s (tl_derive_end s d) ≡ d
+tl_duration_of_derived_end s d = omega
+
+pub tl_end_of_derived_duration : (s e : ℕ) → s ≤ e → tl_derive_end s (tl_derive_duration s e) ≡ e
+tl_end_of_derived_duration s e h = omega h
+
+pub tl_duration_stops_at_zero : (s e : ℕ) → e ≤ s → tl_derive_duration s e ≡ 0
+tl_duration_stops_at_zero s e h = omega h
+
+pub tl_end_mono : (s1 s2 d1 d2 : ℕ) → s1 ≤ s2 → d1 ≤ d2 → tl_derive_end s1 d1 ≤ tl_derive_end s2 d2
+tl_end_mono s1 s2 d1 d2 hs hd = omega (hs, hd)
+
+pub tl_derived_end_is_consistent : (s d : ℕ) → tl_end_is_consistent s d (tl_derive_end s d) ≡ 1
+tl_derived_end_is_consistent s d = omega
+
+pub tl_consistent_end_is_derived : (s d e : ℕ) → 1 ≤ tl_end_is_consistent s d e → e ≡ tl_derive_end s d
+tl_consistent_end_is_derived s d e h = omega h
+
+-- Relative starts and the depth of a reference chain
+
+pub tl_ref_after_before : (e o : ℕ) → tl_ref_before (tl_ref_after e o) o ≡ e
+tl_ref_after_before e o = omega
+
+pub tl_ref_before_exact : (e o : ℕ) → o ≤ e → tl_ref_after (tl_ref_before e o) o ≡ e
+tl_ref_before_exact e o h = omega h
+
+pub tl_ref_before_clamps : (e o : ℕ) → e ≤ o → tl_ref_before e o ≡ 0
+tl_ref_before_clamps e o h = omega h
+
+pub tl_ref_brackets_end : (e o : ℕ) → (tl_ref_before e o ≤ e) × (e ≤ tl_ref_after e o)
+tl_ref_brackets_end e o = (omega, omega)
+
+pub tl_ref_after_mono : (e1 e2 o : ℕ) → e1 ≤ e2 → tl_ref_after e1 o ≤ tl_ref_after e2 o
+tl_ref_after_mono e1 e2 o h = omega h
+
+pub tl_ref_before_mono : (e1 e2 o : ℕ) → e1 ≤ e2 → tl_ref_before e1 o ≤ tl_ref_before e2 o
+tl_ref_before_mono e1 e2 o h = omega h
+
+pub tl_depth_bounded : (depth : ℕ) → tl_depth_next depth ≤ TL_MAX_REF_DEPTH
+tl_depth_bounded depth = omega
+
+pub tl_depth_left_decreases : (depth : ℕ) → depth < TL_MAX_REF_DEPTH →
+  tl_depth_left (tl_depth_next depth) < tl_depth_left depth
+tl_depth_left_decreases depth h = omega h
+
+pub tl_depth_stops : (depth : ℕ) → TL_MAX_REF_DEPTH ≤ depth → tl_depth_left (tl_depth_next depth) ≡ 0
+tl_depth_stops depth h = omega h
+
+-- Splits
+
+pub tl_split_sum : (s d t : ℕ) → 1 ≤ tl_can_split s d t → tl_split_left s t + tl_split_right s d t ≡ d
+tl_split_sum s d t h = omega h
+
+pub tl_split_halves_long_enough : (s d t : ℕ) → 1 ≤ tl_can_split s d t →
+  (TL_SPLIT_EPS ≤ tl_split_left s t) × (TL_SPLIT_EPS ≤ tl_split_right s d t)
+tl_split_halves_long_enough s d t h = (omega h, omega h)
+
+pub tl_split_left_ends_at_cut : (s d t : ℕ) → 1 ≤ tl_can_split s d t → tl_derive_end s (tl_split_left s t) ≡ t
+tl_split_left_ends_at_cut s d t h = omega h
+
+pub tl_split_right_keeps_end : (s d t : ℕ) → 1 ≤ tl_can_split s d t →
+  tl_derive_end t (tl_split_right s d t) ≡ tl_derive_end s d
+tl_split_right_keeps_end s d t h = omega h
+
+pub tl_split_short_refused : (s d t : ℕ) → d < 2 * TL_SPLIT_EPS → tl_can_split s d t ≡ 0
+tl_split_short_refused s d t h = omega h
+
+pub tl_split_long_accepted : (s d t : ℕ) → s + TL_SPLIT_EPS ≤ t → t + TL_SPLIT_EPS ≤ s + d →
+  tl_can_split s d t ≡ 1
+tl_split_long_accepted s d t h1 h2 = omega (h1, h2)
+
+-- Constant playback rate
+
+pub tl_rate_in_bounds : (r : ℕ) → (TL_MIN_RATE ≤ tl_clamp_rate r) × (tl_clamp_rate r ≤ TL_MAX_RATE)
+tl_rate_in_bounds r = (omega, omega)
+
+pub tl_rate_idempotent : (r : ℕ) → tl_clamp_rate (tl_clamp_rate r) ≡ tl_clamp_rate r
+tl_rate_idempotent r = omega
+
+pub tl_rate_identity : (r : ℕ) → TL_MIN_RATE ≤ r → r ≤ TL_MAX_RATE → tl_clamp_rate r ≡ r
+tl_rate_identity r h1 h2 = omega (h1, h2)
+
+pub tl_rate_mono : (r1 r2 : ℕ) → r1 ≤ r2 → tl_clamp_rate r1 ≤ tl_clamp_rate r2
+tl_rate_mono r1 r2 h = omega h
+
+pub tl_source_delta_mono : (t1 t2 r : ℕ) → t1 ≤ t2 → tl_source_delta t1 r ≤ tl_source_delta t2 r
+tl_source_delta_mono t1 t2 r h =
+  let h1 : t1 * tl_clamp_rate r ≤ t2 * tl_clamp_rate r = mul-le-mul_right (tl_clamp_rate r) h in
+  div_mono (t1 * tl_clamp_rate r) (t2 * tl_clamp_rate r) TL_RATE_UNIT omega h1
+
+pub tl_source_delta_mono_rate : (t r1 r2 : ℕ) → r1 ≤ r2 → tl_source_delta t r1 ≤ tl_source_delta t r2
+tl_source_delta_mono_rate t r1 r2 h =
+  let h1 : tl_clamp_rate r1 ≤ tl_clamp_rate r2 = tl_rate_mono r1 r2 h in
+  let h2 : t ≤ t = omega in
+  let h3 : t * tl_clamp_rate r1 ≤ t * tl_clamp_rate r2 = mul-le-mul h2 h1 in
+  div_mono (t * tl_clamp_rate r1) (t * tl_clamp_rate r2) TL_RATE_UNIT omega h3
+
+pub tl_source_delta_identity : (t : ℕ) → tl_source_delta t TL_RATE_UNIT ≡ t
+tl_source_delta_identity t = omega
+
+pub tl_source_time_bounded : (ms t r md : ℕ) → tl_source_time ms t r md ≤ md
+tl_source_time_bounded ms t r md = omega
+
+pub tl_source_time_not_before_in_point : (ms t r md : ℕ) → ms ≤ md → ms ≤ tl_source_time ms t r md
+tl_source_time_not_before_in_point ms t r md h = omega h
+
+pub tl_source_time_mono : (ms t1 t2 r md : ℕ) → t1 ≤ t2 →
+  tl_source_time ms t1 r md ≤ tl_source_time ms t2 r md
+tl_source_time_mono ms t1 t2 r md h =
+  let h1 : tl_source_delta t1 r ≤ tl_source_delta t2 r = tl_source_delta_mono t1 t2 r h in
+  omega h1
+
+-- Linear speed ramp: its rate, and the source time as the exact integral of the rate
+
+pub tl_ramp_rate_between : (r0 r1 d t lo hi : ℕ) → 0 < d →
+  lo ≤ tl_clamp_rate r0 → lo ≤ tl_clamp_rate r1 → tl_clamp_rate r0 ≤ hi → tl_clamp_rate r1 ≤ hi →
+  (lo ≤ tl_ramp_rate_at r0 r1 d t) × (tl_ramp_rate_at r0 r1 d t ≤ hi)
+tl_ramp_rate_between r0 r1 d t lo hi hd l0 l1 u0 u1 =
+  let e1 : (d - min t d) + min t d ≡ d = omega in
+  let a1 : lo * (d - min t d) ≤ tl_clamp_rate r0 * (d - min t d) = mul-le-mul_right (d - min t d) l0 in
+  let a2 : lo * min t d ≤ tl_clamp_rate r1 * min t d = mul-le-mul_right (min t d) l1 in
+  let a3 : lo * ((d - min t d) + min t d) ≡ lo * (d - min t d) + lo * min t d =
+    mul-add lo (d - min t d) (min t d) in
+  let a4 : lo * ((d - min t d) + min t d) ≡ lo * d = ap (λ n. lo * n) e1 in
+  let a5 : lo * d ≤ tl_clamp_rate r0 * (d - min t d) + tl_clamp_rate r1 * min t d = omega (a1, a2, a3, a4) in
+  let b1 : tl_clamp_rate r0 * (d - min t d) ≤ hi * (d - min t d) = mul-le-mul_right (d - min t d) u0 in
+  let b2 : tl_clamp_rate r1 * min t d ≤ hi * min t d = mul-le-mul_right (min t d) u1 in
+  let b3 : hi * ((d - min t d) + min t d) ≡ hi * (d - min t d) + hi * min t d =
+    mul-add hi (d - min t d) (min t d) in
+  let b4 : hi * ((d - min t d) + min t d) ≡ hi * d = ap (λ n. hi * n) e1 in
+  let b5 : (hi + 1) * d ≡ hi * d + 1 * d = add-mul hi 1 d in
+  let b6 : tl_clamp_rate r0 * (d - min t d) + tl_clamp_rate r1 * min t d < (hi + 1) * d =
+    omega (hd, b1, b2, b3, b4, b5) in
+  (div_lower (tl_clamp_rate r0 * (d - min t d) + tl_clamp_rate r1 * min t d) lo d hd a5,
+    div_upper (tl_clamp_rate r0 * (d - min t d) + tl_clamp_rate r1 * min t d) hi d hd b6)
+
+pub tl_ramp_rate_in_bounds : (r0 r1 d t : ℕ) → 0 < d →
+  (TL_MIN_RATE ≤ tl_ramp_rate_at r0 r1 d t) × (tl_ramp_rate_at r0 r1 d t ≤ TL_MAX_RATE)
+tl_ramp_rate_in_bounds r0 r1 d t hd =
+  tl_ramp_rate_between r0 r1 d t TL_MIN_RATE TL_MAX_RATE hd omega omega omega omega
+
+pub tl_ramp_rate_at_start : (r0 r1 d : ℕ) → 0 < d → tl_ramp_rate_at r0 r1 d 0 ≡ tl_clamp_rate r0
+tl_ramp_rate_at_start r0 r1 d hd =
+  let h1 : (tl_clamp_rate r0 * d + 0) / d ≡ tl_clamp_rate r0 = div_exact (tl_clamp_rate r0) d 0 hd in
+  let e1 : min 0 d ≡ 0 = omega in
+  let e2 : d - min 0 d ≡ d = omega in
+  let h2 : tl_clamp_rate r0 * (d - min 0 d) ≡ tl_clamp_rate r0 * d = ap (λ n. tl_clamp_rate r0 * n) e2 in
+  let h3 : tl_clamp_rate r1 * min 0 d ≡ tl_clamp_rate r1 * 0 = ap (λ n. tl_clamp_rate r1 * n) e1 in
+  let h4 : tl_clamp_rate r0 * (d - min 0 d) + tl_clamp_rate r1 * min 0 d ≡ tl_clamp_rate r0 * d + 0 =
+    omega (h2, h3) in
+  let h5 : tl_ramp_rate_at r0 r1 d 0 ≡ (tl_clamp_rate r0 * d + 0) / d = ap (λ n. n / d) h4 in
+  omega (h1, h5)
+
+pub tl_ramp_rate_after_end : (r0 r1 d t : ℕ) → 0 < d → d ≤ t → tl_ramp_rate_at r0 r1 d t ≡ tl_clamp_rate r1
+tl_ramp_rate_after_end r0 r1 d t hd ht =
+  let h1 : (tl_clamp_rate r1 * d + 0) / d ≡ tl_clamp_rate r1 = div_exact (tl_clamp_rate r1) d 0 hd in
+  let e1 : min t d ≡ d = omega ht in
+  let e2 : d - min t d ≡ 0 = omega ht in
+  let h2 : tl_clamp_rate r0 * (d - min t d) ≡ tl_clamp_rate r0 * 0 = ap (λ n. tl_clamp_rate r0 * n) e2 in
+  let h3 : tl_clamp_rate r1 * min t d ≡ tl_clamp_rate r1 * d = ap (λ n. tl_clamp_rate r1 * n) e1 in
+  let h4 : tl_clamp_rate r0 * (d - min t d) + tl_clamp_rate r1 * min t d ≡ tl_clamp_rate r1 * d + 0 =
+    omega (h2, h3) in
+  let h5 : tl_ramp_rate_at r0 r1 d t ≡ (tl_clamp_rate r1 * d + 0) / d = ap (λ n. n / d) h4 in
+  omega (h1, h5)
+
+pub tl_ramp_area_mono : (a b d x y : ℕ) → x ≤ y → y ≤ d → tl_ramp_area a b d x ≤ tl_ramp_area a b d y
+tl_ramp_area_mono a b d x y hxy hy =
+  let e1 : x + (y - x) ≡ y = omega hxy in
+  let e2 : (2 * d - y) + (y - x) ≡ 2 * d - x = omega (hxy, hy) in
+  let h1 : (x + (y - x)) * (2 * d - y) ≡ x * (2 * d - y) + (y - x) * (2 * d - y) =
+    add-mul x (y - x) (2 * d - y) in
+  let h2 : (x + (y - x)) * (2 * d - y) ≡ y * (2 * d - y) = ap (λ n. n * (2 * d - y)) e1 in
+  let h3 : x * ((2 * d - y) + (y - x)) ≡ x * (2 * d - y) + x * (y - x) = mul-add x (2 * d - y) (y - x) in
+  let h4 : x * ((2 * d - y) + (y - x)) ≡ x * (2 * d - x) = ap (λ n. x * n) e2 in
+  let h5 : x ≤ 2 * d - y = omega (hxy, hy) in
+  let h6 : x * (y - x) ≤ (2 * d - y) * (y - x) = mul-le-mul_right (y - x) h5 in
+  let h7 : (2 * d - y) * (y - x) ≡ (y - x) * (2 * d - y) = mul_comm (2 * d - y) (y - x) in
+  let h8 : x * (2 * d - x) ≤ y * (2 * d - y) = omega (h1, h2, h3, h4, h6, h7) in
+  let h9 : x * x ≤ y * y = mul-le-mul hxy hxy in
+  let ha : a ≤ a = omega in
+  let hb : b ≤ b = omega in
+  let k1 : a * (x * (2 * d - x)) ≤ a * (y * (2 * d - y)) = mul-le-mul ha h8 in
+  let k2 : b * (x * x) ≤ b * (y * y) = mul-le-mul hb h9 in
+  omega (k1, k2)
+
+pub tl_ramp_delta_zero : (r0 r1 d : ℕ) → 0 < d → tl_ramp_delta r0 r1 d 0 ≡ 0
+tl_ramp_delta_zero r0 r1 d hd = grind (hd)
+
+pub tl_ramp_delta_mono : (r0 r1 d t1 t2 : ℕ) → 0 < d → t1 ≤ t2 →
+  tl_ramp_delta r0 r1 d t1 ≤ tl_ramp_delta r0 r1 d t2
+tl_ramp_delta_mono r0 r1 d t1 t2 hd h =
+  let h1 : min t1 d ≤ min t2 d = omega h in
+  let h2 : min t2 d ≤ d = omega in
+  let h3 : tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t1 d) ≤
+    tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t2 d) =
+    tl_ramp_area_mono (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t1 d) (min t2 d) h1 h2 in
+  let h4 : 0 < 2000 * d = omega hd in
+  div_mono (tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t1 d))
+    (tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t2 d)) (2000 * d) h4 h3
+
+pub tl_ramp_area_full : (a b d : ℕ) → tl_ramp_area a b d d ≡ ((a + b) * d) * d
+tl_ramp_area_full a b d =
+  let e1 : 2 * d - d ≡ d = omega in
+  let e2 : a * (d * (2 * d - d)) ≡ a * (d * d) = ap (λ n. a * (d * n)) e1 in
+  let e3 : (a + b) * (d * d) ≡ a * (d * d) + b * (d * d) = add-mul a b (d * d) in
+  let e4 : (a + b) * (d * d) ≡ ((a + b) * d) * d = grind in
+  omega (e2, e3, e4)
+
+pub tl_ramp_div_cancel : (y d : ℕ) → 0 < d → (y * d) / (2000 * d) ≡ y / 2000
+tl_ramp_div_cancel y d hd =
+  let k : 0 < 2000 * d = omega hd in
+  let q1 : y / 2000 * 2000 ≤ y = omega in
+  let q2 : y + 1 ≤ (y / 2000 + 1) * 2000 = omega in
+  let m1 : (y / 2000 * 2000) * d ≤ y * d = mul-le-mul_right d q1 in
+  let m2 : (y + 1) * d ≤ ((y / 2000 + 1) * 2000) * d = mul-le-mul_right d q2 in
+  let m3 : (y / 2000 * 2000) * d ≡ y / 2000 * (2000 * d) = grind in
+  let m4 : ((y / 2000 + 1) * 2000) * d ≡ (y / 2000 + 1) * (2000 * d) = grind in
+  let m5 : (y + 1) * d ≡ y * d + 1 * d = add-mul y 1 d in
+  let n1 : y / 2000 * (2000 * d) ≤ y * d = omega (m1, m3) in
+  let n2 : y * d < (y / 2000 + 1) * (2000 * d) = omega (hd, m2, m4, m5) in
+  let p1 : y / 2000 ≤ (y * d) / (2000 * d) = div_lower (y * d) (y / 2000) (2000 * d) k n1 in
+  let p2 : (y * d) / (2000 * d) ≤ y / 2000 = div_upper (y * d) (y / 2000) (2000 * d) k n2 in
+  omega (p1, p2)
+
+pub tl_ramp_delta_at_end : (r0 r1 d t : ℕ) → 0 < d → d ≤ t →
+  tl_ramp_delta r0 r1 d t ≡ ((tl_clamp_rate r0 + tl_clamp_rate r1) * d) / 2000
+tl_ramp_delta_at_end r0 r1 d t hd ht =
+  let e1 : min t d ≡ d = omega ht in
+  let e2 : tl_ramp_delta r0 r1 d t ≡
+    tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d d / (2000 * d) =
+    ap (λ n. tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d n / (2000 * d)) e1 in
+  let e3 : tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d d ≡
+    ((tl_clamp_rate r0 + tl_clamp_rate r1) * d) * d =
+    tl_ramp_area_full (tl_clamp_rate r0) (tl_clamp_rate r1) d in
+  let e4 : tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d d / (2000 * d) ≡
+    (((tl_clamp_rate r0 + tl_clamp_rate r1) * d) * d) / (2000 * d) = ap (λ n. n / (2000 * d)) e3 in
+  let e5 : (((tl_clamp_rate r0 + tl_clamp_rate r1) * d) * d) / (2000 * d) ≡
+    ((tl_clamp_rate r0 + tl_clamp_rate r1) * d) / 2000 =
+    tl_ramp_div_cancel ((tl_clamp_rate r0 + tl_clamp_rate r1) * d) d hd in
+  omega (e2, e4, e5)
+
+pub tl_ramp_area_bounded : (a b d x m : ℕ) → x ≤ d → a ≤ m → b ≤ m →
+  tl_ramp_area a b d x ≤ m * (x * (2 * d))
+tl_ramp_area_bounded a b d x m hx ha hb =
+  let h1 : a * (x * (2 * d - x)) ≤ m * (x * (2 * d - x)) = mul-le-mul_right (x * (2 * d - x)) ha in
+  let h2 : b * (x * x) ≤ m * (x * x) = mul-le-mul_right (x * x) hb in
+  let h3 : x * ((2 * d - x) + x) ≡ x * (2 * d - x) + x * x = mul-add x (2 * d - x) x in
+  let e1 : (2 * d - x) + x ≡ 2 * d = omega hx in
+  let h4 : x * ((2 * d - x) + x) ≡ x * (2 * d) = ap (λ n. x * n) e1 in
+  let h5 : x * (2 * d - x) + x * x ≡ x * (2 * d) = omega (h3, h4) in
+  let h6 : m * (x * (2 * d - x) + x * x) ≡ m * (x * (2 * d)) = ap (λ n. m * n) h5 in
+  let h7 : m * (x * (2 * d - x) + x * x) ≡ m * (x * (2 * d - x)) + m * (x * x) =
+    mul-add m (x * (2 * d - x)) (x * x) in
+  omega (h1, h2, h6, h7)
+
+pub tl_ramp_delta_bounded : (r0 r1 d t : ℕ) → 0 < d → tl_ramp_delta r0 r1 d t ≤ 5 * t
+tl_ramp_delta_bounded r0 r1 d t hd =
+  let h1 : tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t d) ≤
+    TL_MAX_RATE * (min t d * (2 * d)) =
+    tl_ramp_area_bounded (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t d) TL_MAX_RATE omega omega omega in
+  let h2 : (5 * min t d + 1) * (2000 * d) ≡ 5000 * (min t d * (2 * d)) + 2000 * d = grind in
+  let k : 0 < 2000 * d = omega hd in
+  let h3 : tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t d) <
+    (5 * min t d + 1) * (2000 * d) = omega (h1, h2, k) in
+  let h4 : tl_ramp_delta r0 r1 d t ≤ 5 * min t d =
+    div_upper (tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t d)) (5 * min t d) (2000 * d) k h3 in
+  omega h4
+
+pub tl_ramp_time_bounded : (ms r0 r1 d t md : ℕ) → 0 < d → ms ≤ md →
+  (ms ≤ tl_ramp_time ms r0 r1 d t md) × (tl_ramp_time ms r0 r1 d t md ≤ md)
+tl_ramp_time_bounded ms r0 r1 d t md hd h = (omega h, omega)
+
+pub tl_ramp_time_mono : (ms r0 r1 d t1 t2 md : ℕ) → 0 < d → t1 ≤ t2 →
+  tl_ramp_time ms r0 r1 d t1 md ≤ tl_ramp_time ms r0 r1 d t2 md
+tl_ramp_time_mono ms r0 r1 d t1 t2 md hd h =
+  let h1 : min t1 d ≤ min t2 d = omega h in
+  let h2 : min t2 d ≤ d = omega in
+  let h3 : tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t1 d) ≤
+    tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t2 d) =
+    tl_ramp_area_mono (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t1 d) (min t2 d) h1 h2 in
+  let h4 : t1 - d ≤ t2 - d = omega h in
+  let h5 : (t1 - d) * tl_clamp_rate r1 ≤ (t2 - d) * tl_clamp_rate r1 =
+    mul-le-mul_right (tl_clamp_rate r1) h4 in
+  let h6 : ((t1 - d) * tl_clamp_rate r1) * (2 * d) ≤ ((t2 - d) * tl_clamp_rate r1) * (2 * d) =
+    mul-le-mul_right (2 * d) h5 in
+  let h7 : tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t1 d) +
+    ((t1 - d) * tl_clamp_rate r1) * (2 * d) ≤
+    tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t2 d) +
+    ((t2 - d) * tl_clamp_rate r1) * (2 * d) = omega (h3, h6) in
+  let h8 : 0 < 2000 * d = omega hd in
+  let h9 : (tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t1 d) +
+    ((t1 - d) * tl_clamp_rate r1) * (2 * d)) / (2000 * d) ≤
+    (tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t2 d) +
+    ((t2 - d) * tl_clamp_rate r1) * (2 * d)) / (2000 * d) =
+    div_mono (tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t1 d) +
+    ((t1 - d) * tl_clamp_rate r1) * (2 * d))
+    (tl_ramp_area (tl_clamp_rate r0) (tl_clamp_rate r1) d (min t2 d) +
+    ((t2 - d) * tl_clamp_rate r1) * (2 * d)) (2000 * d) h8 h7 in
+  omega h9
+
+-- Nested compositions and host slots
+
+pub tl_nested_in_bounds : (p hs trim r sub : ℕ) → trim ≤ sub →
+  (trim ≤ tl_nested_time p hs trim r sub) × (tl_nested_time p hs trim r sub ≤ sub)
+tl_nested_in_bounds p hs trim r sub h = (omega h, omega)
+
+pub tl_nested_mono : (p1 p2 hs trim r sub : ℕ) → p1 ≤ p2 →
+  tl_nested_time p1 hs trim r sub ≤ tl_nested_time p2 hs trim r sub
+tl_nested_mono p1 p2 hs trim r sub h =
+  let h1 : p1 - hs ≤ p2 - hs = omega h in
+  let h2 : tl_source_delta (p1 - hs) r ≤ tl_source_delta (p2 - hs) r =
+    tl_source_delta_mono (p1 - hs) (p2 - hs) r h1 in
+  omega h2
+
+pub tl_nested_starts_at_trim : (p hs trim r sub : ℕ) → p ≤ hs → trim ≤ sub →
+  tl_nested_time p hs trim r sub ≡ trim
+tl_nested_starts_at_trim p hs trim r sub hp ht =
+  let h1 : p - hs ≤ 0 = omega hp in
+  let h2 : tl_source_delta (p - hs) r ≤ tl_source_delta 0 r = tl_source_delta_mono (p - hs) 0 r h1 in
+  let h3 : tl_source_delta 0 r ≡ 0 = omega in
+  omega (h2, h3, ht)
+
+pub tl_nested_identity : (p hs sub : ℕ) → hs ≤ p → p ≤ hs + sub →
+  hs + tl_nested_time p hs 0 TL_RATE_UNIT sub ≡ p
+tl_nested_identity p hs sub h1 h2 = omega (h1, h2)
+
+pub tl_nested_active_window : (p hs hd : ℕ) → 1 ≤ tl_nested_active p hs hd → (hs ≤ p) × (p < hs + hd)
+tl_nested_active_window p hs hd h = (omega h, omega h)
+
+pub tl_nested_inactive_at_end : (p hs hd : ℕ) → hs + hd ≤ p → tl_nested_active p hs hd ≡ 0
+tl_nested_inactive_at_end p hs hd h = omega h
+
+pub tl_cut_ordered : (s e hs he : ℕ) → tl_cut_start s hs ≤ tl_cut_end s e hs he
+tl_cut_ordered s e hs he = omega
+
+pub tl_cut_inside_host : (s e hs he : ℕ) → s ≤ he → hs ≤ he →
+  (hs ≤ tl_cut_start s hs) × (tl_cut_end s e hs he ≤ he)
+tl_cut_inside_host s e hs he h1 h2 = (omega, omega (h1, h2))
+
+pub tl_cut_keeps_inner_span : (s e hs he : ℕ) → hs ≤ s → s ≤ e → e ≤ he →
+  (tl_cut_start s hs ≡ s) × (tl_cut_end s e hs he ≡ e)
+tl_cut_keeps_inner_span s e hs he h1 h2 h3 = (omega h1, omega (h1, h2, h3))
+
+-- Lanes
+
+pub tl_lane_end_mono : (lane s d : ℕ) → lane ≤ tl_lane_next_end lane s d
+tl_lane_end_mono lane s d = omega
+
+pub tl_lane_accepted_not_moved : (lane s : ℕ) → 1 ≤ tl_lane_accepts lane s → tl_lane_place lane s ≡ s
+tl_lane_accepted_not_moved lane s h = omega h
+
+pub tl_lane_refused_would_move : (lane s : ℕ) → tl_lane_accepts lane s ≡ 0 → s < tl_lane_place lane s
+tl_lane_refused_would_move lane s h = omega h
+
+pub tl_lane_neighbours_disjoint : (lane s1 d1 s2 d2 : ℕ) →
+  let e1 = tl_lane_next_end lane s1 d1 in
+  tl_overlap (tl_lane_place lane s1) e1 (tl_lane_place e1 s2) (tl_lane_next_end e1 s2 d2) ≡ 0
+tl_lane_neighbours_disjoint lane s1 d1 s2 d2 = omega
+
+pub tl_lane_disjoint_transitive : (s1 e1 s2 e2 s3 e3 : ℕ) → e1 ≤ s2 → s2 ≤ e2 → e2 ≤ s3 →
+  tl_overlap s1 e1 s3 e3 ≡ 0
+tl_lane_disjoint_transitive s1 e1 s2 e2 s3 e3 h1 h2 h3 = omega (h1, h2, h3)
+
+pub tl_overlap_symmetric : (s1 e1 s2 e2 : ℕ) → tl_overlap s1 e1 s2 e2 ≡ tl_overlap s2 e2 s1 e1
+tl_overlap_symmetric s1 e1 s2 e2 = omega
+
+pub tl_overlap_has_common_time : (s1 e1 s2 e2 x : ℕ) → s1 ≤ x → x < e1 → s2 ≤ x → x < e2 →
+  tl_overlap s1 e1 s2 e2 ≡ 1
+tl_overlap_has_common_time s1 e1 s2 e2 x h1 h2 h3 h4 = omega (h1, h2, h3, h4)

@@ -12,4 +12,7 @@ vector crates/vector/src/lib.rt global alloc geom color surface
 compose crates/compose/src/lib.rt global alloc time geom color keyframe surface vector
 audio crates/audio/src/lib.rt global alloc time
 project crates/project/src/lib.rt global alloc time geom color keyframe surface vector compose audio
+hf_timeline crates/hf_timeline/src/lib.rt
+hf_layout crates/hf_layout/src/lib.rt
+hf_html_patch crates/hf_html_patch/src/lib.rt
 cli crates/cli/src/main.rt global alloc bump os time geom color keyframe surface vector compose audio project

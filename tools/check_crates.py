@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare crates.txt, BUILD.bazel and tools/rattle_to_rust.py with the folder crates/.
 
+A crate has its Bazel rule in the BUILD.bazel of the root, or in a BUILD.bazel of its own folder.
 The script needs only the standard library. It prints each difference and then stops with
 exit code 1.
 """
@@ -29,18 +30,19 @@ def crate_list():
     return {name: (path, deps) for name, path, *deps in rows}
 
 
-def eval_srcs_node(node):
+def eval_srcs_node(node, package=""):
     """Evaluate a Bazel srcs attribute: either a list literal or glob([...])."""
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "glob":
         patterns = ast.literal_eval(node.args[0])
         matched = set()
         for pat in patterns:
-            full_pat = os.path.join(ROOT, pat)
+            full_pat = os.path.join(ROOT, package, pat)
             for hit in pyglob.glob(full_pat, recursive=True):
                 if os.path.isfile(hit):
                     matched.add(os.path.relpath(hit, ROOT).replace(os.sep, "/"))
         return sorted(matched), patterns
-    return ast.literal_eval(node), None
+    prefix = f"{package}/" if package else ""
+    return [prefix + source for source in ast.literal_eval(node)], None
 
 
 def infer_crate_name(target_name, kind, sources, patterns):
@@ -55,9 +57,21 @@ def infer_crate_name(target_name, kind, sources, patterns):
 
 
 def bazel_targets():
-    """The targets of BUILD.bazel. Handles literal lists and glob([...]) expressions."""
+    """The targets of the root's BUILD.bazel and of each crates/NAME/BUILD.bazel."""
+    targets = package_targets("")
+    for file in sorted(pyglob.glob(os.path.join(ROOT, "crates", "*", "BUILD.bazel"))):
+        package = os.path.relpath(os.path.dirname(file), ROOT).replace(os.sep, "/")
+        for name, target in package_targets(package).items():
+            if name in targets:
+                raise SystemExit(f"error: two BUILD.bazel files have a rule for the crate {name}")
+            targets[name] = target
+    return targets
+
+
+def package_targets(package):
+    """The targets of one BUILD.bazel. Handles literal lists and glob([...]) expressions."""
     targets = {}
-    for node in ast.parse(read("BUILD.bazel")).body:
+    for node in ast.parse(read(package, "BUILD.bazel")).body:
         if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
             continue
         call = node.value
@@ -71,9 +85,9 @@ def bazel_targets():
             if kw.arg == "name":
                 name = ast.literal_eval(kw.value)
             elif kw.arg == "srcs":
-                sources, patterns = eval_srcs_node(kw.value)
+                sources, patterns = eval_srcs_node(kw.value, package)
             elif kw.arg == "deps":
-                deps = [d.removeprefix(":") for d in ast.literal_eval(kw.value)]
+                deps = [d.rsplit(":", 1)[-1] for d in ast.literal_eval(kw.value)]
         if name is None:
             continue
         crate_key = infer_crate_name(name, call.func.id, sources, patterns)

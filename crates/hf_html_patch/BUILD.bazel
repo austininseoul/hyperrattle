@@ -1,0 +1,3 @@
+load("@rules_rattle//rattle:defs.bzl", "rattle_library")
+
+rattle_library(name = "hf_html_patch", srcs = glob(["src/**/*.rt"]), deps = [])

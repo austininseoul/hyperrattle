@@ -109,3 +109,69 @@ RenderSafety.exr_scanline_bytes rt_core::project::validate_comp_header 7680 8
 RenderSafety.prores_slice_count rt_core::project::validate_comp_header 512/4
 RenderSafety.frame_bytes_f32 rt_core::project::validate_comp_header 7680 4320
 RenderSafety.undo_push_len rt_core::project::count_active_layers 500 500
+
+# Suite 10: HyperFramesTimeline (crates/hf_timeline/src/lib.rt -> rt_core::hf_timeline)
+HyperFramesTimeline.tl_ms_to_ticks rt_core::hf_timeline::ms_to_ticks 1099511627776
+HyperFramesTimeline.tl_ticks_to_ms rt_core::hf_timeline::ticks_to_ms 659706976665600
+HyperFramesTimeline.tl_derive_end rt_core::hf_timeline::derive_end 1099511627776 1099511627776
+HyperFramesTimeline.tl_derive_duration rt_core::hf_timeline::derive_duration 1099511627776 1099511627776
+HyperFramesTimeline.tl_end_is_consistent rt_core::hf_timeline::end_is_consistent 30/1 30/1 61/1
+HyperFramesTimeline.tl_ref_after rt_core::hf_timeline::ref_start_after 1099511627776 1099511627776
+HyperFramesTimeline.tl_ref_before rt_core::hf_timeline::ref_start_before 1099511627776 1099511627776
+HyperFramesTimeline.tl_depth_next rt_core::hf_timeline::ref_depth_next 200/1
+HyperFramesTimeline.tl_depth_left rt_core::hf_timeline::ref_depth_left 200/1
+HyperFramesTimeline.tl_can_split rt_core::hf_timeline::can_split 20/5 120/1 150/1
+HyperFramesTimeline.tl_split_left rt_core::hf_timeline::split_left_duration 1099511627776 1099511627776
+HyperFramesTimeline.tl_split_right rt_core::hf_timeline::split_right_duration 1099511627776 1099511627776 1099511627776
+HyperFramesTimeline.tl_clamp_rate rt_core::hf_timeline::clamp_rate 6000/1
+HyperFramesTimeline.tl_source_delta rt_core::hf_timeline::source_delta 1099511627776 6000
+HyperFramesTimeline.tl_source_time rt_core::hf_timeline::source_time 1099511627776 1099511627776 6000 5497558138880
+HyperFramesTimeline.tl_ramp_rate_at rt_core::hf_timeline::ramp_rate_at 6000 6000 28800000 28800000
+HyperFramesTimeline.tl_ramp_delta rt_core::hf_timeline::ramp_source_delta 6000 6000 28800000 28800000
+HyperFramesTimeline.tl_ramp_time rt_core::hf_timeline::ramp_source_time 28800000 6000 6000 28800000 57600000 288000000
+HyperFramesTimeline.tl_nested_time rt_core::hf_timeline::nested_local_time 1099511627776 1099511627776 1099511627776 6000 5497558138880
+HyperFramesTimeline.tl_nested_active rt_core::hf_timeline::nested_active 80/1 30/1 30/1
+HyperFramesTimeline.tl_cut_start rt_core::hf_timeline::cut_to_host_start 1099511627776 1099511627776
+HyperFramesTimeline.tl_cut_end rt_core::hf_timeline::cut_to_host_end 1099511627776 1099511627776 1099511627776 1099511627776
+HyperFramesTimeline.tl_lane_place rt_core::hf_timeline::lane_place 1099511627776 1099511627776
+HyperFramesTimeline.tl_lane_next_end rt_core::hf_timeline::lane_next_end 1099511627776 1099511627776 1099511627776
+HyperFramesTimeline.tl_lane_accepts rt_core::hf_timeline::lane_accepts 200/1 200/1
+HyperFramesTimeline.tl_overlap rt_core::hf_timeline::intervals_overlap 12/1 12/1 12/1 12/1
+
+# Suite 11: HyperFramesLayout (crates/hf_layout/src/lib.rt -> rt_core::hf_layout)
+HyperFramesLayout.LY_ACTION_SAFE_PCT rt_core::hf_layout::ACTION_SAFE_PCT
+HyperFramesLayout.LY_TITLE_SAFE_PCT rt_core::hf_layout::TITLE_SAFE_PCT
+HyperFramesLayout.ly_contain_len rt_core::hf_layout::contain_len 65536 65536 65536 65536
+HyperFramesLayout.ly_cover_len rt_core::hf_layout::cover_len 65536 65536 65536 65536
+HyperFramesLayout.ly_nonempty rt_core::hf_layout::both_nonempty 2/1 2/1 2/1 2/1
+HyperFramesLayout.ly_fit_len rt_core::hf_layout::fit_contain 65536 65536 65536 65536
+HyperFramesLayout.ly_even_down rt_core::hf_layout::even_down 65536/1
+HyperFramesLayout.ly_even_up rt_core::hf_layout::even_up 65536/1
+HyperFramesLayout.ly_fit_even_len rt_core::hf_layout::fit_even_len 200/1 200/1
+HyperFramesLayout.ly_center_offset rt_core::hf_layout::center_offset 65536/257 65536/257
+HyperFramesLayout.ly_crop_offset rt_core::hf_layout::crop_offset 65536/257 65536/257
+HyperFramesLayout.ly_action_margin rt_core::hf_layout::action_margin 65536/1
+HyperFramesLayout.ly_title_margin rt_core::hf_layout::title_margin 65536/1
+HyperFramesLayout.ly_action_len rt_core::hf_layout::action_safe_len 65536/1
+HyperFramesLayout.ly_title_len rt_core::hf_layout::title_safe_len 65536/1
+HyperFramesLayout.ly_flex_used rt_core::hf_layout::flex_used 65536 4096 65536
+HyperFramesLayout.ly_flex_free rt_core::hf_layout::flex_free 65536/257 65536/257
+HyperFramesLayout.ly_lead_center rt_core::hf_layout::flex_lead_center 65536/1
+HyperFramesLayout.ly_lead_end rt_core::hf_layout::flex_lead_end 65536/16
+HyperFramesLayout.ly_between_shift rt_core::hf_layout::between_shift 65536 4096 4096
+HyperFramesLayout.ly_flex_offset rt_core::hf_layout::flex_offset 65536 65536 4096 65536
+HyperFramesLayout.ly_between_offset rt_core::hf_layout::between_offset 65536 4096 65536 4096 65536
+HyperFramesLayout.ly_map_coord rt_core::hf_layout::map_coord 65536 65536 65536
+HyperFramesLayout.ly_clamp_len rt_core::hf_layout::clamp_len 65536/257 65536/257
+HyperFramesLayout.ly_clamp_pos rt_core::hf_layout::clamp_pos 60/2 60/2 60/2
+
+# Suite 12: HyperFramesPatch (crates/hf_html_patch/src/lib.rt -> rt_core::hf_html_patch)
+HyperFramesPatch.hp_span_valid rt_core::hf_html_patch::span_valid 40/1 40/1 40/1
+HyperFramesPatch.hp_span_len rt_core::hf_html_patch::span_len 1099511627776 1099511627776
+HyperFramesPatch.hp_disjoint rt_core::hf_html_patch::spans_disjoint 12/1 12/1 12/1 12/1
+HyperFramesPatch.hp_contains rt_core::hf_html_patch::span_contains 40/1 40/1 40/1
+HyperFramesPatch.hp_patched_len rt_core::hf_html_patch::patched_len 1099511627776 1099511627776 1099511627776 1099511627776
+HyperFramesPatch.hp_patched_total rt_core::hf_html_patch::patched_total 1099511627776 1099511627776 1099511627776
+HyperFramesPatch.hp_remap rt_core::hf_html_patch::remap_offset 16/1 16/1 16/1 16/1
+HyperFramesPatch.hp_inv_end rt_core::hf_html_patch::inverse_patch 1099511627776 1099511627776
+HyperFramesPatch.hp_len_preserving rt_core::hf_html_patch::is_length_preserving 40/1 40/1 40/1

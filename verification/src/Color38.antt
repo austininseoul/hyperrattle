@@ -241,10 +241,10 @@ pub normal_fits_u8 : (d s : ℕ) → blend_normal d s ≤ 255
 normal_fits_u8 d s = omega
 
 pub dissolve_fits_u8 : (d s a thr : ℕ) → d ≤ 255 → s ≤ 255 → blend_dissolve d s a thr ≤ 255
-dissolve_fits_u8 d s a thr hd hs = omega (hd, hs)
+dissolve_fits_u8 d s a thr hd hs = grind (hd, hs)
 
 pub dissolve_zero_alpha_dst : (d s thr : ℕ) → blend_dissolve d s 0 thr ≡ d
-dissolve_zero_alpha_dst d s thr = omega
+dissolve_zero_alpha_dst d s thr = grind
 
 -- Darken group (Modes 4-9: Darken, Multiply, ColorBurn, ClassicColorBurn, LinearBurn, DarkerColor)
 
@@ -279,7 +279,7 @@ pub multiply_absorb_black : (d : ℕ) → blend_multiply d 0 ≡ 0
 multiply_absorb_black d = omega
 
 pub color_burn_fits_u8 : (d s : ℕ) → blend_color_burn d s ≤ 255
-color_burn_fits_u8 d s = omega
+color_burn_fits_u8 d s = grind
 
 pub linear_burn_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_linear_burn d s ≤ 255
 linear_burn_fits_u8 d s hd hs = omega (hd, hs)
@@ -291,7 +291,7 @@ pub linear_burn_identity_white : (d : ℕ) → d ≤ 255 → blend_linear_burn d
 linear_burn_identity_white d hd = omega hd
 
 pub darker_color_fits_u8 : (d s dl sl : ℕ) → d ≤ 255 → s ≤ 255 → blend_darker_color d s dl sl ≤ 255
-darker_color_fits_u8 d s dl sl hd hs = omega (hd, hs)
+darker_color_fits_u8 d s dl sl hd hs = grind (hd, hs)
 
 -- Lighten group (Modes 10-16: Add, Lighten, Screen, ColorDodge, ClassicColorDodge, LinearDodge, LighterColor)
 
@@ -331,36 +331,36 @@ pub screen_absorb_white : (d : ℕ) → blend_screen d 255 ≡ 255
 screen_absorb_white d = omega
 
 pub color_dodge_fits_u8 : (d s : ℕ) → blend_color_dodge d s ≤ 255
-color_dodge_fits_u8 d s = omega
+color_dodge_fits_u8 d s = grind
 
 pub lighter_color_fits_u8 : (d s dl sl : ℕ) → d ≤ 255 → s ≤ 255 → blend_lighter_color d s dl sl ≤ 255
-lighter_color_fits_u8 d s dl sl hd hs = omega (hd, hs)
+lighter_color_fits_u8 d s dl sl hd hs = grind (hd, hs)
 
 -- Contrast group (Modes 17-23: Overlay, SoftLight, HardLight, LinearLight, VividLight, PinLight, HardMix)
 
 pub overlay_fits_u8 : (d s : ℕ) → blend_overlay d s ≤ 255
-overlay_fits_u8 d s = omega
+overlay_fits_u8 d s = grind
 
 pub soft_light_dark_fits_u8 : (d s : ℕ) → d ≤ 255 → blend_soft_light_dark d s ≤ 255
 soft_light_dark_fits_u8 d s hd = omega hd
 
 pub hard_light_fits_u8 : (d s : ℕ) → blend_hard_light d s ≤ 255
-hard_light_fits_u8 d s = omega
+hard_light_fits_u8 d s = grind
 
 pub linear_light_fits_u8 : (d s : ℕ) → blend_linear_light d s ≤ 255
 linear_light_fits_u8 d s = omega
 
 pub vivid_light_fits_u8 : (d s : ℕ) → blend_vivid_light d s ≤ 255
-vivid_light_fits_u8 d s = omega
+vivid_light_fits_u8 d s = grind
 
 pub pin_light_fits_u8 : (d s : ℕ) → d ≤ 255 → s ≤ 255 → blend_pin_light d s ≤ 255
-pin_light_fits_u8 d s hd hs = omega (hd, hs)
+pin_light_fits_u8 d s hd hs = grind (hd, hs)
 
 pub hard_mix_binary : (d s : ℕ) → (blend_hard_mix d s ≡ 0) ⊎ (blend_hard_mix d s ≡ 255)
-hard_mix_binary d s = omega
+hard_mix_binary d s = grind
 
 pub hard_mix_fits_u8 : (d s : ℕ) → blend_hard_mix d s ≤ 255
-hard_mix_fits_u8 d s = omega
+hard_mix_fits_u8 d s = grind
 
 -- Comparative group (Modes 24-28: Difference, ClassicDifference, Exclusion, Subtract, Divide)
 
@@ -411,7 +411,7 @@ pub subtract_identity_black : (d : ℕ) → blend_subtract d 0 ≡ d
 subtract_identity_black d = omega
 
 pub divide_fits_u8 : (d s : ℕ) → blend_divide d s ≤ 255
-divide_fits_u8 d s = omega
+divide_fits_u8 d s = grind
 
 -- HSL Component group (Modes 29-32: Hue, Saturation, Color, Luminosity)
 

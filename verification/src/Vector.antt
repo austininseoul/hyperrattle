@@ -15,6 +15,9 @@ MAX_REPEATER_COPIES = 1000
 abbrev pub MAX_STROKE_WIDTH : ℕ
 MAX_STROKE_WIDTH = 100000
 
+abbrev pub RECT_PATH_VERTS : ℕ
+RECT_PATH_VERTS = 4
+
 abbrev pub trim_clamp : ℕ → ℕ
 trim_clamp v = min v TRIM_SCALE
 
@@ -104,7 +107,7 @@ polystar_verts_ge_6 pts = omega
 pub polystar_verts_even : (pts : ℕ) → polystar_verts pts % 2 ≡ 0
 polystar_verts_even pts = omega
 
-pub rect_path_verts_4 : 4 ≡ 4
+pub rect_path_verts_4 : RECT_PATH_VERTS ≡ 4
 rect_path_verts_4 = refl
 
 -- Bounding box inclusion & union algebra

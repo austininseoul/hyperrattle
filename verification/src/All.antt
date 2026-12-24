@@ -1,4 +1,4 @@
--- Master Aggregator Suite: Re-exports all 9 RattleFX proof modules and binds all 383 theorems
+-- Master Aggregator Suite: Re-exports all 12 RattleFX proof modules and binds all 537 theorems
 -- into `rattlefx_verified_suite` so `antt-core` checks the complete verification graph.
 
 from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
@@ -92,7 +92,7 @@ pub from rattlefx.Surface use
     pixel_flip_v_involution, pixel_idx, rgba_buf_size, rgba_byte_offset, rgba_offset_in_bounds,
     rgba_size_no_overflow_16k, row_stride_4_aligned
 pub from rattlefx.Vector use
-    MAX_REPEATER_COPIES, MAX_STROKE_WIDTH, TRIM_SCALE, bbox_contains_point, bbox_union_comm_max,
+    MAX_REPEATER_COPIES, MAX_STROKE_WIDTH, RECT_PATH_VERTS, TRIM_SCALE, bbox_contains_point, bbox_union_comm_max,
     bbox_union_comm_min, bbox_union_covers_left, bbox_union_covers_right, bbox_union_max,
     bbox_union_min, bbox_union_preserves_order, bbox_union_widens, bbox_width, edge_count_closed,
     edge_count_open, edge_count_open_lt_closed, polystar_verts, polystar_verts_even,
@@ -140,6 +140,62 @@ pub from rattlefx.RenderSafety use
     queue_progress_pct, queue_remaining_le_total, redo_conserves_history, source_output_disjoint,
     source_output_gap_pos, undo_conserves_history, undo_push_grows_below_cap, undo_push_len,
     undo_push_preserves_at_cap, undo_push_respects_cap, wav_pcm_aligned_4
+pub from rattlefx.HyperFramesTimeline use
+    TL_MAX_RATE, TL_MAX_REF_DEPTH, TL_MIN_RATE, TL_RATE_UNIT, TL_SPLIT_EPS, TL_TICKS_PER_MS,
+    tl_can_split, tl_clamp_rate, tl_consistent_end_is_derived, tl_cut_end, tl_cut_inside_host,
+    tl_cut_keeps_inner_span, tl_cut_ordered, tl_cut_start, tl_depth_bounded, tl_depth_left,
+    tl_depth_left_decreases, tl_depth_next, tl_depth_stops, tl_derive_duration, tl_derive_end,
+    tl_derived_end_is_consistent, tl_duration_of_derived_end, tl_duration_stops_at_zero,
+    tl_end_is_consistent, tl_end_mono, tl_end_not_before_start, tl_end_of_derived_duration,
+    tl_lane_accepted_not_moved, tl_lane_accepts, tl_lane_disjoint_transitive, tl_lane_end_mono,
+    tl_lane_neighbours_disjoint, tl_lane_next_end, tl_lane_place, tl_lane_refused_would_move,
+    tl_ms_to_ticks, tl_nested_active, tl_nested_active_window, tl_nested_identity,
+    tl_nested_in_bounds, tl_nested_inactive_at_end, tl_nested_mono, tl_nested_starts_at_trim,
+    tl_nested_time, tl_overlap, tl_overlap_has_common_time, tl_overlap_symmetric, tl_ramp_area,
+    tl_ramp_area_bounded, tl_ramp_area_full, tl_ramp_area_mono, tl_ramp_delta,
+    tl_ramp_delta_at_end, tl_ramp_delta_bounded, tl_ramp_delta_mono, tl_ramp_delta_zero,
+    tl_ramp_div_cancel, tl_ramp_rate_after_end, tl_ramp_rate_at, tl_ramp_rate_at_start,
+    tl_ramp_rate_between, tl_ramp_rate_in_bounds, tl_ramp_time, tl_ramp_time_bounded,
+    tl_ramp_time_mono, tl_rate_idempotent, tl_rate_identity, tl_rate_in_bounds, tl_rate_mono,
+    tl_ref_after, tl_ref_after_before, tl_ref_after_mono, tl_ref_before, tl_ref_before_clamps,
+    tl_ref_before_exact, tl_ref_before_mono, tl_ref_brackets_end, tl_source_delta,
+    tl_source_delta_identity, tl_source_delta_mono, tl_source_delta_mono_rate, tl_source_time,
+    tl_source_time_bounded, tl_source_time_mono, tl_source_time_not_before_in_point,
+    tl_split_halves_long_enough, tl_split_left, tl_split_left_ends_at_cut,
+    tl_split_long_accepted, tl_split_right, tl_split_right_keeps_end, tl_split_short_refused,
+    tl_split_sum, tl_ticks_round_trip, tl_ticks_to_ms, tl_ticks_to_ms_floor, tl_ticks_to_ms_mono
+pub from rattlefx.HyperFramesLayout use
+    LY_ACTION_SAFE_PCT, LY_TITLE_SAFE_PCT, ly_action_inside_stage, ly_action_len,
+    ly_action_len_percent, ly_action_margin, ly_action_margins_symmetric,
+    ly_between_child_inside, ly_between_first, ly_between_last, ly_between_last_edge,
+    ly_between_mono, ly_between_no_overlap, ly_between_offset, ly_between_shift,
+    ly_between_spaces_even, ly_center_balanced, ly_center_inside, ly_center_offset,
+    ly_clamp_idempotent, ly_clamp_inside, ly_clamp_keeps_inside_box, ly_clamp_len, ly_clamp_pos,
+    ly_contain_equal_aspect, ly_contain_in_box, ly_contain_is_largest, ly_contain_keeps_aspect,
+    ly_contain_len, ly_contain_mono, ly_contain_touches_axis, ly_cover_covers_box,
+    ly_cover_equal_aspect, ly_cover_is_smallest, ly_cover_keeps_aspect, ly_cover_len,
+    ly_cover_touches_axis, ly_crop_balanced, ly_crop_offset, ly_crop_window_inside,
+    ly_even_down, ly_even_down_nearest, ly_even_up, ly_even_up_nearest,
+    ly_fit_even_at_least_two, ly_fit_even_in_frame, ly_fit_even_len,
+    ly_fit_even_loses_one_pixel, ly_fit_has_a_pixel, ly_fit_in_frame, ly_fit_len,
+    ly_flex_center_balanced, ly_flex_child_inside, ly_flex_end_last_edge, ly_flex_free,
+    ly_flex_next_child, ly_flex_offset, ly_flex_start_last_edge, ly_flex_used, ly_lead_center,
+    ly_lead_end, ly_map_coord, ly_map_end, ly_map_mono, ly_map_pixel_inside, ly_map_round_trip,
+    ly_map_same_size, ly_map_start, ly_nonempty, ly_place_contain_in_frame,
+    ly_title_inside_action, ly_title_len, ly_title_len_percent, ly_title_margin,
+    ly_title_margins_symmetric
+pub from rattlefx.HyperFramesPatch use
+    HP_MAX_DOC_LEN, hp_contains, hp_contains_not_disjoint, hp_delete_length, hp_disjoint,
+    hp_disjoint_deleted_le, hp_disjoint_symm, hp_insert_length, hp_inv_end, hp_inverse_length,
+    hp_inverse_offset_after, hp_inverse_offset_before, hp_later_stays_disjoint,
+    hp_later_stays_ordered, hp_len_preserving, hp_length_commutes, hp_length_conserved,
+    hp_length_two, hp_new_len_bound, hp_new_len_in_range, hp_noop_length, hp_ordered_is_valid,
+    hp_patched_len, hp_patched_total, hp_prefix_tail_kept, hp_preserving_flag, hp_remap,
+    hp_remap_after, hp_remap_before, hp_remap_distance_after, hp_remap_distance_before,
+    hp_remap_doc_end, hp_remap_end, hp_remap_inside, hp_remap_inside_bounded, hp_remap_invalid,
+    hp_remap_le_new_len, hp_remap_mono, hp_remap_same_length, hp_remap_start,
+    hp_remap_strict_after, hp_remap_strict_before, hp_same_length_total, hp_sorted_disjoint,
+    hp_sorted_trans, hp_span_len, hp_span_valid, hp_valid_end, hp_valid_len_le_doc
 
 pub record RattleFXProofSuite : Type 0 where
   pub div_lower : (x y k : ℕ) → 0 < k → y * k ≤ x → y ≤ x / k
@@ -481,7 +537,7 @@ pub record RattleFXProofSuite : Type 0 where
   pub edge_count_open_lt_closed : (n : ℕ) → 0 < n → edge_count_open n < edge_count_closed n
   pub polystar_verts_ge_6 : (pts : ℕ) → 6 ≤ polystar_verts pts
   pub polystar_verts_even : (pts : ℕ) → polystar_verts pts % 2 ≡ 0
-  pub rect_path_verts_4 : 4 ≡ 4
+  pub rect_path_verts_4 : RECT_PATH_VERTS ≡ 4
   pub bbox_contains_point : (x x_min x_max : ℕ) → x_min ≤ x → x ≤ x_max →
     x - x_min ≤ bbox_width x_min x_max
   pub bbox_union_covers_left : (a b : ℕ) → (bbox_union_min a b ≤ a) × (bbox_union_min a b ≤ b)
@@ -624,6 +680,160 @@ pub record RattleFXProofSuite : Type 0 where
   pub history_cursor_in_bounds : (cur len : ℕ) → history_clamp_cursor cur len ≤ len
   pub history_jump_conserves_total : (target total : ℕ) → target ≤ total →
     target + (total - target) ≡ total
+  pub tl_ticks_round_trip : (ms : ℕ) → tl_ticks_to_ms (tl_ms_to_ticks ms) ≡ ms
+  pub tl_ticks_to_ms_floor : (ticks : ℕ) → (tl_ms_to_ticks (tl_ticks_to_ms ticks) ≤ ticks) × (ticks < tl_ms_to_ticks (tl_ticks_to_ms ticks) + TL_TICKS_PER_MS)
+  pub tl_ticks_to_ms_mono : (a b : ℕ) → a ≤ b → tl_ticks_to_ms a ≤ tl_ticks_to_ms b
+  pub tl_end_not_before_start : (s d : ℕ) → s ≤ tl_derive_end s d
+  pub tl_duration_of_derived_end : (s d : ℕ) → tl_derive_duration s (tl_derive_end s d) ≡ d
+  pub tl_end_of_derived_duration : (s e : ℕ) → s ≤ e → tl_derive_end s (tl_derive_duration s e) ≡ e
+  pub tl_duration_stops_at_zero : (s e : ℕ) → e ≤ s → tl_derive_duration s e ≡ 0
+  pub tl_end_mono : (s1 s2 d1 d2 : ℕ) → s1 ≤ s2 → d1 ≤ d2 → tl_derive_end s1 d1 ≤ tl_derive_end s2 d2
+  pub tl_derived_end_is_consistent : (s d : ℕ) → tl_end_is_consistent s d (tl_derive_end s d) ≡ 1
+  pub tl_consistent_end_is_derived : (s d e : ℕ) → 1 ≤ tl_end_is_consistent s d e → e ≡ tl_derive_end s d
+  pub tl_ref_after_before : (e o : ℕ) → tl_ref_before (tl_ref_after e o) o ≡ e
+  pub tl_ref_before_exact : (e o : ℕ) → o ≤ e → tl_ref_after (tl_ref_before e o) o ≡ e
+  pub tl_ref_before_clamps : (e o : ℕ) → e ≤ o → tl_ref_before e o ≡ 0
+  pub tl_ref_brackets_end : (e o : ℕ) → (tl_ref_before e o ≤ e) × (e ≤ tl_ref_after e o)
+  pub tl_ref_after_mono : (e1 e2 o : ℕ) → e1 ≤ e2 → tl_ref_after e1 o ≤ tl_ref_after e2 o
+  pub tl_ref_before_mono : (e1 e2 o : ℕ) → e1 ≤ e2 → tl_ref_before e1 o ≤ tl_ref_before e2 o
+  pub tl_depth_bounded : (depth : ℕ) → tl_depth_next depth ≤ TL_MAX_REF_DEPTH
+  pub tl_depth_left_decreases : (depth : ℕ) → depth < TL_MAX_REF_DEPTH → tl_depth_left (tl_depth_next depth) < tl_depth_left depth
+  pub tl_depth_stops : (depth : ℕ) → TL_MAX_REF_DEPTH ≤ depth → tl_depth_left (tl_depth_next depth) ≡ 0
+  pub tl_split_sum : (s d t : ℕ) → 1 ≤ tl_can_split s d t → tl_split_left s t + tl_split_right s d t ≡ d
+  pub tl_split_halves_long_enough : (s d t : ℕ) → 1 ≤ tl_can_split s d t → (TL_SPLIT_EPS ≤ tl_split_left s t) × (TL_SPLIT_EPS ≤ tl_split_right s d t)
+  pub tl_split_left_ends_at_cut : (s d t : ℕ) → 1 ≤ tl_can_split s d t → tl_derive_end s (tl_split_left s t) ≡ t
+  pub tl_split_right_keeps_end : (s d t : ℕ) → 1 ≤ tl_can_split s d t → tl_derive_end t (tl_split_right s d t) ≡ tl_derive_end s d
+  pub tl_split_short_refused : (s d t : ℕ) → d < 2 * TL_SPLIT_EPS → tl_can_split s d t ≡ 0
+  pub tl_split_long_accepted : (s d t : ℕ) → s + TL_SPLIT_EPS ≤ t → t + TL_SPLIT_EPS ≤ s + d → tl_can_split s d t ≡ 1
+  pub tl_rate_in_bounds : (r : ℕ) → (TL_MIN_RATE ≤ tl_clamp_rate r) × (tl_clamp_rate r ≤ TL_MAX_RATE)
+  pub tl_rate_idempotent : (r : ℕ) → tl_clamp_rate (tl_clamp_rate r) ≡ tl_clamp_rate r
+  pub tl_rate_identity : (r : ℕ) → TL_MIN_RATE ≤ r → r ≤ TL_MAX_RATE → tl_clamp_rate r ≡ r
+  pub tl_rate_mono : (r1 r2 : ℕ) → r1 ≤ r2 → tl_clamp_rate r1 ≤ tl_clamp_rate r2
+  pub tl_source_delta_mono : (t1 t2 r : ℕ) → t1 ≤ t2 → tl_source_delta t1 r ≤ tl_source_delta t2 r
+  pub tl_source_delta_mono_rate : (t r1 r2 : ℕ) → r1 ≤ r2 → tl_source_delta t r1 ≤ tl_source_delta t r2
+  pub tl_source_delta_identity : (t : ℕ) → tl_source_delta t TL_RATE_UNIT ≡ t
+  pub tl_source_time_bounded : (ms t r md : ℕ) → tl_source_time ms t r md ≤ md
+  pub tl_source_time_not_before_in_point : (ms t r md : ℕ) → ms ≤ md → ms ≤ tl_source_time ms t r md
+  pub tl_source_time_mono : (ms t1 t2 r md : ℕ) → t1 ≤ t2 → tl_source_time ms t1 r md ≤ tl_source_time ms t2 r md
+  pub tl_ramp_rate_between : (r0 r1 d t lo hi : ℕ) → 0 < d → lo ≤ tl_clamp_rate r0 → lo ≤ tl_clamp_rate r1 → tl_clamp_rate r0 ≤ hi → tl_clamp_rate r1 ≤ hi → (lo ≤ tl_ramp_rate_at r0 r1 d t) × (tl_ramp_rate_at r0 r1 d t ≤ hi)
+  pub tl_ramp_rate_in_bounds : (r0 r1 d t : ℕ) → 0 < d → (TL_MIN_RATE ≤ tl_ramp_rate_at r0 r1 d t) × (tl_ramp_rate_at r0 r1 d t ≤ TL_MAX_RATE)
+  pub tl_ramp_rate_at_start : (r0 r1 d : ℕ) → 0 < d → tl_ramp_rate_at r0 r1 d 0 ≡ tl_clamp_rate r0
+  pub tl_ramp_rate_after_end : (r0 r1 d t : ℕ) → 0 < d → d ≤ t → tl_ramp_rate_at r0 r1 d t ≡ tl_clamp_rate r1
+  pub tl_ramp_area_mono : (a b d x y : ℕ) → x ≤ y → y ≤ d → tl_ramp_area a b d x ≤ tl_ramp_area a b d y
+  pub tl_ramp_delta_zero : (r0 r1 d : ℕ) → 0 < d → tl_ramp_delta r0 r1 d 0 ≡ 0
+  pub tl_ramp_delta_mono : (r0 r1 d t1 t2 : ℕ) → 0 < d → t1 ≤ t2 → tl_ramp_delta r0 r1 d t1 ≤ tl_ramp_delta r0 r1 d t2
+  pub tl_ramp_area_full : (a b d : ℕ) → tl_ramp_area a b d d ≡ ((a + b) * d) * d
+  pub tl_ramp_div_cancel : (y d : ℕ) → 0 < d → (y * d) / (2000 * d) ≡ y / 2000
+  pub tl_ramp_delta_at_end : (r0 r1 d t : ℕ) → 0 < d → d ≤ t → tl_ramp_delta r0 r1 d t ≡ ((tl_clamp_rate r0 + tl_clamp_rate r1) * d) / 2000
+  pub tl_ramp_area_bounded : (a b d x m : ℕ) → x ≤ d → a ≤ m → b ≤ m → tl_ramp_area a b d x ≤ m * (x * (2 * d))
+  pub tl_ramp_delta_bounded : (r0 r1 d t : ℕ) → 0 < d → tl_ramp_delta r0 r1 d t ≤ 5 * t
+  pub tl_ramp_time_bounded : (ms r0 r1 d t md : ℕ) → 0 < d → ms ≤ md → (ms ≤ tl_ramp_time ms r0 r1 d t md) × (tl_ramp_time ms r0 r1 d t md ≤ md)
+  pub tl_ramp_time_mono : (ms r0 r1 d t1 t2 md : ℕ) → 0 < d → t1 ≤ t2 → tl_ramp_time ms r0 r1 d t1 md ≤ tl_ramp_time ms r0 r1 d t2 md
+  pub tl_nested_in_bounds : (p hs trim r sub : ℕ) → trim ≤ sub → (trim ≤ tl_nested_time p hs trim r sub) × (tl_nested_time p hs trim r sub ≤ sub)
+  pub tl_nested_mono : (p1 p2 hs trim r sub : ℕ) → p1 ≤ p2 → tl_nested_time p1 hs trim r sub ≤ tl_nested_time p2 hs trim r sub
+  pub tl_nested_starts_at_trim : (p hs trim r sub : ℕ) → p ≤ hs → trim ≤ sub → tl_nested_time p hs trim r sub ≡ trim
+  pub tl_nested_identity : (p hs sub : ℕ) → hs ≤ p → p ≤ hs + sub → hs + tl_nested_time p hs 0 TL_RATE_UNIT sub ≡ p
+  pub tl_nested_active_window : (p hs hd : ℕ) → 1 ≤ tl_nested_active p hs hd → (hs ≤ p) × (p < hs + hd)
+  pub tl_nested_inactive_at_end : (p hs hd : ℕ) → hs + hd ≤ p → tl_nested_active p hs hd ≡ 0
+  pub tl_cut_ordered : (s e hs he : ℕ) → tl_cut_start s hs ≤ tl_cut_end s e hs he
+  pub tl_cut_inside_host : (s e hs he : ℕ) → s ≤ he → hs ≤ he → (hs ≤ tl_cut_start s hs) × (tl_cut_end s e hs he ≤ he)
+  pub tl_cut_keeps_inner_span : (s e hs he : ℕ) → hs ≤ s → s ≤ e → e ≤ he → (tl_cut_start s hs ≡ s) × (tl_cut_end s e hs he ≡ e)
+  pub tl_lane_end_mono : (lane s d : ℕ) → lane ≤ tl_lane_next_end lane s d
+  pub tl_lane_accepted_not_moved : (lane s : ℕ) → 1 ≤ tl_lane_accepts lane s → tl_lane_place lane s ≡ s
+  pub tl_lane_refused_would_move : (lane s : ℕ) → tl_lane_accepts lane s ≡ 0 → s < tl_lane_place lane s
+  pub tl_lane_neighbours_disjoint : (lane s1 d1 s2 d2 : ℕ) → let e1 = tl_lane_next_end lane s1 d1 in tl_overlap (tl_lane_place lane s1) e1 (tl_lane_place e1 s2) (tl_lane_next_end e1 s2 d2) ≡ 0
+  pub tl_lane_disjoint_transitive : (s1 e1 s2 e2 s3 e3 : ℕ) → e1 ≤ s2 → s2 ≤ e2 → e2 ≤ s3 → tl_overlap s1 e1 s3 e3 ≡ 0
+  pub tl_overlap_symmetric : (s1 e1 s2 e2 : ℕ) → tl_overlap s1 e1 s2 e2 ≡ tl_overlap s2 e2 s1 e1
+  pub tl_overlap_has_common_time : (s1 e1 s2 e2 x : ℕ) → s1 ≤ x → x < e1 → s2 ≤ x → x < e2 → tl_overlap s1 e1 s2 e2 ≡ 1
+  pub ly_contain_in_box : (sm sc bm bc : ℕ) → 0 < sc → ly_contain_len sm sc bm bc ≤ bm
+  pub ly_contain_keeps_aspect : (sm sc bm bc : ℕ) → 0 < sc → ly_contain_len sm sc bm bc * sc ≤ sm * bc
+  pub ly_contain_is_largest : (sm sc bm bc n : ℕ) → 0 < sc → n ≤ bm → n * sc ≤ sm * bc → n ≤ ly_contain_len sm sc bm bc
+  pub ly_contain_touches_axis : (sw sh bw bh : ℕ) → 0 < sw → 0 < sh → ly_contain_len sw sh bw bh < bw → ly_contain_len sh sw bh bw ≡ bh
+  pub ly_contain_equal_aspect : (sm sc bm bc : ℕ) → 0 < sc → sm * bc ≡ bm * sc → ly_contain_len sm sc bm bc ≡ bm
+  pub ly_contain_mono : (sm sc bm bc cm cc : ℕ) → 0 < sc → bm ≤ cm → bc ≤ cc → ly_contain_len sm sc bm bc ≤ ly_contain_len sm sc cm cc
+  pub ly_fit_in_frame : (sm sc bm bc : ℕ) → 0 < sc → ly_fit_len sm sc bm bc ≤ bm
+  pub ly_fit_has_a_pixel : (sm sc bm bc : ℕ) → 0 < sm → 0 < sc → 0 < bm → 0 < bc → 0 < ly_fit_len sm sc bm bc
+  pub ly_cover_covers_box : (sm sc bm bc : ℕ) → 0 < sc → bm ≤ ly_cover_len sm sc bm bc
+  pub ly_cover_keeps_aspect : (sm sc bm bc : ℕ) → 0 < sc → sm * bc ≤ ly_cover_len sm sc bm bc * sc
+  pub ly_cover_is_smallest : (sm sc bm bc n : ℕ) → 0 < sc → bm ≤ n → sm * bc ≤ n * sc → ly_cover_len sm sc bm bc ≤ n
+  pub ly_cover_touches_axis : (sw sh bw bh : ℕ) → 0 < sw → 0 < sh → bw < ly_cover_len sw sh bw bh → ly_cover_len sh sw bh bw ≡ bh
+  pub ly_cover_equal_aspect : (sm sc bm bc : ℕ) → 0 < sc → sm * bc ≡ bm * sc → ly_cover_len sm sc bm bc ≡ bm
+  pub ly_even_down_nearest : (v : ℕ) → (ly_even_down v % 2 ≡ 0) × ((ly_even_down v ≤ v) × (v ≤ ly_even_down v + 1))
+  pub ly_even_up_nearest : (v : ℕ) → (ly_even_up v % 2 ≡ 0) × ((v ≤ ly_even_up v) × (ly_even_up v ≤ v + 1))
+  pub ly_fit_even_in_frame : (len frame : ℕ) → (ly_fit_even_len len frame % 2 ≡ 0) × (ly_fit_even_len len frame ≤ frame)
+  pub ly_fit_even_at_least_two : (len frame : ℕ) → 2 ≤ frame → 2 ≤ ly_fit_even_len len frame
+  pub ly_fit_even_loses_one_pixel : (len frame : ℕ) → len ≤ frame → len ≤ ly_fit_even_len len frame + 1
+  pub ly_center_inside : (container content : ℕ) → content ≤ container → ly_center_offset container content + content ≤ container
+  pub ly_center_balanced : (container content : ℕ) → content ≤ container → (2 * ly_center_offset container content + content ≤ container) × (container ≤ 2 * ly_center_offset container content + content + 1)
+  pub ly_crop_window_inside : (content container : ℕ) → container ≤ content → ly_crop_offset content container + container ≤ content
+  pub ly_crop_balanced : (content container : ℕ) → container ≤ content → (2 * ly_crop_offset content container + container ≤ content) × (content ≤ 2 * ly_crop_offset content container + container + 1)
+  pub ly_place_contain_in_frame : (sm sc bm bc : ℕ) → 0 < sc → ly_center_offset bm (ly_fit_len sm sc bm bc) + ly_fit_len sm sc bm bc ≤ bm
+  pub ly_action_margins_symmetric : (dim : ℕ) → ly_action_margin dim + ly_action_len dim + ly_action_margin dim ≡ dim
+  pub ly_title_margins_symmetric : (dim : ℕ) → ly_title_margin dim + ly_title_len dim + ly_title_margin dim ≡ dim
+  pub ly_action_inside_stage : (dim : ℕ) → 20 ≤ dim → (0 < ly_action_margin dim) × (ly_action_margin dim + ly_action_len dim < dim)
+  pub ly_title_inside_action : (dim : ℕ) → 10 ≤ dim → (ly_action_margin dim < ly_title_margin dim) × (ly_title_margin dim + ly_title_len dim < ly_action_margin dim + ly_action_len dim)
+  pub ly_action_len_percent : (dim : ℕ) → (LY_ACTION_SAFE_PCT * dim ≤ 100 * ly_action_len dim) × (100 * ly_action_len dim ≤ LY_ACTION_SAFE_PCT * dim + 190)
+  pub ly_title_len_percent : (dim : ℕ) → (LY_TITLE_SAFE_PCT * dim ≤ 100 * ly_title_len dim) × (100 * ly_title_len dim ≤ LY_TITLE_SAFE_PCT * dim + 180)
+  pub ly_flex_next_child : (lead prefix w i gap : ℕ) → ly_flex_offset lead (prefix + w) (i + 1) gap ≡ ly_flex_offset lead prefix i gap + w + gap
+  pub ly_flex_child_inside : (container sum count gap lead prefix w i : ℕ) → ly_flex_used sum count gap ≤ container → lead ≤ ly_flex_free container (ly_flex_used sum count gap) → prefix + w ≤ sum → i < count → ly_flex_offset lead prefix i gap + w ≤ container
+  pub ly_flex_start_last_edge : (prefix w count gap : ℕ) → ly_flex_offset 0 prefix (count - 1) gap + w ≡ ly_flex_used (prefix + w) count gap
+  pub ly_flex_center_balanced : (container prefix w count gap : ℕ) → ly_flex_used (prefix + w) count gap ≤ container → let lead = ly_lead_center (ly_flex_free container (ly_flex_used (prefix + w) count gap)) in (ly_flex_offset lead prefix (count - 1) gap + w + lead ≤ container) × (container ≤ ly_flex_offset lead prefix (count - 1) gap + w + lead + 1)
+  pub ly_flex_end_last_edge : (container prefix w count gap : ℕ) → ly_flex_used (prefix + w) count gap ≤ container → ly_flex_offset (ly_lead_end (ly_flex_free container (ly_flex_used (prefix + w) count gap))) prefix (count - 1) gap + w ≡ container
+  pub ly_between_first : (free count : ℕ) → 2 ≤ count → ly_between_shift free count 0 ≡ 0
+  pub ly_between_last : (free count : ℕ) → 2 ≤ count → ly_between_shift free count (count - 1) ≡ free
+  pub ly_between_mono : (free count i j : ℕ) → 2 ≤ count → i ≤ j → ly_between_shift free count i ≤ ly_between_shift free count j
+  pub ly_between_spaces_even : (free count i : ℕ) → 2 ≤ count → (ly_between_shift free count i + free / (count - 1) ≤ ly_between_shift free count (i + 1)) × (ly_between_shift free count (i + 1) ≤ ly_between_shift free count i + free / (count - 1) + 1)
+  pub ly_between_no_overlap : (free count prefix w i gap : ℕ) → 2 ≤ count → ly_between_offset free count prefix i gap + w + gap ≤ ly_between_offset free count (prefix + w) (i + 1) gap
+  pub ly_between_child_inside : (container sum count gap prefix w i : ℕ) → 2 ≤ count → ly_flex_used sum count gap ≤ container → prefix + w ≤ sum → i < count → ly_between_offset (ly_flex_free container (ly_flex_used sum count gap)) count prefix i gap + w ≤ container
+  pub ly_between_last_edge : (container prefix w count gap : ℕ) → 2 ≤ count → ly_flex_used (prefix + w) count gap ≤ container → ly_between_offset (ly_flex_free container (ly_flex_used (prefix + w) count gap)) count prefix (count - 1) gap + w ≡ container
+  pub ly_map_end : (src dst : ℕ) → 0 < src → ly_map_coord src src dst ≡ dst
+  pub ly_map_start : (src dst : ℕ) → 0 < src → ly_map_coord 0 src dst ≡ 0
+  pub ly_map_mono : (x y src dst : ℕ) → 0 < src → x ≤ y → ly_map_coord x src dst ≤ ly_map_coord y src dst
+  pub ly_map_pixel_inside : (x src dst : ℕ) → 0 < dst → x < src → ly_map_coord x src dst < dst
+  pub ly_map_same_size : (x src : ℕ) → 0 < src → ly_map_coord x src src ≡ x
+  pub ly_map_round_trip : (x src dst : ℕ) → 0 < src → src ≤ dst → (ly_map_coord (ly_map_coord x src dst) dst src ≤ x) × (x ≤ ly_map_coord (ly_map_coord x src dst) dst src + 1)
+  pub ly_clamp_inside : (pos len stage : ℕ) → ly_clamp_pos pos len stage + ly_clamp_len len stage ≤ stage
+  pub ly_clamp_keeps_inside_box : (pos len stage : ℕ) → pos + len ≤ stage → (ly_clamp_pos pos len stage ≡ pos) × (ly_clamp_len len stage ≡ len)
+  pub ly_clamp_idempotent : (pos len stage : ℕ) → ly_clamp_pos (ly_clamp_pos pos len stage) (ly_clamp_len len stage) stage ≡ ly_clamp_pos pos len stage
+  pub hp_valid_len_le_doc : (s e d : ℕ) → hp_span_valid s e d ≡ 1 → hp_span_len s e ≤ d
+  pub hp_valid_end : (s e d : ℕ) → hp_span_valid s e d ≡ 1 → s + hp_span_len s e ≡ e
+  pub hp_ordered_is_valid : (s e d : ℕ) → s ≤ e → e ≤ d → hp_span_valid s e d ≡ 1
+  pub hp_disjoint_symm : (a b c d : ℕ) → hp_disjoint a b c d ≡ hp_disjoint c d a b
+  pub hp_sorted_disjoint : (a b c d : ℕ) → b ≤ c → hp_disjoint a b c d ≡ 1
+  pub hp_sorted_trans : (a b c d e f : ℕ) → c ≤ d → b ≤ c → d ≤ e → hp_disjoint a b e f ≡ 1
+  pub hp_disjoint_deleted_le : (a b c d n : ℕ) → hp_span_valid a b n ≡ 1 → hp_span_valid c d n ≡ 1 → hp_disjoint a b c d ≡ 1 → hp_span_len a b + hp_span_len c d ≤ n
+  pub hp_contains_not_disjoint : (a b c d o : ℕ) → hp_contains a b o ≡ 1 → hp_contains c d o ≡ 1 → hp_disjoint a b c d ≡ 0
+  pub hp_length_conserved : (n s e r : ℕ) → hp_span_valid s e n ≡ 1 → hp_patched_len n s e r + hp_span_len s e ≡ n + r
+  pub hp_length_two : (n s e r a b q : ℕ) → s ≤ e → e ≤ a → a ≤ b → b ≤ n → hp_patched_len (hp_patched_len n a b q) s e r ≡ hp_patched_total n (hp_span_len s e + hp_span_len a b) (r + q)
+  pub hp_length_commutes : (n s e r a b q : ℕ) → s ≤ e → e ≤ a → a ≤ b → b ≤ n → hp_patched_len (hp_patched_len n a b q) s e r ≡ hp_patched_len (hp_patched_len n s e r) ((a - hp_span_len s e) + r) ((b - hp_span_len s e) + r) q
+  pub hp_noop_length : (n s : ℕ) → s ≤ n → hp_patched_len n s s 0 ≡ n
+  pub hp_insert_length : (n s r : ℕ) → hp_patched_len n s s r ≡ n + r
+  pub hp_delete_length : (n s e : ℕ) → s ≤ e → e ≤ n → hp_patched_len n s e 0 + (e - s) ≡ n
+  pub hp_new_len_bound : (n s e r : ℕ) → hp_patched_len n s e r ≤ n + r
+  pub hp_new_len_in_range : (n s e r : ℕ) → n ≤ HP_MAX_DOC_LEN → r ≤ HP_MAX_DOC_LEN → hp_patched_len n s e r ≤ HP_MAX_DOC_LEN + HP_MAX_DOC_LEN
+  pub hp_prefix_tail_kept : (n s e r : ℕ) → s ≤ e → e ≤ n → hp_patched_len n s e r ≡ s + r + (n - e)
+  pub hp_remap_before : (o s e r : ℕ) → o < s → hp_remap o s e r ≡ o
+  pub hp_remap_inside : (o s e r : ℕ) → s ≤ o → o < e → hp_remap o s e r ≡ s + min (o - s) r
+  pub hp_remap_after : (o s e r : ℕ) → s ≤ e → e ≤ o → hp_remap o s e r ≡ (o - (e - s)) + r
+  pub hp_remap_invalid : (o s e r : ℕ) → e < s → hp_remap o s e r ≡ o
+  pub hp_remap_inside_bounded : (o s e r : ℕ) → s ≤ o → o < e → (s ≤ hp_remap o s e r) × (hp_remap o s e r ≤ s + r)
+  pub hp_remap_mono : (o p s e r : ℕ) → s ≤ e → o ≤ p → hp_remap o s e r ≤ hp_remap p s e r
+  pub hp_remap_le_new_len : (o n s e r : ℕ) → s ≤ e → e ≤ n → o ≤ n → hp_remap o s e r ≤ hp_patched_len n s e r
+  pub hp_remap_doc_end : (n s e r : ℕ) → s ≤ e → e ≤ n → hp_remap n s e r ≡ hp_patched_len n s e r
+  pub hp_remap_start : (s e r : ℕ) → s < e → hp_remap s s e r ≡ s
+  pub hp_remap_end : (s e r : ℕ) → s ≤ e → hp_remap e s e r ≡ s + r
+  pub hp_remap_strict_before : (o p s e r : ℕ) → s ≤ e → o < p → p < s → hp_remap o s e r < hp_remap p s e r
+  pub hp_remap_strict_after : (o p s e r : ℕ) → s ≤ e → e ≤ o → o < p → hp_remap o s e r < hp_remap p s e r
+  pub hp_remap_distance_after : (o p s e r : ℕ) → s ≤ e → e ≤ o → o ≤ p → hp_remap p s e r - hp_remap o s e r ≡ p - o
+  pub hp_remap_distance_before : (o p s e r : ℕ) → o ≤ p → p < s → hp_remap p s e r - hp_remap o s e r ≡ p - o
+  pub hp_remap_same_length : (o s e r : ℕ) → s ≤ e → r ≡ e - s → hp_remap o s e r ≡ o
+  pub hp_same_length_total : (n s e r : ℕ) → s ≤ e → e ≤ n → r ≡ e - s → hp_patched_len n s e r ≡ n
+  pub hp_preserving_flag : (n s e r : ℕ) → s ≤ e → e ≤ n → hp_len_preserving s e r ≡ 1 → hp_patched_len n s e r ≡ n
+  pub hp_inverse_length : (n s e r : ℕ) → s ≤ e → e ≤ n → hp_patched_len (hp_patched_len n s e r) s (hp_inv_end s r) (hp_span_len s e) ≡ n
+  pub hp_inverse_offset_before : (o s e r : ℕ) → o < s → hp_remap (hp_remap o s e r) s (hp_inv_end s r) (hp_span_len s e) ≡ o
+  pub hp_inverse_offset_after : (o s e r : ℕ) → s ≤ e → e ≤ o → hp_remap (hp_remap o s e r) s (hp_inv_end s r) (hp_span_len s e) ≡ o
+  pub hp_later_stays_ordered : (s e r a b : ℕ) → s ≤ e → e ≤ a → a ≤ b → (hp_remap e s e r ≤ hp_remap a s e r) × (hp_remap a s e r ≤ hp_remap b s e r)
+  pub hp_later_stays_disjoint : (s e r a b : ℕ) → s ≤ e → e ≤ a → a ≤ b → hp_disjoint s (s + r) (hp_remap a s e r) (hp_remap b s e r) ≡ 1
 
 pub rattlefx_verified_suite : RattleFXProofSuite
 rattlefx_verified_suite = record {
@@ -1010,4 +1220,158 @@ rattlefx_verified_suite = record {
   undo_push_preserves_at_cap = undo_push_preserves_at_cap;
   history_cursor_in_bounds = history_cursor_in_bounds;
   history_jump_conserves_total = history_jump_conserves_total;
+  tl_ticks_round_trip = tl_ticks_round_trip;
+  tl_ticks_to_ms_floor = tl_ticks_to_ms_floor;
+  tl_ticks_to_ms_mono = tl_ticks_to_ms_mono;
+  tl_end_not_before_start = tl_end_not_before_start;
+  tl_duration_of_derived_end = tl_duration_of_derived_end;
+  tl_end_of_derived_duration = tl_end_of_derived_duration;
+  tl_duration_stops_at_zero = tl_duration_stops_at_zero;
+  tl_end_mono = tl_end_mono;
+  tl_derived_end_is_consistent = tl_derived_end_is_consistent;
+  tl_consistent_end_is_derived = tl_consistent_end_is_derived;
+  tl_ref_after_before = tl_ref_after_before;
+  tl_ref_before_exact = tl_ref_before_exact;
+  tl_ref_before_clamps = tl_ref_before_clamps;
+  tl_ref_brackets_end = tl_ref_brackets_end;
+  tl_ref_after_mono = tl_ref_after_mono;
+  tl_ref_before_mono = tl_ref_before_mono;
+  tl_depth_bounded = tl_depth_bounded;
+  tl_depth_left_decreases = tl_depth_left_decreases;
+  tl_depth_stops = tl_depth_stops;
+  tl_split_sum = tl_split_sum;
+  tl_split_halves_long_enough = tl_split_halves_long_enough;
+  tl_split_left_ends_at_cut = tl_split_left_ends_at_cut;
+  tl_split_right_keeps_end = tl_split_right_keeps_end;
+  tl_split_short_refused = tl_split_short_refused;
+  tl_split_long_accepted = tl_split_long_accepted;
+  tl_rate_in_bounds = tl_rate_in_bounds;
+  tl_rate_idempotent = tl_rate_idempotent;
+  tl_rate_identity = tl_rate_identity;
+  tl_rate_mono = tl_rate_mono;
+  tl_source_delta_mono = tl_source_delta_mono;
+  tl_source_delta_mono_rate = tl_source_delta_mono_rate;
+  tl_source_delta_identity = tl_source_delta_identity;
+  tl_source_time_bounded = tl_source_time_bounded;
+  tl_source_time_not_before_in_point = tl_source_time_not_before_in_point;
+  tl_source_time_mono = tl_source_time_mono;
+  tl_ramp_rate_between = tl_ramp_rate_between;
+  tl_ramp_rate_in_bounds = tl_ramp_rate_in_bounds;
+  tl_ramp_rate_at_start = tl_ramp_rate_at_start;
+  tl_ramp_rate_after_end = tl_ramp_rate_after_end;
+  tl_ramp_area_mono = tl_ramp_area_mono;
+  tl_ramp_delta_zero = tl_ramp_delta_zero;
+  tl_ramp_delta_mono = tl_ramp_delta_mono;
+  tl_ramp_area_full = tl_ramp_area_full;
+  tl_ramp_div_cancel = tl_ramp_div_cancel;
+  tl_ramp_delta_at_end = tl_ramp_delta_at_end;
+  tl_ramp_area_bounded = tl_ramp_area_bounded;
+  tl_ramp_delta_bounded = tl_ramp_delta_bounded;
+  tl_ramp_time_bounded = tl_ramp_time_bounded;
+  tl_ramp_time_mono = tl_ramp_time_mono;
+  tl_nested_in_bounds = tl_nested_in_bounds;
+  tl_nested_mono = tl_nested_mono;
+  tl_nested_starts_at_trim = tl_nested_starts_at_trim;
+  tl_nested_identity = tl_nested_identity;
+  tl_nested_active_window = tl_nested_active_window;
+  tl_nested_inactive_at_end = tl_nested_inactive_at_end;
+  tl_cut_ordered = tl_cut_ordered;
+  tl_cut_inside_host = tl_cut_inside_host;
+  tl_cut_keeps_inner_span = tl_cut_keeps_inner_span;
+  tl_lane_end_mono = tl_lane_end_mono;
+  tl_lane_accepted_not_moved = tl_lane_accepted_not_moved;
+  tl_lane_refused_would_move = tl_lane_refused_would_move;
+  tl_lane_neighbours_disjoint = tl_lane_neighbours_disjoint;
+  tl_lane_disjoint_transitive = tl_lane_disjoint_transitive;
+  tl_overlap_symmetric = tl_overlap_symmetric;
+  tl_overlap_has_common_time = tl_overlap_has_common_time;
+  ly_contain_in_box = ly_contain_in_box;
+  ly_contain_keeps_aspect = ly_contain_keeps_aspect;
+  ly_contain_is_largest = ly_contain_is_largest;
+  ly_contain_touches_axis = ly_contain_touches_axis;
+  ly_contain_equal_aspect = ly_contain_equal_aspect;
+  ly_contain_mono = ly_contain_mono;
+  ly_fit_in_frame = ly_fit_in_frame;
+  ly_fit_has_a_pixel = ly_fit_has_a_pixel;
+  ly_cover_covers_box = ly_cover_covers_box;
+  ly_cover_keeps_aspect = ly_cover_keeps_aspect;
+  ly_cover_is_smallest = ly_cover_is_smallest;
+  ly_cover_touches_axis = ly_cover_touches_axis;
+  ly_cover_equal_aspect = ly_cover_equal_aspect;
+  ly_even_down_nearest = ly_even_down_nearest;
+  ly_even_up_nearest = ly_even_up_nearest;
+  ly_fit_even_in_frame = ly_fit_even_in_frame;
+  ly_fit_even_at_least_two = ly_fit_even_at_least_two;
+  ly_fit_even_loses_one_pixel = ly_fit_even_loses_one_pixel;
+  ly_center_inside = ly_center_inside;
+  ly_center_balanced = ly_center_balanced;
+  ly_crop_window_inside = ly_crop_window_inside;
+  ly_crop_balanced = ly_crop_balanced;
+  ly_place_contain_in_frame = ly_place_contain_in_frame;
+  ly_action_margins_symmetric = ly_action_margins_symmetric;
+  ly_title_margins_symmetric = ly_title_margins_symmetric;
+  ly_action_inside_stage = ly_action_inside_stage;
+  ly_title_inside_action = ly_title_inside_action;
+  ly_action_len_percent = ly_action_len_percent;
+  ly_title_len_percent = ly_title_len_percent;
+  ly_flex_next_child = ly_flex_next_child;
+  ly_flex_child_inside = ly_flex_child_inside;
+  ly_flex_start_last_edge = ly_flex_start_last_edge;
+  ly_flex_center_balanced = ly_flex_center_balanced;
+  ly_flex_end_last_edge = ly_flex_end_last_edge;
+  ly_between_first = ly_between_first;
+  ly_between_last = ly_between_last;
+  ly_between_mono = ly_between_mono;
+  ly_between_spaces_even = ly_between_spaces_even;
+  ly_between_no_overlap = ly_between_no_overlap;
+  ly_between_child_inside = ly_between_child_inside;
+  ly_between_last_edge = ly_between_last_edge;
+  ly_map_end = ly_map_end;
+  ly_map_start = ly_map_start;
+  ly_map_mono = ly_map_mono;
+  ly_map_pixel_inside = ly_map_pixel_inside;
+  ly_map_same_size = ly_map_same_size;
+  ly_map_round_trip = ly_map_round_trip;
+  ly_clamp_inside = ly_clamp_inside;
+  ly_clamp_keeps_inside_box = ly_clamp_keeps_inside_box;
+  ly_clamp_idempotent = ly_clamp_idempotent;
+  hp_valid_len_le_doc = hp_valid_len_le_doc;
+  hp_valid_end = hp_valid_end;
+  hp_ordered_is_valid = hp_ordered_is_valid;
+  hp_disjoint_symm = hp_disjoint_symm;
+  hp_sorted_disjoint = hp_sorted_disjoint;
+  hp_sorted_trans = hp_sorted_trans;
+  hp_disjoint_deleted_le = hp_disjoint_deleted_le;
+  hp_contains_not_disjoint = hp_contains_not_disjoint;
+  hp_length_conserved = hp_length_conserved;
+  hp_length_two = hp_length_two;
+  hp_length_commutes = hp_length_commutes;
+  hp_noop_length = hp_noop_length;
+  hp_insert_length = hp_insert_length;
+  hp_delete_length = hp_delete_length;
+  hp_new_len_bound = hp_new_len_bound;
+  hp_new_len_in_range = hp_new_len_in_range;
+  hp_prefix_tail_kept = hp_prefix_tail_kept;
+  hp_remap_before = hp_remap_before;
+  hp_remap_inside = hp_remap_inside;
+  hp_remap_after = hp_remap_after;
+  hp_remap_invalid = hp_remap_invalid;
+  hp_remap_inside_bounded = hp_remap_inside_bounded;
+  hp_remap_mono = hp_remap_mono;
+  hp_remap_le_new_len = hp_remap_le_new_len;
+  hp_remap_doc_end = hp_remap_doc_end;
+  hp_remap_start = hp_remap_start;
+  hp_remap_end = hp_remap_end;
+  hp_remap_strict_before = hp_remap_strict_before;
+  hp_remap_strict_after = hp_remap_strict_after;
+  hp_remap_distance_after = hp_remap_distance_after;
+  hp_remap_distance_before = hp_remap_distance_before;
+  hp_remap_same_length = hp_remap_same_length;
+  hp_same_length_total = hp_same_length_total;
+  hp_preserving_flag = hp_preserving_flag;
+  hp_inverse_length = hp_inverse_length;
+  hp_inverse_offset_before = hp_inverse_offset_before;
+  hp_inverse_offset_after = hp_inverse_offset_after;
+  hp_later_stays_ordered = hp_later_stays_ordered;
+  hp_later_stays_disjoint = hp_later_stays_disjoint;
 }
