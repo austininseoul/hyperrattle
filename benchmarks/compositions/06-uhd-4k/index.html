@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=3840, height=2160" />
+    <title>4K UHD showcase</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-Medium.ttf") format("truetype");
+        font-weight: 500;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-SemiBold.ttf") format("truetype");
+        font-weight: 600;
+        font-style: normal;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 3840px;
+        height: 2160px;
+        overflow: hidden;
+        background: #081126;
+      }
+      #root {
+        position: relative;
+        width: 3840px;
+        height: 2160px;
+        overflow: hidden;
+        background: linear-gradient(125deg, #081126 0%, #102556 54%, #1d4ed8 100%);
+        font-family: "Inter";
+        color: #ffffff;
+      }
+      #backdrop-grid {
+        position: absolute;
+        left: 0px;
+        top: 0px;
+        width: 3840px;
+        height: 2160px;
+      }
+      .clip {
+        position: absolute;
+        left: 0px;
+        top: 0px;
+        width: 3840px;
+        height: 2160px;
+      }
+      #uhd-pill {
+        position: absolute;
+        left: 260px;
+        top: 280px;
+        width: 880px;
+        height: 112px;
+        border-radius: 56px;
+        background: #ffd84d;
+        font-size: 60px;
+        line-height: 112px;
+        font-weight: 600;
+        text-align: center;
+        white-space: nowrap;
+        color: #081126;
+      }
+      .hero {
+        position: absolute;
+        left: 260px;
+        width: 1740px;
+        height: 290px;
+        font-size: 260px;
+        line-height: 290px;
+        font-weight: 600;
+        letter-spacing: -11px;
+        white-space: nowrap;
+        color: #ffffff;
+      }
+      #hero-1 {
+        top: 440px;
+      }
+      #hero-2 {
+        top: 720px;
+      }
+      #hero-sub {
+        position: absolute;
+        left: 268px;
+        top: 1068px;
+        width: 1700px;
+        height: 92px;
+        font-size: 66px;
+        line-height: 92px;
+        font-weight: 500;
+        letter-spacing: -1px;
+        white-space: nowrap;
+        color: #dbe6ff;
+      }
+      .stat-card {
+        position: absolute;
+        top: 1290px;
+        width: 540px;
+        height: 368px;
+        border-radius: 40px;
+        background: #0d1d42;
+      }
+      #stat-1 {
+        left: 260px;
+      }
+      #stat-2 {
+        left: 848px;
+      }
+      #stat-3 {
+        left: 1436px;
+      }
+      .stat-accent {
+        position: absolute;
+        left: 44px;
+        top: 44px;
+        width: 120px;
+        height: 16px;
+        border-radius: 8px;
+      }
+      #accent-1 {
+        background: #60a5fa;
+      }
+      #accent-2 {
+        background: #ffd84d;
+      }
+      #accent-3 {
+        background: #34d399;
+      }
+      .stat-value {
+        position: absolute;
+        left: 44px;
+        top: 104px;
+        width: 452px;
+        height: 116px;
+        font-size: 98px;
+        line-height: 116px;
+        font-weight: 600;
+        letter-spacing: -3px;
+        white-space: nowrap;
+        color: #ffffff;
+      }
+      .stat-label {
+        position: absolute;
+        left: 44px;
+        top: 242px;
+        width: 452px;
+        height: 76px;
+        font-size: 60px;
+        line-height: 76px;
+        font-weight: 500;
+        white-space: nowrap;
+        color: #cbd5e1;
+      }
+      #emblem-stage {
+        position: absolute;
+        left: 2200px;
+        top: 320px;
+        width: 1380px;
+        height: 1380px;
+      }
+      .emblem-layer {
+        position: absolute;
+        left: 0px;
+        top: 0px;
+        width: 1380px;
+        height: 1380px;
+        transform-origin: 50% 50%;
+      }
+      #progress-bg {
+        position: absolute;
+        left: 260px;
+        top: 1860px;
+        width: 3320px;
+        height: 24px;
+        border-radius: 12px;
+        background: #17336b;
+      }
+      #progress-bar {
+        position: absolute;
+        left: 260px;
+        top: 1860px;
+        width: 3320px;
+        height: 24px;
+        border-radius: 12px;
+        background: #ffd84d;
+        transform-origin: 0% 50%;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="uhd-4k"
+      data-start="0"
+      data-duration="3"
+      data-width="3840"
+      data-height="2160"
+      data-fps="30"
+    >
+      <svg id="backdrop-grid" width="3840" height="2160" viewBox="0 0 3840 2160">
+        <line x1="260" y1="0" x2="260" y2="2160" stroke="#2c56a8" stroke-width="2" opacity="0.35" />
+        <line x1="2120" y1="0" x2="2120" y2="2160" stroke="#2c56a8" stroke-width="2" opacity="0.35" />
+        <line x1="3580" y1="0" x2="3580" y2="2160" stroke="#2c56a8" stroke-width="2" opacity="0.35" />
+        <line x1="0" y1="240" x2="3840" y2="240" stroke="#2c56a8" stroke-width="2" opacity="0.35" />
+        <line x1="0" y1="1920" x2="3840" y2="1920" stroke="#2c56a8" stroke-width="2" opacity="0.35" />
+      </svg>
+
+      <div id="hero-clip" class="clip" data-start="0" data-duration="3" data-track-index="0">
+        <span id="uhd-pill">ULTRA HD · 3840 × 2160</span>
+        <span id="hero-1" class="hero">True 4K</span>
+        <span id="hero-2" class="hero">Mastering.</span>
+        <span id="hero-sub">8.29 million pixels per frame at 30 fps.</span>
+      </div>
+
+      <div id="stats-clip" class="clip" data-start="0.2" data-duration="2.8" data-track-index="1">
+        <span id="stat-1" class="stat-card">
+          <span id="accent-1" class="stat-accent"></span>
+          <span class="stat-value">2160p</span>
+          <span class="stat-label">Native UHD</span>
+        </span>
+        <span id="stat-2" class="stat-card">
+          <span id="accent-2" class="stat-accent"></span>
+          <span class="stat-value">4x Area</span>
+          <span class="stat-label">Over Full HD</span>
+        </span>
+        <span id="stat-3" class="stat-card">
+          <span id="accent-3" class="stat-accent"></span>
+          <span class="stat-value">90 fr</span>
+          <span class="stat-label">Deterministic</span>
+        </span>
+      </div>
+
+      <div id="emblem-stage">
+        <svg id="outer-ring" class="emblem-layer" width="1380" height="1380" viewBox="0 0 1380 1380">
+          <circle cx="690" cy="690" r="620" fill="none" stroke="#60a5fa" stroke-width="16" stroke-dasharray="180 60" />
+          <circle cx="690" cy="690" r="520" fill="none" stroke="#93c5fd" stroke-width="6" opacity="0.65" />
+        </svg>
+        <svg id="mid-prism" class="emblem-layer" width="1380" height="1380" viewBox="0 0 1380 1380">
+          <rect x="330" y="330" width="720" height="720" rx="96" fill="none" stroke="#ffd84d" stroke-width="24" />
+        </svg>
+        <svg id="inner-core" class="emblem-layer" width="1380" height="1380" viewBox="0 0 1380 1380">
+          <polygon points="690,260 1070,920 310,920" fill="#ff6a3d" opacity="0.92" />
+          <circle cx="690" cy="690" r="150" fill="#ffffff" />
+          <circle cx="690" cy="690" r="68" fill="#081126" />
+        </svg>
+      </div>
+
+      <div id="progress-bg"></div>
+      <div id="progress-bar"></div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#uhd-pill", { y: 40, opacity: 1 }, { y: 0, opacity: 1, duration: 0.45, ease: "power3.out" }, 0);
+      tl.fromTo("#hero-1", { y: 70, opacity: 0.9 }, { y: 0, opacity: 1, duration: 0.55, ease: "power3.out" }, 0);
+      tl.fromTo("#hero-2", { y: 90, opacity: 0 }, { y: 0, opacity: 1, duration: 0.55, ease: "power3.out" }, 0.2);
+      tl.fromTo("#hero-sub", { x: -50, opacity: 0 }, { x: 0, opacity: 1, duration: 0.5, ease: "power2.out" }, 0.35);
+
+      tl.fromTo("#stat-1", { y: 80, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 0.2);
+      tl.fromTo("#stat-2", { y: 80, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 0.4);
+      tl.fromTo("#stat-3", { y: 80, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power3.out" }, 0.6);
+
+      tl.fromTo("#outer-ring", { rotation: 0, scale: 0.72, opacity: 0.45 }, { rotation: 180, scale: 1, opacity: 1, duration: 3, ease: "none" }, 0);
+      tl.fromTo("#mid-prism", { rotation: -45, scale: 0.6, opacity: 0.45 }, { rotation: 135, scale: 1, opacity: 1, duration: 3, ease: "power1.inOut" }, 0);
+      tl.fromTo("#inner-core", { rotation: 0, scale: 0.5, opacity: 0.55 }, { rotation: -120, scale: 1, opacity: 1, duration: 2.6, ease: "power2.out" }, 0);
+      tl.fromTo("#progress-bar", { scaleX: 0.04 }, { scaleX: 1, duration: 3, ease: "none" }, 0);
+      window.__timelines["uhd-4k"] = tl;
+    </script>
+  </body>
+</html>

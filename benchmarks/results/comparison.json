@@ -1,0 +1,772 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-24T10:17:57.162Z",
+  "status": "pending",
+  "comparable": false,
+  "differences": [],
+  "startup": {
+    "version": {
+      "upstreamMs": 89.52,
+      "upstreamMinMs": 63.31,
+      "upstreamMaxMs": 96.79,
+      "hyperrattleMs": null,
+      "hyperrattleMinMs": null,
+      "hyperrattleMaxMs": null,
+      "speedup": null,
+      "reason": "hyperrattle not measured",
+      "upstreamN": 5,
+      "hyperrattleN": null,
+      "upstreamMaxRssKb": 59380,
+      "hyperrattleMaxRssKb": null,
+      "upstreamTreePeakPssKb": null,
+      "hyperrattleTreePeakPssKb": null
+    }
+  },
+  "compositions": {
+    "01-title-card": {
+      "metrics": {
+        "lint": {
+          "upstreamMs": 260.45,
+          "upstreamMinMs": 227.81,
+          "upstreamMaxMs": 270.02,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 96452,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "check": {
+          "upstreamMs": 2906.13,
+          "upstreamMinMs": 2816.42,
+          "upstreamMaxMs": 2995.29,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 214480,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotCold": {
+          "upstreamMs": 2146.4,
+          "upstreamMinMs": 2015.05,
+          "upstreamMaxMs": 2192.14,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 241008,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotWarm": {
+          "upstreamMs": 1362.18,
+          "upstreamMinMs": 1322.7,
+          "upstreamMaxMs": 1421.1,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 58228,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "render": {
+          "upstreamMs": 7004.49,
+          "upstreamMinMs": 6504.63,
+          "upstreamMaxMs": 7196.94,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 598376,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": 1311326,
+          "hyperrattleTreePeakPssKb": null,
+          "upstream": {
+            "effectiveFps": 12.85,
+            "realtimeFactor": 0.428,
+            "fileBytes": 545020,
+            "ffprobe": {
+              "codec": "h264",
+              "pixFmt": "yuv420p",
+              "width": 1920,
+              "height": 1080,
+              "fps": 30,
+              "frames": 90,
+              "duration": 3
+            }
+          },
+          "hyperrattle": {
+            "effectiveFps": null,
+            "realtimeFactor": null,
+            "fileBytes": null,
+            "ffprobe": null
+          }
+        }
+      },
+      "visual": [
+        {
+          "time": 0.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 1.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 2.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        }
+      ]
+    },
+    "02-lower-third": {
+      "metrics": {
+        "lint": {
+          "upstreamMs": 276.5,
+          "upstreamMinMs": 245.81,
+          "upstreamMaxMs": 312.24,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 100336,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "check": {
+          "upstreamMs": 2771.62,
+          "upstreamMinMs": 2670.09,
+          "upstreamMaxMs": 2884.22,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 218372,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotCold": {
+          "upstreamMs": 2023.91,
+          "upstreamMinMs": 1989.27,
+          "upstreamMaxMs": 2040.02,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 231524,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotWarm": {
+          "upstreamMs": 1264.06,
+          "upstreamMinMs": 1256.63,
+          "upstreamMaxMs": 1297.88,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 58104,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "render": {
+          "upstreamMs": 7075.27,
+          "upstreamMinMs": 6912.07,
+          "upstreamMaxMs": 7344.07,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 597680,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": 1505279,
+          "hyperrattleTreePeakPssKb": null,
+          "upstream": {
+            "effectiveFps": 16.96,
+            "realtimeFactor": 0.565,
+            "fileBytes": 526777,
+            "ffprobe": {
+              "codec": "h264",
+              "pixFmt": "yuv420p",
+              "width": 1920,
+              "height": 1080,
+              "fps": 30,
+              "frames": 120,
+              "duration": 4
+            }
+          },
+          "hyperrattle": {
+            "effectiveFps": null,
+            "realtimeFactor": null,
+            "fileBytes": null,
+            "ffprobe": null
+          }
+        }
+      },
+      "visual": [
+        {
+          "time": 0.75,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 2,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 3.25,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        }
+      ]
+    },
+    "03-social-vertical": {
+      "metrics": {
+        "lint": {
+          "upstreamMs": 270.04,
+          "upstreamMinMs": 260.28,
+          "upstreamMaxMs": 288.37,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 99276,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "check": {
+          "upstreamMs": 2588.56,
+          "upstreamMinMs": 2511.21,
+          "upstreamMaxMs": 2622.4,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 217092,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotCold": {
+          "upstreamMs": 2094.22,
+          "upstreamMinMs": 2071.7,
+          "upstreamMaxMs": 2121.74,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 235092,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotWarm": {
+          "upstreamMs": 1312.58,
+          "upstreamMinMs": 1297.93,
+          "upstreamMaxMs": 1332.6,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 58232,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "render": {
+          "upstreamMs": 6622.42,
+          "upstreamMinMs": 6301.51,
+          "upstreamMaxMs": 6744.4,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 600708,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": 1251060,
+          "hyperrattleTreePeakPssKb": null,
+          "upstream": {
+            "effectiveFps": 13.59,
+            "realtimeFactor": 0.453,
+            "fileBytes": 475941,
+            "ffprobe": {
+              "codec": "h264",
+              "pixFmt": "yuv420p",
+              "width": 1080,
+              "height": 1920,
+              "fps": 30,
+              "frames": 90,
+              "duration": 3
+            }
+          },
+          "hyperrattle": {
+            "effectiveFps": null,
+            "realtimeFactor": null,
+            "fileBytes": null,
+            "ffprobe": null
+          }
+        }
+      },
+      "visual": [
+        {
+          "time": 0.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 1.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 2.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        }
+      ]
+    },
+    "04-motion-shapes": {
+      "metrics": {
+        "lint": {
+          "upstreamMs": 243.69,
+          "upstreamMinMs": 240.72,
+          "upstreamMaxMs": 266.06,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 97160,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "check": {
+          "upstreamMs": 2313.9,
+          "upstreamMinMs": 2238.48,
+          "upstreamMaxMs": 2392.03,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 183412,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotCold": {
+          "upstreamMs": 1907.48,
+          "upstreamMinMs": 1852.25,
+          "upstreamMaxMs": 1972.78,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 211544,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotWarm": {
+          "upstreamMs": 1098.03,
+          "upstreamMinMs": 1093.15,
+          "upstreamMaxMs": 1131.27,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 58104,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "render": {
+          "upstreamMs": 6313.3,
+          "upstreamMinMs": 6152.98,
+          "upstreamMaxMs": 6607.48,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 605980,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": 1316337,
+          "hyperrattleTreePeakPssKb": null,
+          "upstream": {
+            "effectiveFps": 14.26,
+            "realtimeFactor": 0.475,
+            "fileBytes": 821817,
+            "ffprobe": {
+              "codec": "h264",
+              "pixFmt": "yuv420p",
+              "width": 1920,
+              "height": 1080,
+              "fps": 30,
+              "frames": 90,
+              "duration": 3
+            }
+          },
+          "hyperrattle": {
+            "effectiveFps": null,
+            "realtimeFactor": null,
+            "fileBytes": null,
+            "ffprobe": null
+          }
+        }
+      },
+      "visual": [
+        {
+          "time": 0.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 1.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 2.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        }
+      ]
+    },
+    "05-heavy-timeline": {
+      "metrics": {
+        "lint": {
+          "upstreamMs": 378.69,
+          "upstreamMinMs": 358.35,
+          "upstreamMaxMs": 387.38,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 125024,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "check": {
+          "upstreamMs": 3593.34,
+          "upstreamMinMs": 3418.8,
+          "upstreamMaxMs": 3680.5,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 239836,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotCold": {
+          "upstreamMs": 2404.3,
+          "upstreamMinMs": 2283.36,
+          "upstreamMaxMs": 2485.66,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 257384,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotWarm": {
+          "upstreamMs": 1485.79,
+          "upstreamMinMs": 1439.44,
+          "upstreamMaxMs": 1529.53,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 58232,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "render": {
+          "upstreamMs": 8078.39,
+          "upstreamMinMs": 7922.95,
+          "upstreamMaxMs": 8194.73,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 599240,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": 1462039,
+          "hyperrattleTreePeakPssKb": null,
+          "upstream": {
+            "effectiveFps": 11.14,
+            "realtimeFactor": 0.371,
+            "fileBytes": 1780152,
+            "ffprobe": {
+              "codec": "h264",
+              "pixFmt": "yuv420p",
+              "width": 1920,
+              "height": 1080,
+              "fps": 30,
+              "frames": 90,
+              "duration": 3
+            }
+          },
+          "hyperrattle": {
+            "effectiveFps": null,
+            "realtimeFactor": null,
+            "fileBytes": null,
+            "ffprobe": null
+          }
+        }
+      },
+      "visual": [
+        {
+          "time": 0.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 1.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 2.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        }
+      ]
+    },
+    "06-uhd-4k": {
+      "metrics": {
+        "lint": {
+          "upstreamMs": 267.75,
+          "upstreamMinMs": 252.62,
+          "upstreamMaxMs": 301.39,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 100380,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "check": {
+          "upstreamMs": 3260.37,
+          "upstreamMinMs": 3075.21,
+          "upstreamMaxMs": 3622.47,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 236500,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotCold": {
+          "upstreamMs": 2603.78,
+          "upstreamMinMs": 2520.63,
+          "upstreamMaxMs": 2722.69,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 267636,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "snapshotWarm": {
+          "upstreamMs": 1764.93,
+          "upstreamMinMs": 1685.29,
+          "upstreamMaxMs": 1775.35,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 58100,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": null,
+          "hyperrattleTreePeakPssKb": null
+        },
+        "render": {
+          "upstreamMs": 13983.28,
+          "upstreamMinMs": 13749.58,
+          "upstreamMaxMs": 14511.93,
+          "hyperrattleMs": null,
+          "hyperrattleMinMs": null,
+          "hyperrattleMaxMs": null,
+          "speedup": null,
+          "reason": "hyperrattle not measured",
+          "upstreamN": 5,
+          "hyperrattleN": null,
+          "upstreamMaxRssKb": 1872200,
+          "hyperrattleMaxRssKb": null,
+          "upstreamTreePeakPssKb": 3161713,
+          "hyperrattleTreePeakPssKb": null,
+          "upstream": {
+            "effectiveFps": 6.44,
+            "realtimeFactor": 0.215,
+            "fileBytes": 3402729,
+            "ffprobe": {
+              "codec": "h264",
+              "pixFmt": "yuv420p",
+              "width": 3840,
+              "height": 2160,
+              "fps": 30,
+              "frames": 90,
+              "duration": 3
+            }
+          },
+          "hyperrattle": {
+            "effectiveFps": null,
+            "realtimeFactor": null,
+            "fileBytes": null,
+            "ffprobe": null
+          }
+        }
+      },
+      "visual": [
+        {
+          "time": 0.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 1.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        },
+        {
+          "time": 2.5,
+          "psnrDb": null,
+          "ssim": null,
+          "reason": "hyperrattle not available: no results file"
+        }
+      ]
+    }
+  },
+  "errors": []
+}

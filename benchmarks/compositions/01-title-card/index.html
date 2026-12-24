@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Title card</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-Medium.ttf") format("truetype");
+        font-weight: 500;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-SemiBold.ttf") format("truetype");
+        font-weight: 600;
+        font-style: normal;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a1c5a;
+      }
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: linear-gradient(120deg, #0a1c5a 0%, #1a3fc4 60%, #4f97f7 100%);
+        font-family: "Inter";
+        color: #ffffff;
+      }
+      .clip {
+        position: absolute;
+        left: 0px;
+        top: 0px;
+        width: 1920px;
+        height: 1080px;
+      }
+      .line {
+        position: absolute;
+        left: 140px;
+        height: 180px;
+        font-size: 164px;
+        line-height: 180px;
+        font-weight: 600;
+        letter-spacing: -7px;
+        white-space: nowrap;
+      }
+      #line-1 {
+        top: 260px;
+        width: 760px;
+      }
+      #line-2 {
+        top: 430px;
+        width: 960px;
+      }
+      .sub {
+        position: absolute;
+        left: 146px;
+        width: 700px;
+        height: 54px;
+        font-size: 38px;
+        line-height: 54px;
+        font-weight: 500;
+        letter-spacing: -0.5px;
+        white-space: nowrap;
+        color: #dbe6ff;
+      }
+      #sub-1 {
+        top: 652px;
+      }
+      #sub-2 {
+        top: 706px;
+      }
+      #badge {
+        position: absolute;
+        left: 144px;
+        top: 806px;
+        width: 420px;
+        height: 72px;
+        border-radius: 36px;
+        background: #ffd84d;
+        font-size: 30px;
+        line-height: 72px;
+        font-weight: 600;
+        text-align: center;
+        white-space: nowrap;
+        color: #0a1c5a;
+      }
+      .frame {
+        position: absolute;
+        left: 1130px;
+        top: 540px;
+        width: 480px;
+        height: 270px;
+        border-radius: 14px;
+        background: #ffffff;
+      }
+      #frame-5 {
+        opacity: 0.12;
+      }
+      #frame-4 {
+        opacity: 0.2;
+      }
+      #frame-3 {
+        opacity: 0.32;
+      }
+      #frame-2 {
+        opacity: 0.5;
+      }
+      #frame-1 {
+        overflow: hidden;
+      }
+      #frame-art {
+        position: absolute;
+        left: 0px;
+        top: 0px;
+        width: 480px;
+        height: 270px;
+      }
+      #ball {
+        position: absolute;
+        left: 40px;
+        top: 60px;
+        width: 110px;
+        height: 110px;
+        border-radius: 55px;
+        background: #ff6a3d;
+      }
+      #progress {
+        position: absolute;
+        left: 32px;
+        top: 226px;
+        width: 416px;
+        height: 12px;
+        background: #1a3fc4;
+        transform-origin: 0% 50%;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="title-card"
+      data-start="0"
+      data-duration="3"
+      data-width="1920"
+      data-height="1080"
+      data-fps="30"
+    >
+      <div id="stack">
+        <div id="frame-5" class="frame"></div>
+        <div id="frame-4" class="frame"></div>
+        <div id="frame-3" class="frame"></div>
+        <div id="frame-2" class="frame"></div>
+        <div id="frame-1" class="frame">
+          <svg id="frame-art" width="480" height="270" viewBox="0 0 480 270">
+            <rect x="0" y="0" width="480" height="270" fill="#ffffff" />
+            <rect x="32" y="226" width="416" height="12" fill="#d3def8" />
+          </svg>
+          <div id="ball"></div>
+          <div id="progress"></div>
+        </div>
+      </div>
+
+      <div id="title" class="clip" data-start="0" data-duration="3" data-track-index="0">
+        <span id="line-1" class="line">HTML in.</span>
+        <span id="line-2" class="line">Frames out.</span>
+        <span id="sub-1" class="sub">Timed with data attributes.</span>
+        <span id="sub-2" class="sub">Animated with GSAP.</span>
+      </div>
+
+      <div id="badge-clip" class="clip" data-start="0.85" data-duration="2.15" data-track-index="1">
+        <span id="badge">90 frames at 30 fps</span>
+      </div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#line-1", { y: 70, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "power3.out" }, 0.05);
+      tl.fromTo("#line-2", { y: 70, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "power3.out" }, 0.25);
+      tl.fromTo("#sub-1", { x: -40, opacity: 0 }, { x: 0, opacity: 1, duration: 0.5, ease: "power2.out" }, 0.5);
+      tl.fromTo("#sub-2", { x: -40, opacity: 0 }, { x: 0, opacity: 1, duration: 0.5, ease: "power2.out" }, 0.65);
+      tl.fromTo("#badge", { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, ease: "power3.out" }, 0.85);
+      tl.fromTo("#frame-2", { x: 0, y: 0 }, { x: 42, y: -62, duration: 2, ease: "power2.inOut" }, 0.4);
+      tl.fromTo("#frame-3", { x: 0, y: 0 }, { x: 84, y: -124, duration: 2, ease: "power2.inOut" }, 0.4);
+      tl.fromTo("#frame-4", { x: 0, y: 0 }, { x: 126, y: -186, duration: 2, ease: "power2.inOut" }, 0.4);
+      tl.fromTo("#frame-5", { x: 0, y: 0 }, { x: 168, y: -248, duration: 2, ease: "power2.inOut" }, 0.4);
+      tl.fromTo("#ball", { x: 0 }, { x: 290, duration: 3, ease: "none" }, 0);
+      tl.fromTo("#progress", { scaleX: 0 }, { scaleX: 1, duration: 3, ease: "none" }, 0);
+      window.__timelines["title-card"] = tl;
+    </script>
+  </body>
+</html>

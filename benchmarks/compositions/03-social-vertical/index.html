@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>Social vertical</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-Medium.ttf") format("truetype");
+        font-weight: 500;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Inter";
+        src: url("assets/Inter-SemiBold.ttf") format("truetype");
+        font-weight: 600;
+        font-style: normal;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: #0c3b35;
+      }
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: #0c3b35;
+        font-family: "Inter";
+      }
+      .clip {
+        position: absolute;
+        left: 0px;
+        top: 0px;
+        width: 1080px;
+        height: 1920px;
+      }
+      #coffee {
+        position: absolute;
+        left: 0px;
+        top: 1300px;
+        width: 1080px;
+        height: 620px;
+      }
+      #headline {
+        position: absolute;
+        left: 120px;
+        top: 292px;
+        width: 760px;
+        height: 90px;
+        font-size: 72px;
+        line-height: 90px;
+        font-weight: 600;
+        letter-spacing: -2.5px;
+        white-space: nowrap;
+        color: #ffffff;
+      }
+      .track,
+      .fill {
+        position: absolute;
+        top: 404px;
+        width: 268px;
+        height: 12px;
+        border-radius: 6px;
+      }
+      .track {
+        background: #2c625a;
+      }
+      .fill {
+        background: #ffffff;
+        transform-origin: 0% 50%;
+      }
+      #track-1,
+      #fill-1 {
+        left: 120px;
+      }
+      #track-2,
+      #fill-2 {
+        left: 406px;
+      }
+      #track-3,
+      #fill-3 {
+        left: 692px;
+      }
+      .card {
+        position: absolute;
+        left: 120px;
+        top: 456px;
+        width: 840px;
+        height: 670px;
+        border-radius: 48px;
+      }
+      #card-1 {
+        background: #bdf0d4;
+      }
+      #card-2 {
+        background: #ffd24a;
+      }
+      #card-3 {
+        background: #ff9478;
+      }
+      .step {
+        position: absolute;
+        left: 48px;
+        top: 486px;
+        width: 600px;
+        height: 148px;
+        font-size: 116px;
+        line-height: 148px;
+        font-weight: 600;
+        letter-spacing: -5px;
+        white-space: nowrap;
+        color: #0c3b35;
+      }
+      .art {
+        position: absolute;
+        left: 195px;
+        top: 456px;
+        width: 690px;
+        height: 460px;
+      }
+      .caption-text {
+        position: absolute;
+        left: 120px;
+        top: 1154px;
+        width: 640px;
+        max-width: 640px;
+        height: 76px;
+        font-size: 54px;
+        line-height: 76px;
+        font-weight: 500;
+        letter-spacing: -1px;
+        white-space: nowrap;
+        color: #ffffff;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="social-vertical"
+      data-start="0"
+      data-duration="3"
+      data-width="1080"
+      data-height="1920"
+      data-fps="30"
+    >
+      <svg id="coffee" width="1080" height="620" viewBox="0 0 1080 620" data-layout-allow-overflow>
+        <path d="M0 60 C180 0 360 0 540 60 C720 120 900 120 1080 60 L1080 620 L0 620 Z" fill="#c98a5a" />
+        <path d="M0 96 C180 36 360 36 540 96 C720 156 900 156 1080 96 L1080 620 L0 620 Z" fill="#6b3a22" />
+      </svg>
+
+      <div id="headline">Pour-over in 3 steps</div>
+      <div id="track-1" class="track"></div>
+      <div id="track-2" class="track"></div>
+      <div id="track-3" class="track"></div>
+      <div id="fill-1" class="fill"></div>
+      <div id="fill-2" class="fill"></div>
+      <div id="fill-3" class="fill"></div>
+
+      <div id="grind" class="clip" data-start="0" data-duration="1" data-track-index="0">
+        <span id="card-1" class="card">
+          <span id="step-1" class="step">Grind 18g</span>
+        </span>
+      </div>
+      <div id="bloom" class="clip" data-start="grind" data-duration="1" data-track-index="0">
+        <span id="card-2" class="card">
+          <span id="step-2" class="step">Bloom 40s</span>
+        </span>
+      </div>
+      <div id="pour" class="clip" data-start="bloom" data-duration="0.8" data-track-index="0">
+        <span id="card-3" class="card">
+          <span id="step-3" class="step">Pour 300g</span>
+        </span>
+      </div>
+
+      <svg id="art-1" class="art" width="690" height="460" viewBox="0 0 780 520">
+        <g transform="translate(250 200) rotate(-28)">
+          <ellipse cx="0" cy="0" rx="84" ry="122" fill="#6b3a22" />
+          <path d="M8 -116 C-34 -50 38 40 -8 116" fill="none" stroke="#bdf0d4" stroke-width="12" />
+        </g>
+        <g transform="translate(520 190) rotate(24)">
+          <ellipse cx="0" cy="0" rx="84" ry="122" fill="#8a4b2b" />
+          <path d="M8 -116 C-34 -50 38 40 -8 116" fill="none" stroke="#bdf0d4" stroke-width="12" />
+        </g>
+        <g transform="translate(390 370) rotate(82)">
+          <ellipse cx="0" cy="0" rx="84" ry="122" fill="#4d2716" />
+          <path d="M8 -116 C-34 -50 38 40 -8 116" fill="none" stroke="#bdf0d4" stroke-width="12" />
+        </g>
+      </svg>
+      <svg id="art-2" class="art" width="690" height="460" viewBox="0 0 780 520">
+        <polygon points="190,90 590,90 440,340 340,340" fill="#ffffff" />
+        <polygon points="238,170 542,170 440,340 340,340" fill="#6b3a22" />
+        <rect x="290" y="340" width="200" height="26" fill="#0c3b35" />
+        <path d="M390 392 C370 424 362 438 362 454 A28 28 0 0 0 418 454 C418 438 410 424 390 392 Z" fill="#6b3a22" />
+      </svg>
+      <svg id="art-3" class="art" width="690" height="460" viewBox="0 0 780 520">
+        <circle cx="560" cy="320" r="68" fill="none" stroke="#ffffff" stroke-width="30" />
+        <path d="M200 220 L560 220 L560 340 A130 130 0 0 1 430 470 L330 470 A130 130 0 0 1 200 340 Z" fill="#ffffff" />
+        <rect x="200" y="220" width="360" height="44" fill="#6b3a22" />
+        <rect x="372" y="0" width="16" height="220" fill="#6b3a22" />
+      </svg>
+
+      <div id="caption-1" class="clip caption" data-start="0.1" data-duration="0.9" data-track-index="1" data-track-kind="captions">
+        <span id="caption-1-text" class="caption-text">Coarse as sea salt</span>
+      </div>
+      <div id="caption-2" class="clip caption" data-start="caption-1 + 0.1" data-duration="0.9" data-track-index="1" data-track-kind="captions">
+        <span id="caption-2-text" class="caption-text">Wet it, then wait</span>
+      </div>
+      <div id="caption-3" class="clip caption" data-start="caption-2 + 0.1" data-duration="0.7" data-track-index="1" data-track-kind="captions">
+        <span id="caption-3-text" class="caption-text">Slow, even circles</span>
+      </div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#coffee", { y: 420 }, { y: 0, duration: 3, ease: "none" }, 0);
+      tl.fromTo("#fill-1", { scaleX: 0 }, { scaleX: 1, duration: 1, ease: "none" }, 0);
+      tl.fromTo("#fill-2", { scaleX: 0 }, { scaleX: 1, duration: 1, ease: "none" }, 1);
+      tl.fromTo("#fill-3", { scaleX: 0 }, { scaleX: 1, duration: 1, ease: "none" }, 2);
+
+      tl.fromTo("#card-1", { y: 90, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: "power3.out" }, 0);
+      tl.fromTo("#art-1", { y: 90, scale: 0.85, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.4, ease: "power3.out" }, 0);
+      tl.fromTo("#caption-1-text", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.25, ease: "power2.out" }, 0.1);
+      tl.to("#card-1", { opacity: 0, duration: 0.1, ease: "none" }, 0.9);
+      tl.to("#art-1", { opacity: 0, duration: 0.1, ease: "none" }, 0.9);
+      tl.to("#caption-1-text", { opacity: 0, duration: 0.1, ease: "none" }, 0.9);
+
+      tl.fromTo("#card-2", { y: 90, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: "power3.out" }, 1);
+      tl.fromTo("#art-2", { y: 90, scale: 0.85, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.4, ease: "power3.out" }, 1);
+      tl.fromTo("#caption-2-text", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.25, ease: "power2.out" }, 1.1);
+      tl.to("#card-2", { opacity: 0, duration: 0.1, ease: "none" }, 1.9);
+      tl.to("#art-2", { opacity: 0, duration: 0.1, ease: "none" }, 1.9);
+      tl.to("#caption-2-text", { opacity: 0, duration: 0.1, ease: "none" }, 1.9);
+
+      tl.fromTo("#card-3", { y: 90, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: "power3.out" }, 2);
+      tl.fromTo("#art-3", { y: 90, scale: 0.85, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.4, ease: "power3.out" }, 2);
+      tl.fromTo("#caption-3-text", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.25, ease: "power2.out" }, 2.1);
+      tl.to("#card-3", { opacity: 0, duration: 0.1, ease: "none" }, 2.7);
+      tl.to("#art-3", { opacity: 0, duration: 0.1, ease: "none" }, 2.7);
+      tl.to("#caption-3-text", { opacity: 0, duration: 0.1, ease: "none" }, 2.7);
+      window.__timelines["social-vertical"] = tl;
+    </script>
+  </body>
+</html>
