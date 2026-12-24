@@ -24,7 +24,8 @@ The checks
 4. Copies. A second, independent form of a statement can stand above the theorem. The program
    evaluates both forms and compares them for each sample.
 5. Vectors. `verification/vectors.tsv` has values of the AnTT definitions. The Rust test
-   `rust-engine/tests/verification_formulas.rs` compares them with the engine functions. The
+   `rust-engine/tests/verification_formulas.rs` and the tests in `crates/*/tests/` (a copy of them
+   is in `rt_core`) compare them with the engine functions. The
    program fails if the file does not agree with the definitions. `verification/links.txt` names
    the definitions, the engine functions and the ranges of the arguments.
 
@@ -981,7 +982,7 @@ class ModuleChecker:
         self.steps: Counter = Counter()
         self.weak_steps: list[str] = []  # steps that need more than the basic rules
         self.open_steps: list[str] = []  # `grind` steps that the program does not derive
-        self.uses: dict[str, set[str]] = {}  # theorem -> theorems that its proof uses
+        self.uses: dict[str, set[tuple[str, str]]] = {}  # theorem -> (module, theorem) that its proof uses
         self.fresh = itertools.count(1)
         self.current = ""
 
@@ -1036,7 +1037,7 @@ class ModuleChecker:
             raise ProofError("name", f"`{name}` is not defined here")
         self.used.add(name)
         if g.kind in ("theorem", "value") and self.current:
-            self.uses.setdefault(self.current, set()).add(g.name)
+            self.uses.setdefault(self.current, set()).add((g.module, g.name))
         return g
 
     def operator(self, symbol: str) -> None:
@@ -1465,21 +1466,6 @@ class Project:
 
     def theorems(self) -> list[tuple[str, Decl]]:
         return [(n, d) for n in self.order() for d in self.modules[n].decls if d.kind == "theorem"]
-
-    def cone(self, module: str, value: str) -> set[str]:
-        """The theorems that a value uses, directly or through other proofs."""
-        uses = {}
-        for n in self.order():
-            for x, names in self.checkers[n].uses.items():
-                uses[x] = names
-        out: set[str] = set()
-        todo = [value]
-        while todo:
-            for x in uses.get(todo.pop(), ()):
-                if x not in out:
-                    out.add(x)
-                    todo.append(x)
-        return out
 
 
 # ---------------------------------------------------------------------------
@@ -2028,6 +2014,8 @@ LINKS = ROOT / "verification" / "links.txt"
 VECTORS = ROOT / "verification" / "vectors.tsv"
 ENGINE = ROOT / "rust-engine" / "src"
 RUST_TEST = ROOT / "rust-engine" / "tests" / "verification_formulas.rs"
+# Unit tests that stand next to a crate. tools/rattle_to_rust.py copies them into the engine.
+CRATE_TESTS = "crates/*/tests/*.rs"
 SAMPLES_PER_LINK = 24
 # The number in the hash of a table for arguments where the definition divides by zero.
 UNDEFINED = 0xFFFFFFFFFFFFFFFF
@@ -2127,6 +2115,38 @@ def engine_item_exists(path: str, engine: Path = ENGINE) -> bool:
     owner = re.compile(rf"\bimpl(?:<[^>]*>)? {re.escape(parts[0])}\b")
     files = [text] if owner.search(text) and re.search(item, text) else (f.read_text(encoding="utf-8") for f in engine.rglob("*.rs"))
     return any(owner.search(t) and re.search(item, t) for t in files)
+
+
+SUITE_VALUE = "rattlefx_verified_suite"  # the value that tools/verify-antt.sh gives to the kernel
+
+
+def check_all_bound(project: Project, report: Report) -> None:
+    """The kernel checks only what SUITE_VALUE reaches, so it must use each theorem itself."""
+    if "All" not in project.checkers:
+        report.errors.append(("All", ProofError("name", f"no All.antt with the value {SUITE_VALUE}", 1)))
+        return
+    for module, m in project.modules.items():
+        for d in m.decls:
+            if module != "All" and d.kind in ("record", "value"):
+                report.errors.append((module, ProofError("name", f"only All.antt can declare a record: {d.name}", d.line)))
+    all_module = project.checkers["All"]
+    suite = all_module.scope.get(SUITE_VALUE)
+    bound = all_module.uses.get(SUITE_VALUE, set()) if suite is not None and suite.kind == "value" else set()
+    owner: dict[str, str] = {}
+    for module, d in project.theorems():
+        if module == "All":
+            continue
+        if d.name in owner:
+            report.errors.append((module, ProofError("name", f"{owner[d.name]} also has a theorem {d.name}", d.line)))
+        elif (module, d.name) not in bound:
+            report.errors.append((module, ProofError("name", f"{SUITE_VALUE} does not use the theorem {d.name}", d.line)))
+        owner.setdefault(d.name, module)
+
+
+def rust_tests() -> str | None:
+    """The text of the Rust tests that compare the engine with the definitions."""
+    files = [f for f in (RUST_TEST, *sorted(ROOT.glob(CRATE_TESTS))) if f.is_file()]
+    return "\n".join(f.read_text(encoding="utf-8") for f in files) if files else None
 
 
 class EngineNames:
@@ -2495,7 +2515,8 @@ def main() -> int:
 
     start = time.time()
     print("RattleFX AnTT Proof & Numerical Checker (Note: only `antt check` is the official proof kernel.)")
-    files = sorted(args.directory.glob("*.antt"))
+    entries = sorted(args.directory.iterdir())
+    files = [f for f in entries if f.suffix == ".antt" and f.is_file() and not f.is_symlink()]
     if not files:
         print(f"no .antt files in {args.directory}")
         return 1
@@ -2506,16 +2527,23 @@ def main() -> int:
             proj_name = json.loads(manifest.read_text(encoding="utf-8")).get("name", proj_name)
         except Exception:
             pass
-    sources = {f.stem: f.read_text(encoding="utf-8") for f in files}
+    sources = {f.stem: f.read_bytes().decode("utf-8") for f in files}  # keeps "\r" for the layout check
     project = Project(sources, name=proj_name)
     report = Report(errors=list(project.errors))
     check_zero_holes_and_axioms(sources, report)
+    check_all_bound(project, report)
+    for f in entries:
+        if f not in files:
+            report.errors.append((f.name, ProofError("name", "only .antt files can be in this directory", 1)))
+    for i, line in enumerate(map(str.strip, sources.get("Lib", "").split("\n")), 1):
+        if line and not line.startswith("--") and (not re.fullmatch(r"pub mod \w+", line) or line == "pub mod Lib"):
+            report.errors.append(("Lib", ProofError("name", "Lib.antt can only list the other modules", i)))
     budget = Budget(int(30_000 * args.samples), int(15_000 * args.samples), int(3_000 * args.samples))
     own = args.directory.resolve() == SOURCES
     if not args.syntax:
         test_library(args.seed)
         check_numbers(project, budget, args.seed, report)
-        rust_test = RUST_TEST.read_text(encoding="utf-8") if RUST_TEST.is_file() else None
+        rust_test = rust_tests()
         if own and not project.errors:
             check_engine(project, report, rust_test, strict=args.strict_engine)
             current = VECTORS.read_text(encoding="utf-8") if VECTORS.is_file() else ""

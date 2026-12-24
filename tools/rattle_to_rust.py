@@ -2,9 +2,10 @@
 """
 Mechanical Rattle (.rt) -> Native Rust (.rs) transpiler for RattleFX.
 Generates 1:1 native Rust modules directly from our pure Rattle crates
-(crates/{time,geom,color,keyframe,surface,vector,compose,audio,project})
+(crates/{time,geom,color,keyframe,surface,vector,compose,audio,project,hf_timeline,hf_layout,hf_html_patch})
 so the core engine has a SINGLE source of truth in Rattle while compiling natively
 with `rustc -O3` inside `rust-engine` and our Rune GPU studio app.
+Rust unit tests in crates/NAME/tests/NAME.rs are copied to rt_core/NAME/tests.rs.
 
 Usage:
   rattle_to_rust.py          write rust-engine/src/rt_core/
@@ -30,8 +31,75 @@ CRATES = [
     "compose",
     "audio",
     "project",
+    "hf_timeline",
+    "hf_layout",
+    "hf_html_patch",
 ]
 
+# A test helper: compares engine functions with the values of the AnTT definitions.
+VECTORS_HELPER = '''\
+#[cfg(test)]
+pub(crate) mod antt_vectors {
+    /// Compares `eval` with each line of `verification/vectors.tsv` of one suite.
+    /// Returns the names of the definitions that it compared.
+    pub fn check(suite: &str, eval: impl Fn(&str, &[u64]) -> u64) -> Vec<String> {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../verification/vectors.tsv");
+        let text = std::fs::read_to_string(path).expect("vectors.tsv must be readable");
+        let prefix = format!("{suite}.");
+        let mut names: Vec<String> = Vec::new();
+        for line in text.lines().filter(|l| l.starts_with(&prefix)) {
+            let cells: Vec<&str> = line.split('\\t').collect();
+            let (name, arguments) = (cells[0], cells[1]);
+            if names.last().map(String::as_str) != Some(name) {
+                names.push(name.to_string());
+            }
+            if let Some(table) = arguments.strip_prefix("table ") {
+                check_table(name, table, cells[2], cells[3], &eval);
+                continue;
+            }
+            let values: Vec<u64> = arguments
+                .split_whitespace()
+                .map(|v| v.parse().unwrap())
+                .collect();
+            let wanted: u64 = cells[2].parse().unwrap();
+            assert_eq!(eval(name, &values), wanted, "{name} {values:?}");
+        }
+        names
+    }
+
+    fn check_table(
+        name: &str,
+        table: &str,
+        count: &str,
+        hash: &str,
+        eval: &impl Fn(&str, &[u64]) -> u64,
+    ) {
+        let axes: Vec<(u64, u64)> = table
+            .split_whitespace()
+            .map(|axis| {
+                let (limit, step) = axis.split_once('/').unwrap();
+                (limit.parse().unwrap(), step.parse().unwrap())
+            })
+            .collect();
+        let mut point = vec![0u64; axes.len()];
+        let (mut n, mut h) = (0u64, 0xCBF2_9CE4_8422_2325u64);
+        'points: loop {
+            h = (h ^ eval(name, &point)).wrapping_mul(0x100_0000_01B3);
+            n += 1;
+            for i in (0..axes.len()).rev() {
+                point[i] += axes[i].1;
+                if point[i] <= axes[i].0 {
+                    continue 'points;
+                }
+                point[i] = 0;
+            }
+            break;
+        }
+        assert_eq!(n, count.parse::<u64>().unwrap(), "{name} table size");
+        assert_eq!(h, hash.parse::<u64>().unwrap(), "{name} table {table}");
+    }
+}
+'''
 
 def strip_braced_clause(src: str, keyword: str) -> str:
     """Strip Rattle `requires { ... }` / `ensures { ... }` / `ghost { ... };` blocks."""
@@ -109,9 +177,19 @@ def generate():
             out_name = "mod.rs" if fname == "lib.rt" else fname[:-3] + ".rs"
             rs = transpile_rt(raw, crate_name, is_root=(fname == "lib.rt"))
             files[f"{crate_name}/{out_name}"] = rs
+        test_dir = os.path.join(CRATES_IN, crate_name, "tests")
+        test_file = os.path.join(test_dir, f"{crate_name}.rs")
+        if os.path.isdir(test_dir) and os.listdir(test_dir) != [f"{crate_name}.rs"]:
+            raise SystemExit(f"error: {test_dir} can only have the file {crate_name}.rs")
+        if os.path.isfile(test_file):
+            with open(test_file, "r", encoding="utf-8") as f:
+                header = f"// AUTO-GENERATED from crates/{crate_name}/tests by tools/rattle_to_rust.py\n\n"
+                files[f"{crate_name}/tests.rs"] = header + f.read()
+            files[f"{crate_name}/mod.rs"] += "\n#[cfg(test)]\nmod tests;\n"
 
     mod_lines = [
         "//! 1:1 Native Rust twin mechanically transpiled from our pure Anthropic Rattle crates.",
+        "#![forbid(unsafe_code)]",
         "#![allow(dead_code, unused_imports, unused_variables, unused_mut, unreachable_patterns)]",
         "",
         "pub mod shims {",
@@ -133,6 +211,8 @@ def generate():
     for c in CRATES:
         if f"{c}/mod.rs" in files:
             mod_lines.append(f"pub mod {c};")
+    if any(name.endswith("/tests.rs") for name in files):
+        mod_lines += ["", VECTORS_HELPER.rstrip("\n")]
     mod_lines.append("")
     files["mod.rs"] = "\n".join(mod_lines)
     return files

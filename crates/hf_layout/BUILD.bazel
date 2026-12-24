@@ -1,0 +1,7 @@
+load("@rules_rattle//rattle:defs.bzl", "rattle_library")
+
+rattle_library(
+    name = "hf_layout",
+    srcs = glob(["src/**/*.rt"]),
+    deps = [],
+)

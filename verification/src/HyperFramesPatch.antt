@@ -1,0 +1,153 @@
+-- Suite 12: HTML byte-span patching (crates/hf_html_patch/src/lib.rt -> rt_core::hf_html_patch)
+
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from std.Bool use cond
+from std.Path use ◌≡◌
+
+abbrev pub HP_MAX_DOC_LEN : ℕ
+HP_MAX_DOC_LEN = 1099511627776
+
+abbrev pub hp_span_valid : ℕ → ℕ → ℕ → ℕ
+hp_span_valid s e d = 1 - ((s - e) + (e - d))
+
+abbrev pub hp_span_len : ℕ → ℕ → ℕ
+hp_span_len s e = e - s
+
+abbrev pub hp_disjoint : ℕ → ℕ → ℕ → ℕ → ℕ
+hp_disjoint a b c d = 1 - min (b - c) (d - a)
+
+abbrev pub hp_contains : ℕ → ℕ → ℕ → ℕ
+hp_contains s e o = 1 - ((s - o) + ((o + 1) - e))
+
+abbrev pub hp_patched_len : ℕ → ℕ → ℕ → ℕ → ℕ
+hp_patched_len n s e r = (n - (e - s)) + r
+
+abbrev pub hp_patched_total : ℕ → ℕ → ℕ → ℕ
+hp_patched_total n d i = (n - d) + i
+
+abbrev pub hp_remap : ℕ → ℕ → ℕ → ℕ → ℕ
+hp_remap o s e r = cond (ltb e s) o (cond (ltb o s) o (cond (ltb o e) (s + min (o - s) r) ((o - (e - s)) + r)))
+
+abbrev pub hp_inv_end : ℕ → ℕ → ℕ
+hp_inv_end s r = s + r
+
+abbrev pub hp_len_preserving : ℕ → ℕ → ℕ → ℕ
+hp_len_preserving s e r = 1 - ((r - (e - s)) + ((e - s) - r))
+
+pub hp_valid_len_le_doc : (s e d : ℕ) → hp_span_valid s e d ≡ 1 → hp_span_len s e ≤ d
+hp_valid_len_le_doc s e d h1 = omega h1
+
+pub hp_valid_end : (s e d : ℕ) → hp_span_valid s e d ≡ 1 → s + hp_span_len s e ≡ e
+hp_valid_end s e d h1 = omega h1
+
+pub hp_ordered_is_valid : (s e d : ℕ) → s ≤ e → e ≤ d → hp_span_valid s e d ≡ 1
+hp_ordered_is_valid s e d h1 h2 = omega (h1, h2)
+
+pub hp_disjoint_symm : (a b c d : ℕ) → hp_disjoint a b c d ≡ hp_disjoint c d a b
+hp_disjoint_symm a b c d = omega
+
+pub hp_sorted_disjoint : (a b c d : ℕ) → b ≤ c → hp_disjoint a b c d ≡ 1
+hp_sorted_disjoint a b c d h1 = omega h1
+
+pub hp_sorted_trans : (a b c d e f : ℕ) → c ≤ d → b ≤ c → d ≤ e → hp_disjoint a b e f ≡ 1
+hp_sorted_trans a b c d e f h1 h2 h3 = omega (h1, h2, h3)
+
+pub hp_disjoint_deleted_le : (a b c d n : ℕ) → hp_span_valid a b n ≡ 1 → hp_span_valid c d n ≡ 1 → hp_disjoint a b c d ≡ 1 → hp_span_len a b + hp_span_len c d ≤ n
+hp_disjoint_deleted_le a b c d n h1 h2 h3 = omega (h1, h2, h3)
+
+pub hp_contains_not_disjoint : (a b c d o : ℕ) → hp_contains a b o ≡ 1 → hp_contains c d o ≡ 1 → hp_disjoint a b c d ≡ 0
+hp_contains_not_disjoint a b c d o h1 h2 = omega (h1, h2)
+
+pub hp_length_conserved : (n s e r : ℕ) → hp_span_valid s e n ≡ 1 → hp_patched_len n s e r + hp_span_len s e ≡ n + r
+hp_length_conserved n s e r h1 = omega h1
+
+pub hp_length_two : (n s e r a b q : ℕ) → s ≤ e → e ≤ a → a ≤ b → b ≤ n → hp_patched_len (hp_patched_len n a b q) s e r ≡ hp_patched_total n (hp_span_len s e + hp_span_len a b) (r + q)
+hp_length_two n s e r a b q h1 h2 h3 h4 = omega (h1, h2, h3, h4)
+
+pub hp_length_commutes : (n s e r a b q : ℕ) → s ≤ e → e ≤ a → a ≤ b → b ≤ n → hp_patched_len (hp_patched_len n a b q) s e r ≡ hp_patched_len (hp_patched_len n s e r) ((a - hp_span_len s e) + r) ((b - hp_span_len s e) + r) q
+hp_length_commutes n s e r a b q h1 h2 h3 h4 = omega (h1, h2, h3, h4)
+
+pub hp_noop_length : (n s : ℕ) → s ≤ n → hp_patched_len n s s 0 ≡ n
+hp_noop_length n s h1 = omega h1
+
+pub hp_insert_length : (n s r : ℕ) → hp_patched_len n s s r ≡ n + r
+hp_insert_length n s r = omega
+
+pub hp_delete_length : (n s e : ℕ) → s ≤ e → e ≤ n → hp_patched_len n s e 0 + (e - s) ≡ n
+hp_delete_length n s e h1 h2 = omega (h1, h2)
+
+pub hp_new_len_bound : (n s e r : ℕ) → hp_patched_len n s e r ≤ n + r
+hp_new_len_bound n s e r = omega
+
+pub hp_new_len_in_range : (n s e r : ℕ) → n ≤ HP_MAX_DOC_LEN → r ≤ HP_MAX_DOC_LEN → hp_patched_len n s e r ≤ HP_MAX_DOC_LEN + HP_MAX_DOC_LEN
+hp_new_len_in_range n s e r h1 h2 = omega (h1, h2)
+
+pub hp_prefix_tail_kept : (n s e r : ℕ) → s ≤ e → e ≤ n → hp_patched_len n s e r ≡ s + r + (n - e)
+hp_prefix_tail_kept n s e r h1 h2 = omega (h1, h2)
+
+pub hp_remap_before : (o s e r : ℕ) → o < s → hp_remap o s e r ≡ o
+hp_remap_before o s e r h1 = grind (h1)
+
+pub hp_remap_inside : (o s e r : ℕ) → s ≤ o → o < e → hp_remap o s e r ≡ s + min (o - s) r
+hp_remap_inside o s e r h1 h2 = grind (h1, h2)
+
+pub hp_remap_after : (o s e r : ℕ) → s ≤ e → e ≤ o → hp_remap o s e r ≡ (o - (e - s)) + r
+hp_remap_after o s e r h1 h2 = grind (h1, h2)
+
+pub hp_remap_invalid : (o s e r : ℕ) → e < s → hp_remap o s e r ≡ o
+hp_remap_invalid o s e r h1 = grind (h1)
+
+pub hp_remap_inside_bounded : (o s e r : ℕ) → s ≤ o → o < e → (s ≤ hp_remap o s e r) × (hp_remap o s e r ≤ s + r)
+hp_remap_inside_bounded o s e r h1 h2 = grind (h1, h2)
+
+pub hp_remap_mono : (o p s e r : ℕ) → s ≤ e → o ≤ p → hp_remap o s e r ≤ hp_remap p s e r
+hp_remap_mono o p s e r h1 h2 = grind (h1, h2)
+
+pub hp_remap_le_new_len : (o n s e r : ℕ) → s ≤ e → e ≤ n → o ≤ n → hp_remap o s e r ≤ hp_patched_len n s e r
+hp_remap_le_new_len o n s e r h1 h2 h3 = grind (h1, h2, h3)
+
+pub hp_remap_doc_end : (n s e r : ℕ) → s ≤ e → e ≤ n → hp_remap n s e r ≡ hp_patched_len n s e r
+hp_remap_doc_end n s e r h1 h2 = grind (h1, h2)
+
+pub hp_remap_start : (s e r : ℕ) → s < e → hp_remap s s e r ≡ s
+hp_remap_start s e r h1 = grind (h1)
+
+pub hp_remap_end : (s e r : ℕ) → s ≤ e → hp_remap e s e r ≡ s + r
+hp_remap_end s e r h1 = grind (h1)
+
+pub hp_remap_strict_before : (o p s e r : ℕ) → s ≤ e → o < p → p < s → hp_remap o s e r < hp_remap p s e r
+hp_remap_strict_before o p s e r h1 h2 h3 = grind (h1, h2, h3)
+
+pub hp_remap_strict_after : (o p s e r : ℕ) → s ≤ e → e ≤ o → o < p → hp_remap o s e r < hp_remap p s e r
+hp_remap_strict_after o p s e r h1 h2 h3 = grind (h1, h2, h3)
+
+pub hp_remap_distance_after : (o p s e r : ℕ) → s ≤ e → e ≤ o → o ≤ p → hp_remap p s e r - hp_remap o s e r ≡ p - o
+hp_remap_distance_after o p s e r h1 h2 h3 = grind (h1, h2, h3)
+
+pub hp_remap_distance_before : (o p s e r : ℕ) → o ≤ p → p < s → hp_remap p s e r - hp_remap o s e r ≡ p - o
+hp_remap_distance_before o p s e r h1 h2 = grind (h1, h2)
+
+pub hp_remap_same_length : (o s e r : ℕ) → s ≤ e → r ≡ e - s → hp_remap o s e r ≡ o
+hp_remap_same_length o s e r h1 h2 = grind (h1, h2)
+
+pub hp_same_length_total : (n s e r : ℕ) → s ≤ e → e ≤ n → r ≡ e - s → hp_patched_len n s e r ≡ n
+hp_same_length_total n s e r h1 h2 h3 = omega (h1, h2, h3)
+
+pub hp_preserving_flag : (n s e r : ℕ) → s ≤ e → e ≤ n → hp_len_preserving s e r ≡ 1 → hp_patched_len n s e r ≡ n
+hp_preserving_flag n s e r h1 h2 h3 = omega (h1, h2, h3)
+
+pub hp_inverse_length : (n s e r : ℕ) → s ≤ e → e ≤ n → hp_patched_len (hp_patched_len n s e r) s (hp_inv_end s r) (hp_span_len s e) ≡ n
+hp_inverse_length n s e r h1 h2 = omega (h1, h2)
+
+pub hp_inverse_offset_before : (o s e r : ℕ) → o < s → hp_remap (hp_remap o s e r) s (hp_inv_end s r) (hp_span_len s e) ≡ o
+hp_inverse_offset_before o s e r h1 = grind (h1)
+
+pub hp_inverse_offset_after : (o s e r : ℕ) → s ≤ e → e ≤ o → hp_remap (hp_remap o s e r) s (hp_inv_end s r) (hp_span_len s e) ≡ o
+hp_inverse_offset_after o s e r h1 h2 = grind (h1, h2)
+
+pub hp_later_stays_ordered : (s e r a b : ℕ) → s ≤ e → e ≤ a → a ≤ b → (hp_remap e s e r ≤ hp_remap a s e r) × (hp_remap a s e r ≤ hp_remap b s e r)
+hp_later_stays_ordered s e r a b h1 h2 h3 = grind (h1, h2, h3)
+
+pub hp_later_stays_disjoint : (s e r a b : ℕ) → s ≤ e → e ≤ a → a ≤ b → hp_disjoint s (s + r) (hp_remap a s e r) (hp_remap b s e r) ≡ 1
+hp_later_stays_disjoint s e r a b h1 h2 h3 = grind (h1, h2, h3)

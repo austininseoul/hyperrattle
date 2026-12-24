@@ -9,4 +9,7 @@ pub mod Vector
 pub mod Compose
 pub mod Audio
 pub mod RenderSafety
+pub mod HyperFramesTimeline
+pub mod HyperFramesLayout
+pub mod HyperFramesPatch
 pub mod All

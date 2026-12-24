@@ -1,0 +1,423 @@
+-- Suite 11: HyperFrames Layout: contain/cover fitting, even sizes, safe areas, flex rows, stage mapping
+-- Verified by `tools/check_proofs.py` and `tools/verify-antt.sh`.
+
+from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use add-mul, div-lt_iff_lt-mul, lt-div-mul-add, mul-div_cancel_left, mul-le-mul, mul-le-mul_right, mul_comm
+from rattlefx.Time use div_lower, div_mono, div_mul_le, div_up, div_up_covers, div_up_least, div_upper
+from std.Path use ◌≡◌
+
+abbrev pub LY_ACTION_SAFE_PCT : ℕ
+LY_ACTION_SAFE_PCT = 90
+
+abbrev pub LY_TITLE_SAFE_PCT : ℕ
+LY_TITLE_SAFE_PCT = 80
+
+abbrev pub ly_contain_len : ℕ → ℕ → ℕ → ℕ → ℕ
+ly_contain_len sm sc bm bc = min bm (sm * bc / sc)
+
+abbrev pub ly_cover_len : ℕ → ℕ → ℕ → ℕ → ℕ
+ly_cover_len sm sc bm bc = max bm (div_up (sm * bc) sc)
+
+abbrev pub ly_nonempty : ℕ → ℕ → ℕ → ℕ → ℕ
+ly_nonempty sm sc bm bc = min 1 (min (min sm sc) (min bm bc))
+
+abbrev pub ly_fit_len : ℕ → ℕ → ℕ → ℕ → ℕ
+ly_fit_len sm sc bm bc = max (ly_nonempty sm sc bm bc) (ly_contain_len sm sc bm bc)
+
+abbrev pub ly_even_down : ℕ → ℕ
+ly_even_down v = v / 2 * 2
+
+abbrev pub ly_even_up : ℕ → ℕ
+ly_even_up v = (v + 1) / 2 * 2
+
+abbrev pub ly_fit_even_len : ℕ → ℕ → ℕ
+ly_fit_even_len len frame = min (ly_even_down frame) (max 2 (ly_even_down len))
+
+abbrev pub ly_center_offset : ℕ → ℕ → ℕ
+ly_center_offset container content = (container - content) / 2
+
+abbrev pub ly_crop_offset : ℕ → ℕ → ℕ
+ly_crop_offset content container = (content - container) / 2
+
+abbrev pub ly_action_margin : ℕ → ℕ
+ly_action_margin dim = dim / 20
+
+abbrev pub ly_title_margin : ℕ → ℕ
+ly_title_margin dim = dim / 10
+
+abbrev pub ly_action_len : ℕ → ℕ
+ly_action_len dim = dim - 2 * (dim / 20)
+
+abbrev pub ly_title_len : ℕ → ℕ
+ly_title_len dim = dim - 2 * (dim / 10)
+
+abbrev pub ly_flex_used : ℕ → ℕ → ℕ → ℕ
+ly_flex_used sum count gap = sum + (count - 1) * gap
+
+abbrev pub ly_flex_free : ℕ → ℕ → ℕ
+ly_flex_free container used = container - used
+
+abbrev pub ly_lead_center : ℕ → ℕ
+ly_lead_center free = free / 2
+
+abbrev pub ly_lead_end : ℕ → ℕ
+ly_lead_end free = free
+
+abbrev pub ly_between_shift : ℕ → ℕ → ℕ → ℕ
+ly_between_shift free count i = i * free / (count - 1)
+
+abbrev pub ly_flex_offset : ℕ → ℕ → ℕ → ℕ → ℕ
+ly_flex_offset lead prefix i gap = lead + prefix + i * gap
+
+abbrev pub ly_between_offset : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+ly_between_offset free count prefix i gap = prefix + i * gap + ly_between_shift free count i
+
+abbrev pub ly_map_coord : ℕ → ℕ → ℕ → ℕ
+ly_map_coord x src dst = x * dst / src
+
+abbrev pub ly_clamp_len : ℕ → ℕ → ℕ
+ly_clamp_len len stage = min len stage
+
+abbrev pub ly_clamp_pos : ℕ → ℕ → ℕ → ℕ
+ly_clamp_pos pos len stage = min pos (stage - ly_clamp_len len stage)
+
+-- Contain: inside the box, exact on one axis, and the largest length with the source aspect
+
+pub ly_contain_in_box : (sm sc bm bc : ℕ) → 0 < sc → ly_contain_len sm sc bm bc ≤ bm
+ly_contain_in_box sm sc bm bc hs = omega
+
+pub ly_contain_keeps_aspect : (sm sc bm bc : ℕ) → 0 < sc → ly_contain_len sm sc bm bc * sc ≤ sm * bc
+ly_contain_keeps_aspect sm sc bm bc hs =
+  let h1 : ly_contain_len sm sc bm bc ≤ sm * bc / sc = omega in
+  let h2 : ly_contain_len sm sc bm bc * sc ≤ sm * bc / sc * sc = mul-le-mul_right sc h1 in
+  let h3 : sm * bc / sc * sc ≤ sm * bc = div_mul_le (sm * bc) sc hs in
+  omega (h2, h3)
+
+pub ly_contain_is_largest : (sm sc bm bc n : ℕ) → 0 < sc → n ≤ bm → n * sc ≤ sm * bc →
+  n ≤ ly_contain_len sm sc bm bc
+ly_contain_is_largest sm sc bm bc n hs hn ha =
+  let h1 : n ≤ sm * bc / sc = div_lower (sm * bc) n sc hs ha in
+  omega (hn, h1)
+
+pub ly_contain_touches_axis : (sw sh bw bh : ℕ) → 0 < sw → 0 < sh →
+  ly_contain_len sw sh bw bh < bw → ly_contain_len sh sw bh bw ≡ bh
+ly_contain_touches_axis sw sh bw bh hw hh h =
+  let h1 : sw * bh < sw * bh / sh * sh + sh = lt-div-mul-add hh in
+  let h2 : sw * bh / sh + 1 ≤ bw = omega h in
+  let h3 : (sw * bh / sh + 1) * sh ≤ bw * sh = mul-le-mul_right sh h2 in
+  let h4 : (sw * bh / sh + 1) * sh ≡ sw * bh / sh * sh + 1 * sh = add-mul (sw * bh / sh) 1 sh in
+  let h5 : sw * bh ≡ bh * sw = mul_comm sw bh in
+  let h6 : sh * bw ≡ bw * sh = mul_comm sh bw in
+  let h7 : bh * sw ≤ sh * bw = omega (h1, h3, h4, h5, h6) in
+  let h8 : bh ≤ sh * bw / sw = div_lower (sh * bw) bh sw hw h7 in
+  omega h8
+
+pub ly_contain_equal_aspect : (sm sc bm bc : ℕ) → 0 < sc → sm * bc ≡ bm * sc →
+  ly_contain_len sm sc bm bc ≡ bm
+ly_contain_equal_aspect sm sc bm bc hs h =
+  let h1 : bm * sc ≤ sm * bc = omega h in
+  let h2 : bm ≤ sm * bc / sc = div_lower (sm * bc) bm sc hs h1 in
+  omega h2
+
+pub ly_contain_mono : (sm sc bm bc cm cc : ℕ) → 0 < sc → bm ≤ cm → bc ≤ cc →
+  ly_contain_len sm sc bm bc ≤ ly_contain_len sm sc cm cc
+ly_contain_mono sm sc bm bc cm cc hs hm hc =
+  let h1 : sm ≤ sm = omega in
+  let h2 : sm * bc ≤ sm * cc = mul-le-mul h1 hc in
+  let h3 : sm * bc / sc ≤ sm * cc / sc = div_mono (sm * bc) (sm * cc) sc hs h2 in
+  omega (hm, h3)
+
+pub ly_fit_in_frame : (sm sc bm bc : ℕ) → 0 < sc → ly_fit_len sm sc bm bc ≤ bm
+ly_fit_in_frame sm sc bm bc hs = omega
+
+pub ly_fit_has_a_pixel : (sm sc bm bc : ℕ) → 0 < sm → 0 < sc → 0 < bm → 0 < bc →
+  0 < ly_fit_len sm sc bm bc
+ly_fit_has_a_pixel sm sc bm bc h1 h2 h3 h4 = omega (h1, h2, h3, h4)
+
+-- Cover: no uncovered pixel, exact on one axis, and the smallest length with the source aspect
+
+pub ly_cover_covers_box : (sm sc bm bc : ℕ) → 0 < sc → bm ≤ ly_cover_len sm sc bm bc
+ly_cover_covers_box sm sc bm bc hs = omega
+
+pub ly_cover_keeps_aspect : (sm sc bm bc : ℕ) → 0 < sc → sm * bc ≤ ly_cover_len sm sc bm bc * sc
+ly_cover_keeps_aspect sm sc bm bc hs =
+  let h1 : div_up (sm * bc) sc ≤ ly_cover_len sm sc bm bc = omega in
+  let h2 : div_up (sm * bc) sc * sc ≤ ly_cover_len sm sc bm bc * sc = mul-le-mul_right sc h1 in
+  let h3 : sm * bc ≤ div_up (sm * bc) sc * sc = div_up_covers (sm * bc) sc hs in
+  omega (h2, h3)
+
+pub ly_cover_is_smallest : (sm sc bm bc n : ℕ) → 0 < sc → bm ≤ n → sm * bc ≤ n * sc →
+  ly_cover_len sm sc bm bc ≤ n
+ly_cover_is_smallest sm sc bm bc n hs hn ha =
+  let h1 : div_up (sm * bc) sc ≤ n = div_up_least (sm * bc) sc n hs ha in
+  omega (hn, h1)
+
+pub ly_cover_touches_axis : (sw sh bw bh : ℕ) → 0 < sw → 0 < sh →
+  bw < ly_cover_len sw sh bw bh → ly_cover_len sh sw bh bw ≡ bh
+ly_cover_touches_axis sw sh bw bh hw hh h =
+  let h1 : div_up (sw * bh) sh * sh ≤ sw * bh + (sh - 1) = div_mul_le (sw * bh + (sh - 1)) sh hh in
+  let h2 : bw + 1 ≤ div_up (sw * bh) sh = omega h in
+  let h3 : (bw + 1) * sh ≤ div_up (sw * bh) sh * sh = mul-le-mul_right sh h2 in
+  let h4 : (bw + 1) * sh ≡ bw * sh + 1 * sh = add-mul bw 1 sh in
+  let h5 : sw * bh ≡ bh * sw = mul_comm sw bh in
+  let h6 : sh * bw ≡ bw * sh = mul_comm sh bw in
+  let h7 : sh * bw ≤ bh * sw = omega (hh, h1, h3, h4, h5, h6) in
+  let h8 : div_up (sh * bw) sw ≤ bh = div_up_least (sh * bw) sw bh hw h7 in
+  omega h8
+
+pub ly_cover_equal_aspect : (sm sc bm bc : ℕ) → 0 < sc → sm * bc ≡ bm * sc →
+  ly_cover_len sm sc bm bc ≡ bm
+ly_cover_equal_aspect sm sc bm bc hs h =
+  let h1 : sm * bc ≤ bm * sc = omega h in
+  let h2 : div_up (sm * bc) sc ≤ bm = div_up_least (sm * bc) sc bm hs h1 in
+  omega h2
+
+-- Even sizes for 4:2:0 encoders
+
+pub ly_even_down_nearest : (v : ℕ) →
+  (ly_even_down v % 2 ≡ 0) × ((ly_even_down v ≤ v) × (v ≤ ly_even_down v + 1))
+ly_even_down_nearest v = (omega, (omega, omega))
+
+pub ly_even_up_nearest : (v : ℕ) →
+  (ly_even_up v % 2 ≡ 0) × ((v ≤ ly_even_up v) × (ly_even_up v ≤ v + 1))
+ly_even_up_nearest v = (omega, (omega, omega))
+
+pub ly_fit_even_in_frame : (len frame : ℕ) →
+  (ly_fit_even_len len frame % 2 ≡ 0) × (ly_fit_even_len len frame ≤ frame)
+ly_fit_even_in_frame len frame = (omega, omega)
+
+pub ly_fit_even_at_least_two : (len frame : ℕ) → 2 ≤ frame → 2 ≤ ly_fit_even_len len frame
+ly_fit_even_at_least_two len frame h = omega h
+
+pub ly_fit_even_loses_one_pixel : (len frame : ℕ) → len ≤ frame → len ≤ ly_fit_even_len len frame + 1
+ly_fit_even_loses_one_pixel len frame h = omega h
+
+-- Centering and cropping
+
+pub ly_center_inside : (container content : ℕ) → content ≤ container →
+  ly_center_offset container content + content ≤ container
+ly_center_inside container content h = omega h
+
+pub ly_center_balanced : (container content : ℕ) → content ≤ container →
+  (2 * ly_center_offset container content + content ≤ container) ×
+  (container ≤ 2 * ly_center_offset container content + content + 1)
+ly_center_balanced container content h = (omega h, omega h)
+
+pub ly_crop_window_inside : (content container : ℕ) → container ≤ content →
+  ly_crop_offset content container + container ≤ content
+ly_crop_window_inside content container h = omega h
+
+pub ly_crop_balanced : (content container : ℕ) → container ≤ content →
+  (2 * ly_crop_offset content container + container ≤ content) ×
+  (content ≤ 2 * ly_crop_offset content container + container + 1)
+ly_crop_balanced content container h = (omega h, omega h)
+
+pub ly_place_contain_in_frame : (sm sc bm bc : ℕ) → 0 < sc →
+  ly_center_offset bm (ly_fit_len sm sc bm bc) + ly_fit_len sm sc bm bc ≤ bm
+ly_place_contain_in_frame sm sc bm bc hs =
+  let h1 : ly_fit_len sm sc bm bc ≤ bm = ly_fit_in_frame sm sc bm bc hs in
+  ly_center_inside bm (ly_fit_len sm sc bm bc) h1
+
+-- Action-safe and title-safe areas
+
+pub ly_action_margins_symmetric : (dim : ℕ) →
+  ly_action_margin dim + ly_action_len dim + ly_action_margin dim ≡ dim
+ly_action_margins_symmetric dim = omega
+
+pub ly_title_margins_symmetric : (dim : ℕ) →
+  ly_title_margin dim + ly_title_len dim + ly_title_margin dim ≡ dim
+ly_title_margins_symmetric dim = omega
+
+pub ly_action_inside_stage : (dim : ℕ) → 20 ≤ dim →
+  (0 < ly_action_margin dim) × (ly_action_margin dim + ly_action_len dim < dim)
+ly_action_inside_stage dim h = (omega h, omega h)
+
+pub ly_title_inside_action : (dim : ℕ) → 10 ≤ dim →
+  (ly_action_margin dim < ly_title_margin dim) ×
+  (ly_title_margin dim + ly_title_len dim < ly_action_margin dim + ly_action_len dim)
+ly_title_inside_action dim h = (omega h, omega h)
+
+pub ly_action_len_percent : (dim : ℕ) →
+  (LY_ACTION_SAFE_PCT * dim ≤ 100 * ly_action_len dim) ×
+  (100 * ly_action_len dim ≤ LY_ACTION_SAFE_PCT * dim + 190)
+ly_action_len_percent dim = (omega, omega)
+
+pub ly_title_len_percent : (dim : ℕ) →
+  (LY_TITLE_SAFE_PCT * dim ≤ 100 * ly_title_len dim) ×
+  (100 * ly_title_len dim ≤ LY_TITLE_SAFE_PCT * dim + 180)
+ly_title_len_percent dim = (omega, omega)
+
+-- Flex rows: no overlap, inside the container, exact edges
+
+pub ly_flex_next_child : (lead prefix w i gap : ℕ) →
+  ly_flex_offset lead (prefix + w) (i + 1) gap ≡ ly_flex_offset lead prefix i gap + w + gap
+ly_flex_next_child lead prefix w i gap =
+  let h1 : (i + 1) * gap ≡ i * gap + 1 * gap = add-mul i 1 gap in
+  omega h1
+
+pub ly_flex_child_inside : (container sum count gap lead prefix w i : ℕ) →
+  ly_flex_used sum count gap ≤ container → lead ≤ ly_flex_free container (ly_flex_used sum count gap) →
+  prefix + w ≤ sum → i < count → ly_flex_offset lead prefix i gap + w ≤ container
+ly_flex_child_inside container sum count gap lead prefix w i hu hl hp hi =
+  let h1 : i ≤ count - 1 = omega hi in
+  let h2 : i * gap ≤ (count - 1) * gap = mul-le-mul_right gap h1 in
+  omega (hu, hl, hp, h2)
+
+pub ly_flex_start_last_edge : (prefix w count gap : ℕ) →
+  ly_flex_offset 0 prefix (count - 1) gap + w ≡ ly_flex_used (prefix + w) count gap
+ly_flex_start_last_edge prefix w count gap = omega
+
+pub ly_flex_center_balanced : (container prefix w count gap : ℕ) →
+  ly_flex_used (prefix + w) count gap ≤ container →
+  let lead = ly_lead_center (ly_flex_free container (ly_flex_used (prefix + w) count gap)) in
+  (ly_flex_offset lead prefix (count - 1) gap + w + lead ≤ container) ×
+  (container ≤ ly_flex_offset lead prefix (count - 1) gap + w + lead + 1)
+ly_flex_center_balanced container prefix w count gap h = (omega h, omega h)
+
+pub ly_flex_end_last_edge : (container prefix w count gap : ℕ) →
+  ly_flex_used (prefix + w) count gap ≤ container →
+  ly_flex_offset (ly_lead_end (ly_flex_free container (ly_flex_used (prefix + w) count gap))) prefix (count - 1) gap + w
+    ≡ container
+ly_flex_end_last_edge container prefix w count gap h = omega h
+
+pub ly_between_first : (free count : ℕ) → 2 ≤ count → ly_between_shift free count 0 ≡ 0
+ly_between_first free count hc =
+  let h1 : 0 < count - 1 = omega hc in
+  let h2 : 0 * free < (0 + 1) * (count - 1) = omega hc in
+  let h3 : ly_between_shift free count 0 ≤ 0 = div_upper (0 * free) 0 (count - 1) h1 h2 in
+  omega h3
+
+pub ly_between_last : (free count : ℕ) → 2 ≤ count → ly_between_shift free count (count - 1) ≡ free
+ly_between_last free count hc =
+  let h1 : 0 < count - 1 = omega hc in
+  mul-div_cancel_left free h1
+
+pub ly_between_mono : (free count i j : ℕ) → 2 ≤ count → i ≤ j →
+  ly_between_shift free count i ≤ ly_between_shift free count j
+ly_between_mono free count i j hc hij =
+  let h1 : 0 < count - 1 = omega hc in
+  let h2 : i * free ≤ j * free = mul-le-mul_right free hij in
+  div_mono (i * free) (j * free) (count - 1) h1 h2
+
+pub ly_between_spaces_even : (free count i : ℕ) → 2 ≤ count →
+  (ly_between_shift free count i + free / (count - 1) ≤ ly_between_shift free count (i + 1)) ×
+  (ly_between_shift free count (i + 1) ≤ ly_between_shift free count i + free / (count - 1) + 1)
+ly_between_spaces_even free count i hc =
+  let h1 : 0 < count - 1 = omega hc in
+  let h2 : (i + 1) * free ≡ i * free + 1 * free = add-mul i 1 free in
+  let h3 : ly_between_shift free count i * (count - 1) ≤ i * free = div_mul_le (i * free) (count - 1) h1 in
+  let h4 : free / (count - 1) * (count - 1) ≤ free = div_mul_le free (count - 1) h1 in
+  let h5 : i * free < ly_between_shift free count i * (count - 1) + (count - 1) = lt-div-mul-add h1 in
+  let h6 : free < free / (count - 1) * (count - 1) + (count - 1) = lt-div-mul-add h1 in
+  let h7 : (ly_between_shift free count i + free / (count - 1)) * (count - 1) ≡
+    ly_between_shift free count i * (count - 1) + free / (count - 1) * (count - 1) =
+    add-mul (ly_between_shift free count i) (free / (count - 1)) (count - 1) in
+  let h8 : (ly_between_shift free count i + free / (count - 1) + 2) * (count - 1) ≡
+    (ly_between_shift free count i + free / (count - 1)) * (count - 1) + 2 * (count - 1) =
+    add-mul (ly_between_shift free count i + free / (count - 1)) 2 (count - 1) in
+  let h9 : (ly_between_shift free count i + free / (count - 1)) * (count - 1) ≤ (i + 1) * free =
+    omega (h2, h3, h4, h7) in
+  let h10 : (i + 1) * free < (ly_between_shift free count i + free / (count - 1) + 2) * (count - 1) =
+    omega (h2, h5, h6, h7, h8) in
+  let h11 : ly_between_shift free count (i + 1) < ly_between_shift free count i + free / (count - 1) + 2 =
+    (div-lt_iff_lt-mul h1).1 h10 in
+  (div_lower ((i + 1) * free) (ly_between_shift free count i + free / (count - 1)) (count - 1) h1 h9, omega h11)
+
+pub ly_between_no_overlap : (free count prefix w i gap : ℕ) → 2 ≤ count →
+  ly_between_offset free count prefix i gap + w + gap ≤ ly_between_offset free count (prefix + w) (i + 1) gap
+ly_between_no_overlap free count prefix w i gap hc =
+  let h1 : i ≤ i + 1 = omega in
+  let h2 : ly_between_shift free count i ≤ ly_between_shift free count (i + 1) =
+    ly_between_mono free count i (i + 1) hc h1 in
+  let h3 : (i + 1) * gap ≡ i * gap + 1 * gap = add-mul i 1 gap in
+  omega (h2, h3)
+
+pub ly_between_child_inside : (container sum count gap prefix w i : ℕ) → 2 ≤ count →
+  ly_flex_used sum count gap ≤ container → prefix + w ≤ sum → i < count →
+  ly_between_offset (ly_flex_free container (ly_flex_used sum count gap)) count prefix i gap + w ≤ container
+ly_between_child_inside container sum count gap prefix w i hc hu hp hi =
+  let h1 : i ≤ count - 1 = omega hi in
+  let h2 : i * gap ≤ (count - 1) * gap = mul-le-mul_right gap h1 in
+  let h3 : ly_between_shift (ly_flex_free container (ly_flex_used sum count gap)) count i ≤
+    ly_between_shift (ly_flex_free container (ly_flex_used sum count gap)) count (count - 1) =
+    ly_between_mono (ly_flex_free container (ly_flex_used sum count gap)) count i (count - 1) hc h1 in
+  let h4 : ly_between_shift (ly_flex_free container (ly_flex_used sum count gap)) count (count - 1) ≡
+    ly_flex_free container (ly_flex_used sum count gap) =
+    ly_between_last (ly_flex_free container (ly_flex_used sum count gap)) count hc in
+  omega (hu, hp, h2, h3, h4)
+
+pub ly_between_last_edge : (container prefix w count gap : ℕ) → 2 ≤ count →
+  ly_flex_used (prefix + w) count gap ≤ container →
+  ly_between_offset (ly_flex_free container (ly_flex_used (prefix + w) count gap)) count prefix (count - 1) gap + w
+    ≡ container
+ly_between_last_edge container prefix w count gap hc hu =
+  let h1 : ly_between_shift (ly_flex_free container (ly_flex_used (prefix + w) count gap)) count (count - 1) ≡
+    ly_flex_free container (ly_flex_used (prefix + w) count gap) =
+    ly_between_last (ly_flex_free container (ly_flex_used (prefix + w) count gap)) count hc in
+  omega (hu, h1)
+
+-- Stage coordinates and clamping
+
+pub ly_map_end : (src dst : ℕ) → 0 < src → ly_map_coord src src dst ≡ dst
+ly_map_end src dst hs = mul-div_cancel_left dst hs
+
+pub ly_map_start : (src dst : ℕ) → 0 < src → ly_map_coord 0 src dst ≡ 0
+ly_map_start src dst hs =
+  let h1 : 0 * dst < (0 + 1) * src = omega hs in
+  let h2 : ly_map_coord 0 src dst ≤ 0 = div_upper (0 * dst) 0 src hs h1 in
+  omega h2
+
+pub ly_map_mono : (x y src dst : ℕ) → 0 < src → x ≤ y → ly_map_coord x src dst ≤ ly_map_coord y src dst
+ly_map_mono x y src dst hs h =
+  let h1 : x * dst ≤ y * dst = mul-le-mul_right dst h in
+  div_mono (x * dst) (y * dst) src hs h1
+
+pub ly_map_pixel_inside : (x src dst : ℕ) → 0 < dst → x < src → ly_map_coord x src dst < dst
+ly_map_pixel_inside x src dst hd h =
+  let h1 : 0 < src = omega h in
+  let h2 : x + 1 ≤ src = omega h in
+  let h3 : (x + 1) * dst ≤ src * dst = mul-le-mul_right dst h2 in
+  let h4 : (x + 1) * dst ≡ x * dst + 1 * dst = add-mul x 1 dst in
+  let h5 : src * dst ≡ dst * src = mul_comm src dst in
+  let h6 : x * dst < dst * src = omega (hd, h3, h4, h5) in
+  (div-lt_iff_lt-mul h1).1 h6
+
+pub ly_map_same_size : (x src : ℕ) → 0 < src → ly_map_coord x src src ≡ x
+ly_map_same_size x src hs =
+  let h1 : x * src ≤ x * src = omega in
+  let h2 : (x + 1) * src ≡ x * src + 1 * src = add-mul x 1 src in
+  let h3 : x * src < (x + 1) * src = omega (hs, h2) in
+  let h4 : x ≤ ly_map_coord x src src = div_lower (x * src) x src hs h1 in
+  let h5 : ly_map_coord x src src ≤ x = div_upper (x * src) x src hs h3 in
+  omega (h4, h5)
+
+pub ly_map_round_trip : (x src dst : ℕ) → 0 < src → src ≤ dst →
+  (ly_map_coord (ly_map_coord x src dst) dst src ≤ x) ×
+  (x ≤ ly_map_coord (ly_map_coord x src dst) dst src + 1)
+ly_map_round_trip x src dst hs hd =
+  let h1 : 0 < dst = omega (hs, hd) in
+  let h2 : ly_map_coord x src dst * src ≤ x * dst = div_mul_le (x * dst) src hs in
+  let h3 : x * dst < ly_map_coord x src dst * src + src = lt-div-mul-add hs in
+  let h4 : (x + 1) * dst ≡ x * dst + 1 * dst = add-mul x 1 dst in
+  let h5 : ly_map_coord x src dst * src < (x + 1) * dst = omega (h1, h2, h4) in
+  let h6 : ly_map_coord x src dst * src < ly_map_coord (ly_map_coord x src dst) dst src * dst + dst =
+    lt-div-mul-add h1 in
+  let h7 : (ly_map_coord (ly_map_coord x src dst) dst src + 2) * dst ≡
+    ly_map_coord (ly_map_coord x src dst) dst src * dst + 2 * dst =
+    add-mul (ly_map_coord (ly_map_coord x src dst) dst src) 2 dst in
+  let h8 : x * dst < (ly_map_coord (ly_map_coord x src dst) dst src + 2) * dst = omega (hd, h3, h6, h7) in
+  let h9 : ly_map_coord x dst dst < ly_map_coord (ly_map_coord x src dst) dst src + 2 =
+    (div-lt_iff_lt-mul h1).1 h8 in
+  let h10 : ly_map_coord x dst dst ≡ x = ly_map_same_size x dst h1 in
+  (div_upper (ly_map_coord x src dst * src) x dst h1 h5, omega (h9, h10))
+
+pub ly_clamp_inside : (pos len stage : ℕ) → ly_clamp_pos pos len stage + ly_clamp_len len stage ≤ stage
+ly_clamp_inside pos len stage = omega
+
+pub ly_clamp_keeps_inside_box : (pos len stage : ℕ) → pos + len ≤ stage →
+  (ly_clamp_pos pos len stage ≡ pos) × (ly_clamp_len len stage ≡ len)
+ly_clamp_keeps_inside_box pos len stage h = (omega h, omega h)
+
+pub ly_clamp_idempotent : (pos len stage : ℕ) →
+  ly_clamp_pos (ly_clamp_pos pos len stage) (ly_clamp_len len stage) stage ≡ ly_clamp_pos pos len stage
+ly_clamp_idempotent pos len stage = omega
