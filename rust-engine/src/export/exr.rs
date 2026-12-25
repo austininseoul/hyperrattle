@@ -19,6 +19,7 @@ use std::io::{Read, Write};
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
+use rayon::prelude::*;
 
 use crate::model::{ColorSpace, ImageF32, RenderFrame};
 
@@ -296,17 +297,20 @@ fn exr_reorder_and_predict(src: &[u8]) -> Vec<u8> {
     let n = src.len();
     let mut out = vec![0u8; n];
     let half = n.div_ceil(2);
-    for i in 0..n {
-        if i % 2 == 0 {
-            out[i / 2] = src[i];
-        } else {
-            out[half + i / 2] = src[i];
+    {
+        let (lo, hi) = out.split_at_mut(half);
+        let pairs = n / 2;
+        for p in 0..pairs {
+            lo[p] = src[p * 2];
+            hi[p] = src[p * 2 + 1];
+        }
+        if (n & 1) != 0 {
+            lo[pairs] = src[n - 1];
         }
     }
     // Delta predictor (in-place from back to front)
     for i in (1..n).rev() {
-        let d = (out[i] as i32) - (out[i - 1] as i32) + 128;
-        out[i] = (d & 0xff) as u8;
+        out[i] = out[i].wrapping_sub(out[i - 1]).wrapping_add(128);
     }
     out
 }
@@ -404,7 +408,7 @@ fn compress_block(raw: &[u8], comp: ExrCompression) -> Result<Vec<u8>, String> {
         }
         ExrCompression::Zips | ExrCompression::Zip => {
             let pre = exr_reorder_and_predict(raw);
-            let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+            let mut enc = ZlibEncoder::new(Vec::with_capacity(pre.len() / 2), Compression::fast());
             enc.write_all(&pre).map_err(|e| format!("EXR zlib write error: {e}"))?;
             let compressed = enc.finish().map_err(|e| format!("EXR zlib finish error: {e}"))?;
             if compressed.len() >= raw.len() { Ok(raw.to_vec()) } else { Ok(compressed) }
@@ -453,8 +457,33 @@ struct WriteChannel<'a> {
 
 /// Encodes an `ImageF32` (RGBA) to OpenEXR 2.0 bytes with the given options.
 pub fn write_exr_image(image: &ImageF32, options: &ExrWriteOptions) -> Result<Vec<u8>, String> {
-    let frame = RenderFrame::from_image(image.clone());
-    write_exr_frame(&frame, options)
+    let w = image.width;
+    let h = image.height;
+    if w == 0 || h == 0 {
+        return Err("Cannot write OpenEXR with zero width or height".to_string());
+    }
+    let pixel_count = (w as usize) * (h as usize);
+    if image.data.len() < pixel_count * 4 {
+        return Err("OpenEXR color buffer shorter than width * height * 4".to_string());
+    }
+    let color_pt = match options.pixel_type {
+        ExrPixelType::Half => ExrPixelType::Half,
+        _ => ExrPixelType::Float,
+    };
+    let mut channels: Vec<WriteChannel<'_>> = Vec::with_capacity(4);
+    for (name, idx) in [("R", 0), ("G", 1), ("B", 2)] {
+        channels.push(WriteChannel {
+            desc: ExrChannelDesc { name: name.to_string(), pixel_type: color_pt, p_linear: 0, x_sampling: 1, y_sampling: 1 },
+            source: ChannelData::RgbaChannel { image, comp_idx: idx, pixel_type: color_pt },
+        });
+    }
+    if options.include_alpha {
+        channels.push(WriteChannel {
+            desc: ExrChannelDesc { name: "A".to_string(), pixel_type: color_pt, p_linear: 0, x_sampling: 1, y_sampling: 1 },
+            source: ChannelData::RgbaChannel { image, comp_idx: 3, pixel_type: color_pt },
+        });
+    }
+    write_exr_channels(w, h, channels, options)
 }
 
 /// Encodes a multi-channel `RenderFrame` (`R, G, B, A`, optional `Z`, `CryptoObject`, `N.X/Y/Z`,
@@ -545,6 +574,15 @@ pub fn write_exr_frame(frame: &RenderFrame, options: &ExrWriteOptions) -> Result
         }
     }
 
+    write_exr_channels(w, h, channels, options)
+}
+
+fn write_exr_channels(
+    w: u32,
+    h: u32,
+    mut channels: Vec<WriteChannel<'_>>,
+    options: &ExrWriteOptions,
+) -> Result<Vec<u8>, String> {
     // OpenEXR spec requires channels to be sorted alphabetically by ASCII name.
     channels.sort_by(|a, b| a.desc.name.as_bytes().cmp(b.desc.name.as_bytes()));
 
@@ -622,7 +660,7 @@ pub fn write_exr_frame(frame: &RenderFrame, options: &ExrWriteOptions) -> Result
 
     let bytes_per_scanline: usize = channels.iter().map(|c| (w as usize) * c.desc.pixel_type.byte_size()).sum();
 
-    for block_idx in 0..num_blocks {
+    let encode_block = |block_idx: usize| -> Result<(usize, Vec<u8>), String> {
         let y_start = block_idx * block_lines;
         let y_end = (y_start + block_lines).min(h as usize);
         let lines = y_end - y_start;
@@ -673,6 +711,18 @@ pub fn write_exr_frame(frame: &RenderFrame, options: &ExrWriteOptions) -> Result
         }
 
         let packed = compress_block(&raw, options.compression)?;
+        Ok((y_start, packed))
+    };
+
+    let blocks: Vec<(usize, Vec<u8>)> = if num_blocks >= 4 && rayon::current_thread_index().is_none() {
+        (0..num_blocks).into_par_iter().map(encode_block).collect::<Result<Vec<_>, String>>()?
+    } else {
+        (0..num_blocks).map(encode_block).collect::<Result<Vec<_>, String>>()?
+    };
+
+    let payload_total: usize = blocks.iter().map(|(_, p)| 8 + p.len()).sum();
+    out.reserve(payload_total);
+    for (block_idx, (y_start, packed)) in blocks.into_iter().enumerate() {
         let block_offset = out.len() as u64;
         let off_pos = offset_table_pos + block_idx * 8;
         out[off_pos..off_pos + 8].copy_from_slice(&block_offset.to_le_bytes());
