@@ -46,11 +46,52 @@ struct GlyphCacheKey {
     px_tenths: u32,
 }
 
+enum FontSource {
+    Embedded(&'static [u8]),
+    File(PathBuf),
+}
+
 struct FontFace {
     family_norm: String,
     weight: u16,
     italic: bool,
-    font: Font,
+    source: Option<FontSource>,
+    font: OnceLock<Option<Font>>,
+}
+
+impl FontFace {
+    fn from_loaded(family_norm: String, weight: u16, italic: bool, font: Font) -> Self {
+        let cell = OnceLock::new();
+        let _ = cell.set(Some(font));
+        Self { family_norm, weight, italic, source: None, font: cell }
+    }
+
+    fn lazy(family_norm: String, weight: u16, italic: bool, source: FontSource) -> Self {
+        Self { family_norm, weight, italic, source: Some(source), font: OnceLock::new() }
+    }
+
+    fn loaded_font(&self) -> Option<&Font> {
+        self.font.get().and_then(|opt| opt.as_ref())
+    }
+
+    fn get_font(&self) -> Option<&Font> {
+        self.font
+            .get_or_init(|| {
+                let settings = FontSettings {
+                    collection_index: 0,
+                    scale: 64.0,
+                    ..FontSettings::default()
+                };
+                match self.source.as_ref()? {
+                    FontSource::Embedded(bytes) => Font::from_bytes(*bytes, settings).ok(),
+                    FontSource::File(path) => {
+                        let bytes = std::fs::read(path).ok()?;
+                        Font::from_bytes(bytes, settings).ok()
+                    }
+                }
+            })
+            .as_ref()
+    }
 }
 
 /// Thread-safe library of loaded TrueType/OpenType font faces with cached glyph rasterization
@@ -139,7 +180,7 @@ impl FontLibrary {
         lib
     }
 
-    /// Registers the embedded SIL OFL fallback faces (`Inter`, `JetBrains Mono`) when not already loaded.
+    /// Registers the embedded SIL OFL fallback faces (`Inter`, `JetBrains Mono`) lazily when not already loaded.
     #[cfg(feature = "embedded-fonts")]
     pub fn load_embedded_fonts(&mut self) -> usize {
         let mut count = 0usize;
@@ -149,9 +190,13 @@ impl FontLibrary {
             if self.has_face(&family_norm, weight, italic) {
                 continue;
             }
-            if self.register_font_bytes(family, style, bytes) {
-                count += 1;
-            }
+            self.faces.push(FontFace::lazy(
+                family_norm,
+                weight,
+                italic,
+                FontSource::Embedded(bytes),
+            ));
+            count += 1;
         }
         count
     }
@@ -236,17 +281,24 @@ impl FontLibrary {
         if self.has_face(&family_norm, weight, italic) {
             return false;
         }
-        let Ok(bytes) = std::fs::read(path) else {
-            return false;
-        };
-        let loaded = self.register_font_bytes(&family, &style, &bytes);
-        if loaded && !stem.eq_ignore_ascii_case(&family) {
+        self.faces.push(FontFace::lazy(
+            family_norm,
+            weight,
+            italic,
+            FontSource::File(path.to_path_buf()),
+        ));
+        if !stem.eq_ignore_ascii_case(&family) {
             let stem_norm = normalize_family(stem);
             if !self.has_face(&stem_norm, weight, italic) {
-                let _ = self.register_font_bytes(stem, &style, &bytes);
+                self.faces.push(FontFace::lazy(
+                    stem_norm,
+                    weight,
+                    italic,
+                    FontSource::File(path.to_path_buf()),
+                ));
             }
         }
-        loaded
+        true
     }
 
     fn has_face(&self, family_norm: &str, weight: u16, italic: bool) -> bool {
@@ -267,12 +319,7 @@ impl FontLibrary {
         };
         let family_norm = normalize_family(family);
         let (weight, italic) = parse_style(style);
-        self.faces.push(FontFace {
-            family_norm,
-            weight,
-            italic,
-            font,
-        });
+        self.faces.push(FontFace::from_loaded(family_norm, weight, italic, font));
         true
     }
 
@@ -312,10 +359,12 @@ impl FontLibrary {
                 return cached.clone();
             }
 
-            let face = &self.faces[face_idx];
-            // If glyph is missing in the primary face and is printable ASCII, try fallback face or procedural.
-            let bitmap = if face.font.lookup_glyph_index(ch) != 0 || ch.is_whitespace() {
-                let (metrics, raw) = face.font.rasterize(ch, px);
+            let primary = self.faces[face_idx].get_font();
+            // If glyph is missing in the primary face, try already-loaded faces first, then lazy faces, then procedural.
+            let bitmap = if let Some(font) = primary
+                && (font.lookup_glyph_index(ch) != 0 || ch.is_whitespace())
+            {
+                let (metrics, raw) = font.rasterize(ch, px);
                 let coverage = raw.into_iter().map(|b| b as f32 / 255.0).collect();
                 GlyphBitmap {
                     width: metrics.width,
@@ -325,12 +374,19 @@ impl FontLibrary {
                     advance_width: metrics.advance_width,
                     coverage,
                 }
-            } else if let Some(alt_idx) = self
+            } else if let Some(alt_font) = self
                 .faces
                 .iter()
-                .position(|f| f.font.lookup_glyph_index(ch) != 0)
+                .filter_map(|f| f.loaded_font())
+                .find(|font| font.lookup_glyph_index(ch) != 0)
+                .or_else(|| {
+                    self.faces
+                        .iter()
+                        .filter_map(|f| f.get_font())
+                        .find(|font| font.lookup_glyph_index(ch) != 0)
+                })
             {
-                let (metrics, raw) = self.faces[alt_idx].font.rasterize(ch, px);
+                let (metrics, raw) = alt_font.rasterize(ch, px);
                 let coverage = raw.into_iter().map(|b| b as f32 / 255.0).collect();
                 GlyphBitmap {
                     width: metrics.width,
@@ -360,10 +416,44 @@ impl FontLibrary {
     ///
     /// `ascent` is positive above the baseline, `descent` is negative below the baseline,
     /// and `line_gap` is non-negative.
+    /// Returns horizontal advance width in pixels for `ch` at `px_size` without rasterizing a bitmap.
+    pub fn advance_width(&self, family: &str, style: &str, ch: char, px_size: f32) -> f32 {
+        let px = px_size.max(1.0);
+        if let Some(face_idx) = self.resolve_face_index(family, style) {
+            if let Some(font) = self.faces[face_idx].get_font()
+                && (font.lookup_glyph_index(ch) != 0 || ch.is_whitespace())
+            {
+                return font.metrics(ch, px).advance_width;
+            }
+            if let Some(alt_font) = self
+                .faces
+                .iter()
+                .filter_map(|f| f.loaded_font())
+                .find(|font| font.lookup_glyph_index(ch) != 0)
+                .or_else(|| {
+                    self.faces
+                        .iter()
+                        .filter_map(|f| f.get_font())
+                        .find(|font| font.lookup_glyph_index(ch) != 0)
+                })
+            {
+                return alt_font.metrics(ch, px).advance_width;
+            }
+        }
+        if ch == ' ' {
+            px * 0.42
+        } else if ch == '\t' {
+            px * 1.68
+        } else {
+            px * 0.62
+        }
+    }
+
     pub fn line_metrics(&self, family: &str, style: &str, px_size: f32) -> (f32, f32, f32) {
         let px = px_size.max(1.0);
         if let Some(face_idx) = self.resolve_face_index(family, style)
-            && let Some(m) = self.faces[face_idx].font.horizontal_line_metrics(px)
+            && let Some(font) = self.faces[face_idx].get_font()
+            && let Some(m) = font.horizontal_line_metrics(px)
         {
             return (m.ascent, m.descent, m.line_gap);
         }
@@ -373,11 +463,10 @@ impl FontLibrary {
     /// Returns horizontal kerning adjustment in pixels between characters `a` and `b` at `px_size`.
     pub fn kern(&self, family: &str, style: &str, a: char, b: char, px_size: f32) -> f32 {
         let px = px_size.max(1.0);
-        if let Some(face_idx) = self.resolve_face_index(family, style) {
-            return self.faces[face_idx]
-                .font
-                .horizontal_kern(a, b, px)
-                .unwrap_or(0.0);
+        if let Some(face_idx) = self.resolve_face_index(family, style)
+            && let Some(font) = self.faces[face_idx].get_font()
+        {
+            return font.horizontal_kern(a, b, px).unwrap_or(0.0);
         }
         0.0
     }
