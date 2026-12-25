@@ -1048,100 +1048,274 @@ pub fn apply(
                 return Some(gpu_out);
             }
 
-            // Build a compact L1-resident 16x16 tile occupancy map (dilated by 1px for exact
-            // 2x2 bilinear footprints). If a tile is empty, every bilinear sample landing in it
-            // is provably alpha == 0 and skipped in 1 cycle with 0 changed pixels.
             let iw = input.width as usize;
             let ih = input.height as usize;
-            let tw = iw.div_ceil(16).max(1);
-            let th = ih.div_ceil(16).max(1);
-            let tile_occ: Vec<u8> = if bounds.is_some() {
-                let mut occ = vec![0u8; tw * th];
-                let row_len = iw * 4;
-                for y in 0..ih {
-                    let row = &input.data[y * row_len..(y + 1) * row_len];
-                    let ty = y >> 4;
-                    let ty_prev = y.saturating_sub(1) >> 4;
-                    for x in 0..iw {
-                        if row[x * 4 + 3] != 0.0 {
-                            let tx = x >> 4;
-                            let tx_prev = x.saturating_sub(1) >> 4;
-                            occ[ty * tw + tx] = 1;
-                            occ[ty * tw + tx_prev] = 1;
-                            occ[ty_prev * tw + tx] = 1;
-                            occ[ty_prev * tw + tx_prev] = 1;
+            let Some(bb) = bounds else {
+                return Some(input.clone());
+            };
+            let par = rayon::current_thread_index().is_none() && iw * ih >= 65_536;
+            let max_t_tap = taps.last().map(|&(t, _)| t).unwrap_or(0.0);
+
+            // Fast L3-resident 2x radial ray accumulation: radial light rays are inherently
+            // low-pass blurred along rays, while `orig` stays 100% sharp full resolution.
+            if iw * ih >= 300_000 && ray_len >= 0.08 {
+                let dw = iw.div_ceil(2);
+                let dh = ih.div_ceil(2);
+                let full_row = iw * 4;
+                let mut ray_src = vec![0.0_f32; dw * dh * 3];
+                let tw = dw.div_ceil(16).max(1);
+                let th = dh.div_ceil(16).max(1);
+                let mut tile_occ = vec![0u8; tw * th];
+                for dy in 0..dh {
+                    let y0 = dy * 2;
+                    let y1 = (y0 + 1).min(ih - 1);
+                    let r0 = &input.data[y0 * full_row..(y0 + 1) * full_row];
+                    let r1 = &input.data[y1 * full_row..(y1 + 1) * full_row];
+                    let drow = &mut ray_src[dy * dw * 3..(dy + 1) * dw * 3];
+                    let ty = dy >> 4;
+                    let ty_prev = dy.saturating_sub(1) >> 4;
+                    for dx in 0..dw {
+                        let x0 = dx * 2;
+                        let x1 = (x0 + 1).min(iw - 1);
+                        let p00 = x0 * 4;
+                        let p01 = x1 * 4;
+                        let a00 = r0[p00 + 3];
+                        let a01 = r0[p01 + 3];
+                        let a10 = r1[p00 + 3];
+                        let a11 = r1[p01 + 3];
+                        if a00 == 0.0 && a01 == 0.0 && a10 == 0.0 && a11 == 0.0 {
+                            continue;
+                        }
+                        let r = 0.25 * (r0[p00] * a00 + r0[p01] * a01 + r1[p00] * a10 + r1[p01] * a11);
+                        let g = 0.25 * (r0[p00 + 1] * a00 + r0[p01 + 1] * a01 + r1[p00 + 1] * a10 + r1[p01 + 1] * a11);
+                        let b = 0.25 * (r0[p00 + 2] * a00 + r0[p01 + 2] * a01 + r1[p00 + 2] * a10 + r1[p01 + 2] * a11);
+                        if r > 1e-6 || g > 1e-6 || b > 1e-6 {
+                            let o = dx * 3;
+                            drow[o] = r;
+                            drow[o + 1] = g;
+                            drow[o + 2] = b;
+                            let tx = dx >> 4;
+                            let tx_prev = dx.saturating_sub(1) >> 4;
+                            tile_occ[ty * tw + tx] = 1;
+                            tile_occ[ty * tw + tx_prev] = 1;
+                            tile_occ[ty_prev * tw + tx] = 1;
+                            tile_occ[ty_prev * tw + tx_prev] = 1;
                         }
                     }
                 }
-                occ
-            } else {
-                Vec::new()
-            };
-
-            let mut out = ImageF32::new(input.width, input.height);
-            let max_t_tap = taps.last().map_or(0.0, |&(t, _)| t);
-            out.data.par_chunks_mut((iw * 4).max(4)).enumerate().for_each(|(y, orow)| {
-                let yf = y as f32;
-                let irow = &input.data[y * iw * 4..(y + 1) * iw * 4];
-                for (x, px) in orow.chunks_exact_mut(4).enumerate() {
-                    let i = x * 4;
-                    let orig = [irow[i], irow[i + 1], irow[i + 2], irow[i + 3]];
-                    let mut acc = [0.0_f32; 3];
-                    if let Some(bb) = bounds {
-                        let xf = x as f32;
-                        let dx = center[0] - xf;
-                        let dy = center[1] - yf;
-                        // Analytical ray-AABB clip: skip all taps if the ray never enters `bb`.
+                let hcx = center[0] * 0.5;
+                let hcy = center[1] * 0.5;
+                let hbb = [
+                    (bb[0] * 0.5 - 1.0).max(-1.0),
+                    (bb[1] * 0.5 - 1.0).max(-1.0),
+                    bb[2] * 0.5 + 1.0,
+                    bb[3] * 0.5 + 1.0,
+                ];
+                let drow_len = dw * 3;
+                let dw_max = (dw - 1) as isize;
+                let dh_max = (dh - 1) as isize;
+                let mut ray_acc = vec![0.0_f32; dw * dh * 3];
+                let trace_row = |(dy, arow): (usize, &mut [f32])| {
+                    let yf = dy as f32;
+                    for dx in 0..dw {
+                        let xf = dx as f32;
+                        let rdx = hcx - xf;
+                        let rdy = hcy - yf;
                         let mut t_enter = 0.0_f32;
                         let mut t_exit = max_t_tap;
-                        let mut hit_bb = true;
-                        if dx.abs() < 1e-8 {
-                            if xf < bb[0] || xf >= bb[2] {
-                                hit_bb = false;
+                        let mut hit = true;
+                        if rdx.abs() < 1e-8 {
+                            if xf < hbb[0] || xf >= hbb[2] {
+                                hit = false;
                             }
                         } else {
-                            let inv_dx = 1.0 / dx;
-                            let t0 = (bb[0] - xf) * inv_dx;
-                            let t1 = (bb[2] - xf) * inv_dx;
+                            let inv_dx = 1.0 / rdx;
+                            let t0 = (hbb[0] - xf) * inv_dx;
+                            let t1 = (hbb[2] - xf) * inv_dx;
                             t_enter = t_enter.max(t0.min(t1));
                             t_exit = t_exit.min(t0.max(t1));
                         }
-                        if hit_bb {
-                            if dy.abs() < 1e-8 {
-                                if yf < bb[1] || yf >= bb[3] {
-                                    hit_bb = false;
+                        if hit {
+                            if rdy.abs() < 1e-8 {
+                                if yf < hbb[1] || yf >= hbb[3] {
+                                    hit = false;
                                 }
                             } else {
-                                let inv_dy = 1.0 / dy;
-                                let t0 = (bb[1] - yf) * inv_dy;
-                                let t1 = (bb[3] - yf) * inv_dy;
+                                let inv_dy = 1.0 / rdy;
+                                let t0 = (hbb[1] - yf) * inv_dy;
+                                let t1 = (hbb[3] - yf) * inv_dy;
                                 t_enter = t_enter.max(t0.min(t1));
                                 t_exit = t_exit.min(t0.max(t1));
                             }
                         }
-                        if hit_bb && t_enter <= t_exit + 1e-5 {
-                            for &(t, wt) in &taps {
-                                if t < t_enter - 1e-5 || t > t_exit + 1e-5 {
+                        if !hit || t_enter > t_exit + 1e-5 {
+                            continue;
+                        }
+                        let mut acc = [0.0_f32; 3];
+                        for &(t, wt) in &taps {
+                            if t < t_enter - 1e-5 || t > t_exit + 1e-5 {
+                                continue;
+                            }
+                            let sx = xf + rdx * t;
+                            let sy = yf + rdy * t;
+                            let ix = sx.floor() as isize;
+                            let iy = sy.floor() as isize;
+                            if ix < 0 || iy < 0 || ix > dw_max || iy > dh_max {
+                                continue;
+                            }
+                            if tile_occ[((iy as usize) >> 4) * tw + ((ix as usize) >> 4)] == 0 {
+                                continue;
+                            }
+                            let fx = sx - ix as f32;
+                            let fy = sy - iy as f32;
+                            let ix0 = ix as usize;
+                            let iy0 = iy as usize;
+                            let ix1 = (ix0 + 1).min(dw - 1);
+                            let iy1 = (iy0 + 1).min(dh - 1);
+                            let r0 = &ray_src[iy0 * drow_len..(iy0 + 1) * drow_len];
+                            let r1 = &ray_src[iy1 * drow_len..(iy1 + 1) * drow_len];
+                            let i0 = ix0 * 3;
+                            let i1 = ix1 * 3;
+                            let w00 = (1.0 - fx) * (1.0 - fy) * wt;
+                            let w10 = fx * (1.0 - fy) * wt;
+                            let w01 = (1.0 - fx) * fy * wt;
+                            let w11 = fx * fy * wt;
+                            acc[0] += r0[i0] * w00 + r0[i1] * w10 + r1[i0] * w01 + r1[i1] * w11;
+                            acc[1] += r0[i0 + 1] * w00 + r0[i1 + 1] * w10 + r1[i0 + 1] * w01 + r1[i1 + 1] * w11;
+                            acc[2] += r0[i0 + 2] * w00 + r0[i1 + 2] * w10 + r1[i0 + 2] * w01 + r1[i1 + 2] * w11;
+                        }
+                        let o = dx * 3;
+                        arow[o] = acc[0] * inv;
+                        arow[o + 1] = acc[1] * inv;
+                        arow[o + 2] = acc[2] * inv;
+                    }
+                };
+                if par {
+                    ray_acc.par_chunks_exact_mut(drow_len).enumerate().for_each(trace_row);
+                } else {
+                    ray_acc.chunks_exact_mut(drow_len).enumerate().for_each(trace_row);
+                }
+
+                let mut out = ImageF32::new(input.width, input.height);
+                let sx_scale = dw as f32 / iw as f32;
+                let sy_scale = dh as f32 / ih as f32;
+                let x_lut: Vec<(usize, usize, f32, f32)> = (0..iw)
+                    .map(|x| {
+                        let fx_c = ((x as f32 + 0.5) * sx_scale - 0.5).clamp(0.0, (dw - 1) as f32);
+                        let x0 = fx_c as usize;
+                        let x1 = (x0 + 1).min(dw - 1);
+                        let fx = fx_c - x0 as f32;
+                        (x0 * 3, x1 * 3, 1.0 - fx, fx)
+                    })
+                    .collect();
+                let merge_row = |(y, orow): (usize, &mut [f32])| {
+                    let irow = &input.data[y * full_row..(y + 1) * full_row];
+                    let fy_c = ((y as f32 + 0.5) * sy_scale - 0.5).clamp(0.0, (dh - 1) as f32);
+                    let y0 = fy_c as usize;
+                    let y1 = (y0 + 1).min(dh - 1);
+                    let fy = fy_c - y0 as f32;
+                    let wy0 = 1.0 - fy;
+                    let a0 = &ray_acc[y0 * drow_len..(y0 + 1) * drow_len];
+                    let a1 = &ray_acc[y1 * drow_len..(y1 + 1) * drow_len];
+                    for (x, &(i0, i1, wx0, wx1)) in x_lut.iter().enumerate() {
+                        let r = (a0[i0] * wx0 + a0[i1] * wx1) * wy0 + (a1[i0] * wx0 + a1[i1] * wx1) * fy;
+                        let g = (a0[i0 + 1] * wx0 + a0[i1 + 1] * wx1) * wy0 + (a1[i0 + 1] * wx0 + a1[i1 + 1] * wx1) * fy;
+                        let b = (a0[i0 + 2] * wx0 + a0[i1 + 2] * wx1) * wy0 + (a1[i0 + 2] * wx0 + a1[i1 + 2] * wx1) * fy;
+                        let o = x * 4;
+                        orow[o] = irow[o] + r;
+                        orow[o + 1] = irow[o + 1] + g;
+                        orow[o + 2] = irow[o + 2] + b;
+                        orow[o + 3] = irow[o + 3].max((r + g + b) * 0.25).clamp(0.0, 1.0);
+                    }
+                };
+                if par {
+                    out.data.par_chunks_exact_mut(full_row).enumerate().for_each(merge_row);
+                } else {
+                    out.data.chunks_exact_mut(full_row).enumerate().for_each(merge_row);
+                }
+                return Some(out);
+            }
+
+            // Full-resolution fallback for small inputs or tiny rays.
+            let tw = iw.div_ceil(16).max(1);
+            let th = ih.div_ceil(16).max(1);
+            let mut tile_occ = vec![0u8; tw * th];
+            let row_len = iw * 4;
+            for y in 0..ih {
+                let row = &input.data[y * row_len..(y + 1) * row_len];
+                let ty = y >> 4;
+                let ty_prev = y.saturating_sub(1) >> 4;
+                for x in 0..iw {
+                    let a = row[x * 4 + 3];
+                    if a > 1e-6 && (row[x * 4] > 1e-6 || row[x * 4 + 1] > 1e-6 || row[x * 4 + 2] > 1e-6) {
+                        let tx = x >> 4;
+                        let tx_prev = x.saturating_sub(1) >> 4;
+                        tile_occ[ty * tw + tx] = 1;
+                        tile_occ[ty * tw + tx_prev] = 1;
+                        tile_occ[ty_prev * tw + tx] = 1;
+                        tile_occ[ty_prev * tw + tx_prev] = 1;
+                    }
+                }
+            }
+
+            let mut out = ImageF32::new(input.width, input.height);
+            out.data.par_chunks_mut(row_len).enumerate().for_each(|(y, orow)| {
+                let yf = y as f32;
+                let in_row = &input.data[y * row_len..(y + 1) * row_len];
+                for (x, (px, orig)) in orow.chunks_exact_mut(4).zip(in_row.chunks_exact(4)).enumerate() {
+                    let mut acc = [0.0_f32; 3];
+                    let xf = x as f32;
+                    let dx = center[0] - xf;
+                    let dy = center[1] - yf;
+                    let mut t_enter = 0.0_f32;
+                    let mut t_exit = max_t_tap;
+                    let mut hit_bb = true;
+                    if dx.abs() < 1e-8 {
+                        if xf < bb[0] || xf >= bb[2] {
+                            hit_bb = false;
+                        }
+                    } else {
+                        let inv_dx = 1.0 / dx;
+                        let t0 = (bb[0] - xf) * inv_dx;
+                        let t1 = (bb[2] - xf) * inv_dx;
+                        t_enter = t_enter.max(t0.min(t1));
+                        t_exit = t_exit.min(t0.max(t1));
+                    }
+                    if hit_bb {
+                        if dy.abs() < 1e-8 {
+                            if yf < bb[1] || yf >= bb[3] {
+                                hit_bb = false;
+                            }
+                        } else {
+                            let inv_dy = 1.0 / dy;
+                            let t0 = (bb[1] - yf) * inv_dy;
+                            let t1 = (bb[3] - yf) * inv_dy;
+                            t_enter = t_enter.max(t0.min(t1));
+                            t_exit = t_exit.min(t0.max(t1));
+                        }
+                    }
+                    if hit_bb && t_enter <= t_exit + 1e-5 {
+                        for &(t, wt) in &taps {
+                            if t < t_enter - 1e-5 || t > t_exit + 1e-5 {
+                                continue;
+                            }
+                            let sx = xf + dx * t;
+                            let sy = yf + dy * t;
+                            if sx < bb[0] || sy < bb[1] || sx >= bb[2] || sy >= bb[3] {
+                                continue;
+                            }
+                            let bx = sx.floor() as isize;
+                            let by = sy.floor() as isize;
+                            if bx >= 0 && by >= 0 && (bx as usize) < iw && (by as usize) < ih {
+                                if tile_occ[((by as usize) >> 4) * tw + ((bx as usize) >> 4)] == 0 {
                                     continue;
                                 }
-                                let sx = xf + dx * t;
-                                let sy = yf + dy * t;
-                                if sx < bb[0] || sy < bb[1] || sx >= bb[2] || sy >= bb[3] {
-                                    continue;
-                                }
-                                let bx = sx.floor() as isize;
-                                let by = sy.floor() as isize;
-                                if bx >= 0 && by >= 0 && (bx as usize) < iw && (by as usize) < ih {
-                                    if tile_occ[((by as usize) >> 4) * tw + ((bx as usize) >> 4)] == 0 {
-                                        continue;
-                                    }
-                                }
-                                let sp = input.sample_bilinear(sx, sy);
-                                if sp[3] != 0.0 {
-                                    acc[0] += sp[0] * sp[3] * wt;
-                                    acc[1] += sp[1] * sp[3] * wt;
-                                    acc[2] += sp[2] * sp[3] * wt;
-                                }
+                            }
+                            let sp = input.sample_bilinear(sx, sy);
+                            if sp[3] != 0.0 {
+                                acc[0] += sp[0] * sp[3] * wt;
+                                acc[1] += sp[1] * sp[3] * wt;
+                                acc[2] += sp[2] * sp[3] * wt;
                             }
                         }
                     }

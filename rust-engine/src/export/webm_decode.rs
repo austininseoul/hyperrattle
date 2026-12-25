@@ -887,6 +887,7 @@ mod inner {
                 fps,
                 duration,
                 frames,
+                lazy: None,
             },
             None,
         ))

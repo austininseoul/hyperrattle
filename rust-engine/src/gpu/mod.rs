@@ -158,7 +158,7 @@ pub fn adapter_info() -> Option<GpuAdapterInfo> {
 }
 
 /// Returns `true` if GPU compute should be dispatched for a workload of `pixels` pixels.
-fn should_dispatch_gpu(pixels: usize) -> bool {
+pub fn should_dispatch_gpu(pixels: usize) -> bool {
     #[cfg(feature = "gpu")]
     {
         match active_backend() {

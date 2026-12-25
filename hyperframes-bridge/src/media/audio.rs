@@ -176,6 +176,11 @@ fn load_clip(project: &Project, footage_id: u64) -> Option<Cow<'_, AudioClip>> {
     if let Some(clip) = &footage.cached_audio {
         return Some(Cow::Borrowed(clip));
     }
+    if let Some(ref vid) = footage.cached_video
+        && let Some(clip) = vid.decode_audio()
+    {
+        return Some(Cow::Owned(clip));
+    }
     let bytes = std::fs::read(footage.active_path()).ok()?;
     decode_pcm(&bytes).ok().map(Cow::Owned)
 }

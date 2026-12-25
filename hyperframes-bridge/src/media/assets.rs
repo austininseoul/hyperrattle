@@ -202,22 +202,171 @@ fn load(src: &str, base: Option<&Path>) -> Result<(PathBuf, Vec<u8>), String> {
     Ok((path, bytes))
 }
 
+/// Reads only the MP4/MOV `moov` box by seeking past `mdat` payloads, avoiding multi-MB reads.
+fn mp4_info_file(path: &Path) -> Option<MediaInfo> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let file_len = f.metadata().ok()?.len();
+    let mut pos = 0u64;
+    let mut head = [0u8; 8];
+    while pos + 8 <= file_len {
+        f.read_exact(&mut head).ok()?;
+        let mut size = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
+        let mut header_len = 8u64;
+        if size == 1 {
+            let mut ext = [0u8; 8];
+            f.read_exact(&mut ext).ok()?;
+            size = u64::from_be_bytes(ext);
+            header_len = 16;
+        } else if size == 0 {
+            size = file_len.saturating_sub(pos);
+        }
+        if size < header_len || pos.saturating_add(size) > file_len {
+            break;
+        }
+        let payload_len = size - header_len;
+        if &head[4..8] == b"moov" {
+            if payload_len > 32 * 1024 * 1024 {
+                return None;
+            }
+            let p_usize = usize::try_from(payload_len).ok()?;
+            let mut buf = Vec::with_capacity(8 + p_usize);
+            let box_sz = u32::try_from(8 + payload_len).ok()?;
+            buf.extend_from_slice(&box_sz.to_be_bytes());
+            buf.extend_from_slice(b"moov");
+            buf.resize(8 + p_usize, 0);
+            f.read_exact(&mut buf[8..]).ok()?;
+            return Some(mp4_info(&buf));
+        }
+        pos = pos.saturating_add(size);
+        f.seek(SeekFrom::Start(pos)).ok()?;
+    }
+    None
+}
+
+/// Fast header-only dimension probe for PNG, JPEG, GIF, and WebP without decoding image pixels.
+fn probe_image_header_size(path: &Path) -> Option<(f64, f64)> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut buf = vec![0u8; 65_536];
+    let n = f.read(&mut buf).ok()?;
+    let b = &buf[..n];
+    // PNG: 8-byte signature + IHDR chunk (width @ 16..20, height @ 20..24)
+    if b.len() >= 24 && b.starts_with(b"\x89PNG\r\n\x1a\n") && &b[12..16] == b"IHDR" {
+        let w = u32::from_be_bytes([b[16], b[17], b[18], b[19]]);
+        let h = u32::from_be_bytes([b[20], b[21], b[22], b[23]]);
+        return (w > 0 && h > 0).then_some((f64::from(w), f64::from(h)));
+    }
+    // GIF: GIF87a / GIF89a + little-endian u16 width @ 6..8, height @ 8..10
+    if b.len() >= 10 && (b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a")) {
+        let w = u16::from_le_bytes([b[6], b[7]]);
+        let h = u16::from_le_bytes([b[8], b[9]]);
+        return (w > 0 && h > 0).then_some((f64::from(w), f64::from(h)));
+    }
+    // WebP: RIFF....WEBP + VP8X / VP8L / VP8
+    if b.len() >= 30 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        if &b[12..16] == b"VP8X" {
+            let w = 1 + (u32::from(b[24]) | (u32::from(b[25]) << 8) | (u32::from(b[26]) << 16));
+            let h = 1 + (u32::from(b[27]) | (u32::from(b[28]) << 8) | (u32::from(b[29]) << 16));
+            return Some((f64::from(w), f64::from(h)));
+        }
+        if &b[12..16] == b"VP8L" && b[20] == 0x2f {
+            let bits = u32::from_le_bytes([b[21], b[22], b[23], b[24]]);
+            let w = (bits & 0x3fff) + 1;
+            let h = ((bits >> 14) & 0x3fff) + 1;
+            return Some((f64::from(w), f64::from(h)));
+        }
+        if &b[12..16] == b"VP8 " && b[23] == 0x9d && b[24] == 0x01 && b[25] == 0x2a {
+            let w = u16::from_le_bytes([b[26], b[27]]) & 0x3fff;
+            let h = u16::from_le_bytes([b[28], b[29]]) & 0x3fff;
+            return (w > 0 && h > 0).then_some((f64::from(w), f64::from(h)));
+        }
+    }
+    // JPEG: SOI (FF D8) followed by marker segments until SOF0..SOF15
+    if b.len() >= 4 && b[0] == 0xFF && b[1] == 0xD8 {
+        let mut i = 2usize;
+        while i + 3 < b.len() {
+            if b[i] != 0xFF {
+                break;
+            }
+            while i < b.len() && b[i] == 0xFF {
+                i += 1;
+            }
+            if i >= b.len() {
+                break;
+            }
+            let marker = b[i];
+            i += 1;
+            if marker == 0xD9 || marker == 0xDA {
+                break;
+            }
+            if (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+                continue;
+            }
+            if i + 2 > b.len() {
+                break;
+            }
+            let seg_len = usize::from(u16::from_be_bytes([b[i], b[i + 1]]));
+            if seg_len < 2 {
+                break;
+            }
+            let is_sof = matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF);
+            if is_sof {
+                if i + 7 <= b.len() {
+                    let h = u16::from_be_bytes([b[i + 3], b[i + 4]]);
+                    let w = u16::from_be_bytes([b[i + 5], b[i + 6]]);
+                    return (w > 0 && h > 0).then_some((f64::from(w), f64::from(h)));
+                }
+                break;
+            }
+            i = i.saturating_add(seg_len);
+        }
+    }
+    None
+}
+
 /// Natural pixel size of an image / svg / lottie / video source.
 pub fn natural_size(src: &str, base_dir: Option<&Path>) -> Option<(f64, f64)> {
-    let (path, bytes) = load(src, base_dir).ok()?;
+    let path = resolve_src(src, base_dir).ok()?;
     match extension(&path).as_str() {
-        "svg" => svg_size(&String::from_utf8_lossy(&bytes)),
+        "mp4" | "m4v" | "mov" => {
+            if let Some(info) = mp4_info_file(&path) {
+                return info.size;
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            mp4_info(&bytes).size
+        }
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => {
+            if let Some(sz) = probe_image_header_size(&path) {
+                return Some(sz);
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            let image = decode_image_with_ext(&bytes, &extension(&path)).ok()?;
+            Some((f64::from(image.width), f64::from(image.height)))
+        }
+        "svg" => {
+            let bytes = std::fs::read(&path).ok()?;
+            svg_size(&String::from_utf8_lossy(&bytes))
+        }
         "json" => {
+            let bytes = std::fs::read(&path).ok()?;
             let root: Value = serde_json::from_slice(&bytes).ok()?;
             Some((root.get("w")?.as_f64()?, root.get("h")?.as_f64()?))
         }
         "lottie" => {
+            let bytes = std::fs::read(&path).ok()?;
             let report = import_dotlottie(&bytes, 1).ok()?;
             Some((f64::from(report.comp.width), f64::from(report.comp.height)))
         }
-        "mp4" | "m4v" | "mov" => mp4_info(&bytes).size,
-        "webm" | "mkv" => webm_info(&bytes).size,
+        "webm" | "mkv" => {
+            let bytes = std::fs::read(&path).ok()?;
+            webm_info(&bytes).size
+        }
         ext => {
+            if let Some(sz) = probe_image_header_size(&path) {
+                return Some(sz);
+            }
+            let bytes = std::fs::read(&path).ok()?;
             let image = decode_image_with_ext(&bytes, ext).ok()?;
             Some((f64::from(image.width), f64::from(image.height)))
         }
@@ -226,19 +375,38 @@ pub fn natural_size(src: &str, base_dir: Option<&Path>) -> Option<(f64, f64)> {
 
 /// Natural duration in seconds of audio / video / lottie / gif.
 pub fn natural_duration(src: &str, base_dir: Option<&Path>) -> Option<f64> {
-    let (path, bytes) = load(src, base_dir).ok()?;
+    let path = resolve_src(src, base_dir).ok()?;
     match extension(&path).as_str() {
-        "gif" => gif_duration(&decode_gif(&bytes).ok()?.1),
+        "mp4" | "m4v" | "mov" | "m4a" => {
+            if let Some(info) = mp4_info_file(&path) {
+                return info.duration;
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            mp4_info(&bytes).duration
+        }
+        "gif" => {
+            let bytes = std::fs::read(&path).ok()?;
+            gif_duration(&decode_gif(&bytes).ok()?.1)
+        }
         "json" => {
+            let bytes = std::fs::read(&path).ok()?;
             let root: Value = serde_json::from_slice(&bytes).ok()?;
             let rate = root.get("fr")?.as_f64().filter(|r| *r > 0.0)?;
             let start = root.get("ip").and_then(Value::as_f64).unwrap_or(0.0);
             Some((root.get("op")?.as_f64()? - start) / rate)
         }
-        "lottie" => Some(import_dotlottie(&bytes, 1).ok()?.comp.duration),
-        "mp4" | "m4v" | "mov" | "m4a" => mp4_info(&bytes).duration,
-        "webm" | "mkv" => webm_info(&bytes).duration,
-        _ => decode_pcm(&bytes).ok().map(|c| c.duration_secs()),
+        "lottie" => {
+            let bytes = std::fs::read(&path).ok()?;
+            Some(import_dotlottie(&bytes, 1).ok()?.comp.duration)
+        }
+        "webm" | "mkv" => {
+            let bytes = std::fs::read(&path).ok()?;
+            webm_info(&bytes).duration
+        }
+        _ => {
+            let bytes = std::fs::read(&path).ok()?;
+            decode_pcm(&bytes).ok().map(|c| c.duration_secs())
+        }
     }
 }
 
@@ -451,12 +619,15 @@ pub fn import_video(p: &mut Project, src: &str, base: Option<&Path>) -> Result<I
     }
     let is_webm = matches!(extension(&path).as_str(), "webm" | "mkv")
         || bytes.starts_with(b"\x1a\x45\xdf\xa3");
-    let (video, audio) = if is_webm {
-        rattlefx_engine::export::decode_webm_media_native(&bytes)
-            .map_err(|e| format!("video-codec-unavailable: {e}: {}", short(src)))?
+    let (video, has_audio, cached_audio) = if is_webm {
+        let (v, a) = rattlefx_engine::export::decode_webm_media_native(&bytes)
+            .map_err(|e| format!("video-codec-unavailable: {e}: {}", short(src)))?;
+        let ha = a.is_some();
+        (v, ha, a)
     } else {
-        rattlefx_engine::export::craft_codecs::decode_mp4_media_native(&bytes)
-            .map_err(|e| format!("video-codec-unavailable: {e}: {}", short(src)))?
+        let (v, ha) = rattlefx_engine::export::craft_codecs::open_mp4_media_lazy_native(Arc::new(bytes))
+            .map_err(|e| format!("video-codec-unavailable: {e}: {}", short(src)))?;
+        (v, ha, None)
     };
     let width = video.width;
     let height = video.height;
@@ -468,8 +639,8 @@ pub fn import_video(p: &mut Project, src: &str, base: Option<&Path>) -> Result<I
     item.height = height;
     item.duration = duration;
     item.frame_rate = FrameRate::from_f64(fps);
-    item.has_audio = audio.is_some();
-    item.cached_audio = audio;
+    item.has_audio = has_audio;
+    item.cached_audio = cached_audio;
     item.cached_video = Some(Arc::new(video));
     p.add_item(ProjectItem::Footage(item));
     Ok(Imported {

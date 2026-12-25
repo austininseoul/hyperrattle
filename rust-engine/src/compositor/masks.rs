@@ -351,37 +351,16 @@ pub fn gaussian_blur_mask(mask: &[f32], width: u32, height: u32, radius_x: f32, 
     if w == 0 || h == 0 || (radius_x < 0.05 && radius_y < 0.05) {
         return mask.to_vec();
     }
-    let kx = (radius_x >= 0.05).then(|| build_gaussian_kernel(radius_x));
-    let ky = (radius_y >= 0.05).then(|| build_gaussian_kernel(radius_y));
-    crate::model::kernels::convolve_separable(
+    let sx = if radius_x >= 0.05 { (radius_x * 0.5).max(0.25) } else { 0.0 };
+    let sy = if radius_y >= 0.05 { (radius_y * 0.5).max(0.25) } else { 0.0 };
+    crate::model::kernels::gaussian_blur_1ch(
         mask,
         w,
         h,
-        1,
-        kx.as_deref(),
-        ky.as_deref(),
+        sx,
+        sy,
         crate::model::kernels::Edge::Clamp,
     )
-}
-
-pub(crate) fn build_gaussian_kernel(radius: f32) -> Vec<f32> {
-    let sigma = (radius * 0.5).max(0.25);
-    let half = (sigma * 3.0).ceil().min(256.0) as i32;
-    let len = (half * 2 + 1) as usize;
-    let mut k = Vec::with_capacity(len);
-    let inv2s2 = 1.0 / (2.0 * sigma * sigma);
-    let mut sum = 0.0_f32;
-    for i in -half..=half {
-        let v = (-(i * i) as f32 * inv2s2).exp();
-        k.push(v);
-        sum += v;
-    }
-    if sum > 0.0 {
-        for v in &mut k {
-            *v /= sum;
-        }
-    }
-    k
 }
 
 /// Evaluates all masks on a layer at `time` and returns a combined alpha mask in `[0.0, 1.0]`

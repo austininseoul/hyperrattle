@@ -245,7 +245,7 @@ impl AdvanceCache {
                 run.css += kern;
             }
             let (loaded, css) = *advances.entry(c).or_insert_with(|| {
-                let advance = |s: &str| f64::from(library.rasterize_glyph(family, s, c, 1.0).advance_width);
+                let advance = |s: &str| f64::from(library.advance_width(family, s, c, 1.0));
                 let loaded = advance(face_style);
                 if *extrapolate > 0.0 {
                     (loaded, loaded + (loaded - advance("Regular")) * *extrapolate)
