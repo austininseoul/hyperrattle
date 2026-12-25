@@ -88,7 +88,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.blockdissolve".to_string(),
             name: "Block Dissolve".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.blockdissolve"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -103,7 +104,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.cardwipe".to_string(),
             name: "Card Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.cardwipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -120,7 +122,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.ccglasswipe".to_string(),
             name: "Glass Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.ccglasswipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -135,7 +138,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.gradientwipe".to_string(),
             name: "Gradient Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.gradientwipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -150,7 +154,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.ccgridwipe".to_string(),
             name: "Grid Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.ccgridwipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -165,7 +170,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.iriswipe".to_string(),
             name: "Iris Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.iriswipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -182,7 +188,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.cclightwipe".to_string(),
             name: "Light Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.cclightwipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -198,7 +205,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.cclinesweep".to_string(),
             name: "Line Sweep".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.cclinesweep"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -213,7 +221,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.linearwipe".to_string(),
             name: "Linear Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.linearwipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -226,7 +235,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.ccimagewipe".to_string(),
             name: "Luminance Image Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.ccimagewipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -240,7 +250,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.ccradialscalewipe".to_string(),
             name: "Radial Scale Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.ccradialscalewipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -253,7 +264,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.radialwipe".to_string(),
             name: "Radial Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.radialwipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -268,7 +280,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.ccscalewipe".to_string(),
             name: "Scale Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.ccscalewipe"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -281,7 +294,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.ccjaws".to_string(),
             name: "Serrated Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.ccjaws"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -297,7 +311,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.cctwister".to_string(),
             name: "Twist Wipe".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.cctwister"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -311,7 +326,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.venetian".to_string(),
             name: "Venetian Blinds".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.venetian"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -325,7 +341,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.transition.ccwarpomatic".to_string(),
             name: "Warp Dissolve".to_string(),
             category: "Transition".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.transition.ccwarpomatic"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![

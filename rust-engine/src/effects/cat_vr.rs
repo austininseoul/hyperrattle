@@ -203,7 +203,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.blur".to_string(),
             name: "VR Blur".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.blur"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -217,7 +218,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.chromaticaberrations".to_string(),
             name: "VR Chromatic Aberrations".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.chromaticaberrations"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -232,7 +234,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.colorgradients".to_string(),
             name: "VR Color Gradients".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.colorgradients"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -247,7 +250,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.converter".to_string(),
             name: "VR Converter".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.converter"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -262,7 +266,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.denoise".to_string(),
             name: "VR De-Noise".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.denoise"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -275,7 +280,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.digitalglitch".to_string(),
             name: "VR Digital Glitch".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.digitalglitch"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -290,7 +296,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.fractalnoise".to_string(),
             name: "VR Fractal Noise".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.fractalnoise"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -306,7 +313,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.glow".to_string(),
             name: "VR Glow".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.glow"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -321,7 +329,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.planetosphere".to_string(),
             name: "VR Plane to Sphere".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.planetosphere"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -336,7 +345,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.rotatesphere".to_string(),
             name: "VR Rotate Sphere".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.rotatesphere"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -350,7 +360,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.sharpen".to_string(),
             name: "VR Sharpen".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.sharpen"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -362,7 +373,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.vr.spheretoplane".to_string(),
             name: "VR Sphere to Plane".to_string(),
             category: "Immersive Video".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.vr.spheretoplane"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![

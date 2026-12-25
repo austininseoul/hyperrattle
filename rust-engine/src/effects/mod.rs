@@ -34,6 +34,7 @@ use crate::model::{AudioClip, EffectInstance, ImageF32, PropValue, Property};
 pub use presets::builtin_presets;
 pub use types::{
     AnimationPreset, AudioEffectFn, EffectContext, EffectParamKind, EffectParamSpec, EffectSpec,
+    GPU_ACCELERATED_EFFECT_IDS, effect_is_gpu_accelerated,
     param_bool, param_color, param_f32, param_f64, param_i32, param_str, param_vec2, param_vec3,
 };
 

@@ -232,7 +232,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.text.numbers".to_string(),
             name: "Numbers".to_string(),
             category: "Text".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.text.numbers"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -261,7 +262,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.text.timecode".to_string(),
             name: "Timecode".to_string(),
             category: "Text".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.text.timecode"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![

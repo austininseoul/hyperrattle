@@ -105,6 +105,11 @@ pub fn gpu_dispatches() -> u64 {
     GPU_DISPATCHES.load(Ordering::Relaxed)
 }
 
+/// Number of compute operations successfully dispatched on the GPU backend by the calling thread.
+pub fn thread_gpu_dispatches() -> u64 {
+    THREAD_GPU_DISPATCHES.with(Cell::get)
+}
+
 /// Total number of attempted GPU compute operations that fell back to CPU execution.
 pub fn gpu_fallbacks() -> u64 {
     GPU_FALLBACKS.load(Ordering::Relaxed)
@@ -125,6 +130,7 @@ pub fn gpu_bind_group_stats() -> (u64, u64) {
 #[cfg(feature = "gpu")]
 fn record_gpu_dispatch() {
     GPU_DISPATCHES.fetch_add(1, Ordering::Relaxed);
+    THREAD_GPU_DISPATCHES.with(|c| c.set(c.get() + 1));
 }
 
 fn record_gpu_fallback(op: &'static str, reason: &'static str) {
@@ -138,6 +144,7 @@ fn record_gpu_fallback(op: &'static str, reason: &'static str) {
 
 thread_local! {
     static THREAD_BACKEND: Cell<Option<RenderBackend>> = const { Cell::new(None) };
+    static THREAD_GPU_DISPATCHES: Cell<u64> = const { Cell::new(0) };
 }
 
 fn init_global_backend() -> RenderBackend {

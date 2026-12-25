@@ -197,7 +197,9 @@ fn effect_json(s: &EffectSpec) -> Value {
         "name": s.name,
         "category": s.category,
         "isAudio": s.is_audio,
-        "supportsGpu": s.supports_gpu,
+        "supportsGpu": s.gpu_accelerated,
+        "gpuAccelerated": s.gpu_accelerated,
+        "aeSupportsGpu": s.ae_supports_gpu,
         "params": params,
         "snippet": data_fx(&json!([{ "effect_id": s.id, "params": defaults }])),
     })

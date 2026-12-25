@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use rattlefx_engine::compositor::{RenderBackend, RenderOptions, RenderQuality, composite_image_blend};
-use rattlefx_engine::effects::{EffectContext, apply_effect};
-use rattlefx_engine::gpu::{adapter_info, gpu_bind_group_stats, gpu_dispatches, gpu_fallbacks, try_warp_2d, with_backend};
+use rattlefx_engine::effects::{EffectContext, apply_effect, effect_catalog};
+use rattlefx_engine::gpu::{adapter_info, gpu_bind_group_stats, gpu_dispatches, gpu_fallbacks, thread_gpu_dispatches, try_warp_2d, with_backend};
 use rattlefx_engine::model::kernels::{Edge, convolve_separable, gaussian_weights};
 use rattlefx_engine::model::{BlendMode, ImageF32, PropValue, RenderFrame};
 use rattlefx_engine::session::StudioSession;
@@ -331,4 +331,76 @@ fn gpu_concurrent_multi_thread_dispatches_and_batch_render_match_cpu() {
         let diff = max_abs_diff(&cf.color.data, &gf.color.data);
         assert!(diff < 2e-3, "parallel batch frame {i} GPU vs CPU diff={diff}");
     }
+}
+
+#[test]
+fn gpu_accelerated_catalog_flags_match_live_gpu_dispatches_for_all_308_effects() {
+    if adapter_info().is_none() {
+        return;
+    }
+    let img = synthetic_hdr_image(24, 24);
+    let mut frame = RenderFrame::from_image(img.clone());
+    frame.object_ids = Some(vec![1u32; (img.width * img.height) as usize]);
+    let mut aux_layers = HashMap::new();
+    aux_layers.insert(1u64, synthetic_hdr_image(24, 24));
+    let ctx = EffectContext {
+        time: 0.5,
+        fps: 30.0,
+        comp_width: img.width,
+        comp_height: img.height,
+        layer_index: 0,
+        frame: &frame,
+        aux_layers: &aux_layers,
+        prev_frames: &[],
+        seed: 19,
+    };
+
+    let mut false_positives = Vec::new();
+    let mut false_negatives = Vec::new();
+
+    for spec in effect_catalog() {
+        if spec.is_audio {
+            assert!(!spec.gpu_accelerated, "audio effect '{}' must not claim gpu_accelerated", spec.id);
+            continue;
+        }
+        let mut params = HashMap::new();
+        for p in &spec.params {
+            params.insert(p.id.clone(), p.default.clone());
+        }
+        // Enable non-zero blur/feather/softness on effects whose default disables their separable blur stage.
+        match spec.id.as_str() {
+            "ec.blur.channel" => {
+                params.insert("red_blurriness".into(), PropValue::Scalar(4.0));
+            }
+            "ec.3d.cryptomatte" | "ec.3d.idmatte" => {
+                params.insert("feather".into(), PropValue::Scalar(2.0));
+            }
+            "ec.key.differencematte" => {
+                params.insert("blur_before_diff".into(), PropValue::Scalar(2.0));
+            }
+            "ec.keying.keylight" => {
+                params.insert("screen_softness".into(), PropValue::Scalar(2.0));
+            }
+            "ec.key.screen" => {
+                params.insert("edge_feather".into(), PropValue::Scalar(2.0));
+            }
+            "ec.perspective.dropshadow" | "ec.perspective.radialshadow" => {
+                params.insert("softness".into(), PropValue::Scalar(4.0));
+            }
+            _ => {}
+        }
+
+        let before = thread_gpu_dispatches();
+        let _ = with_backend(RenderBackend::Gpu, || apply_effect(&spec.id, &params, &img, &ctx));
+        let dispatched = thread_gpu_dispatches() > before;
+
+        if spec.gpu_accelerated && !dispatched {
+            false_positives.push(spec.id.as_str());
+        } else if !spec.gpu_accelerated && dispatched {
+            false_negatives.push(spec.id.as_str());
+        }
+    }
+
+    assert!(false_positives.is_empty(), "effects marked gpu_accelerated=true did not dispatch to GPU: {false_positives:?}");
+    assert!(false_negatives.is_empty(), "effects marked gpu_accelerated=false actually dispatched to GPU: {false_negatives:?}");
 }

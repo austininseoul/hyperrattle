@@ -5,8 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use rattlefx_engine::effects::{
-    EffectContext, apply_audio_effect, apply_effect, builtin_presets, effect_catalog,
-    effect_categories, find_effect, instantiate_effect,
+    EffectContext, GPU_ACCELERATED_EFFECT_IDS, apply_audio_effect, apply_effect, builtin_presets,
+    effect_catalog, effect_categories, effect_is_gpu_accelerated, find_effect, instantiate_effect,
 };
 use rattlefx_engine::model::{AudioClip, ImageF32, PropValue, RenderFrame};
 use rattlefx_engine::session::StudioSession;
@@ -352,4 +352,55 @@ fn legacy_parameter_alias_resolution_works_for_ccballaction() {
         out_legacy.data, out_zero.data,
         "Legacy alias 'Instability State' must actively affect rendered pixels"
     );
+}
+
+
+#[test]
+fn effect_catalog_gpu_accelerated_metadata_is_truthful_and_exposed_in_commands() {
+    assert!(
+        GPU_ACCELERATED_EFFECT_IDS.windows(2).all(|w| w[0] < w[1]),
+        "GPU_ACCELERATED_EFFECT_IDS must stay strictly sorted for binary search"
+    );
+
+    let catalog = effect_catalog();
+    let catalog_ids: HashSet<&str> = catalog.iter().map(|s| s.id.as_str()).collect();
+    for &id in GPU_ACCELERATED_EFFECT_IDS {
+        assert!(catalog_ids.contains(id), "GPU_ACCELERATED_EFFECT_IDS entry '{id}' missing from catalog");
+    }
+
+    let gpu_acc_ids: Vec<&str> = catalog.iter().filter(|s| s.gpu_accelerated).map(|s| s.id.as_str()).collect();
+    let expected: HashSet<&str> = GPU_ACCELERATED_EFFECT_IDS.iter().copied().collect();
+    let actual: HashSet<&str> = gpu_acc_ids.iter().copied().collect();
+    assert_eq!(actual, expected, "EffectSpec::gpu_accelerated must match GPU_ACCELERATED_EFFECT_IDS exactly");
+    for s in catalog {
+        assert_eq!(s.gpu_accelerated, effect_is_gpu_accelerated(&s.id));
+    }
+    assert!(
+        catalog.iter().filter(|s| s.ae_supports_gpu).count() > gpu_acc_ids.len(),
+        "AE compatibility metadata must remain distinct from actual GpuEngine coverage"
+    );
+
+    let mut session = StudioSession::new();
+    let glow = session
+        .dispatch("effect.describe", json!({ "effect": "ec.stylize.glow" }))
+        .expect("effect.describe glow");
+    assert_eq!(glow["supportsGpu"].as_bool(), Some(true));
+    assert_eq!(glow["gpuAccelerated"].as_bool(), Some(true));
+    assert_eq!(glow["aeSupportsGpu"].as_bool(), Some(true));
+
+    let tint = session
+        .dispatch("effect.describe", json!({ "effect": "ec.color.tint" }))
+        .expect("effect.describe tint");
+    assert_eq!(tint["supportsGpu"].as_bool(), Some(false));
+    assert_eq!(tint["gpuAccelerated"].as_bool(), Some(false));
+    assert_eq!(tint["aeSupportsGpu"].as_bool(), Some(true));
+
+    let list = session.dispatch("effect.catalog", json!({})).expect("effect.catalog");
+    let listed_gpu = list["effects"]
+        .as_array()
+        .expect("effects array")
+        .iter()
+        .filter(|e| e["gpuAccelerated"].as_bool() == Some(true))
+        .count();
+    assert_eq!(listed_gpu, GPU_ACCELERATED_EFFECT_IDS.len());
 }

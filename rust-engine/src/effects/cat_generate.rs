@@ -134,7 +134,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.fourcolor".to_string(),
             name: "4-Color Gradient".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.fourcolor"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -156,7 +157,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.advancedlightning".to_string(),
             name: "Advanced Lightning".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.advancedlightning"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -177,7 +179,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.audiospectrum".to_string(),
             name: "Audio Spectrum".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.audiospectrum"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -196,7 +199,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.audiowaveform".to_string(),
             name: "Audio Waveform".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.audiowaveform"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -214,7 +218,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.beam".to_string(),
             name: "Beam".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.beam"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -234,7 +239,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.cellpattern".to_string(),
             name: "Cell Pattern".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.cellpattern"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -250,7 +256,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.checkerboard".to_string(),
             name: "Checkerboard".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.checkerboard"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -267,7 +274,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.circle".to_string(),
             name: "Circle".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.circle"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -286,7 +294,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.ellipse".to_string(),
             name: "Ellipse".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.ellipse"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -304,7 +313,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.eyedropperfill".to_string(),
             name: "Eyedropper Fill".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.eyedropperfill"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -318,7 +328,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.fill".to_string(),
             name: "Fill".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.fill"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -333,7 +344,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.fractal".to_string(),
             name: "Fractal".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: false,
+            ae_supports_gpu: false,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.fractal"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -351,7 +363,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.gradientramp".to_string(),
             name: "Gradient Ramp".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.gradientramp"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -368,7 +381,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.grid".to_string(),
             name: "Grid".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.grid"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -387,7 +401,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.lensflare".to_string(),
             name: "Lens Flare".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.lensflare"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -401,7 +416,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.cclightrays".to_string(),
             name: "Light Rays".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.cclightrays"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -417,7 +433,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.cclightsweep".to_string(),
             name: "Light Sweep".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.cclightsweep"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -435,7 +452,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.ccgluegun".to_string(),
             name: "Paint Beads".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.ccgluegun"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -451,7 +469,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.paintbucket".to_string(),
             name: "Paint Bucket".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.paintbucket"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -467,7 +486,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.cclightburst".to_string(),
             name: "Radial Light Burst".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.cclightburst"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -482,7 +502,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.radiowaves".to_string(),
             name: "Radio Waves".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.radiowaves"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -501,7 +522,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.scribble".to_string(),
             name: "Scribble".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.scribble"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -520,7 +542,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.stroke".to_string(),
             name: "Stroke".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.stroke"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -537,7 +560,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.vegas".to_string(),
             name: "Vegas".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.vegas"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -555,7 +579,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.ccthreads".to_string(),
             name: "Woven Threads".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.ccthreads"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -571,7 +596,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.generate.writeon".to_string(),
             name: "Write-on".to_string(),
             category: "Generate".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.generate.writeon"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![

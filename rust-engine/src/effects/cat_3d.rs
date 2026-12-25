@@ -13,12 +13,13 @@ use crate::model::{ImageF32, PropValue};
 
 const CAT: &str = "3D Channel";
 
-fn make_spec(id: &str, name: &str, supports_gpu: bool, params: Vec<EffectParamSpec>) -> EffectSpec {
+fn make_spec(id: &str, name: &str, ae_supports_gpu: bool, params: Vec<EffectParamSpec>) -> EffectSpec {
     EffectSpec {
         id: id.to_string(),
         name: name.to_string(),
         category: CAT.to_string(),
-        supports_gpu,
+        ae_supports_gpu,
+        gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated(id),
         supports_32bpc: true,
         is_audio: false,
         params,
