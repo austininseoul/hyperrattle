@@ -2086,7 +2086,86 @@ fn render_layer_local_source(
         } else {
             comp.height
         };
-        for eff in &layer.effects {
+        let mut ei = 0usize;
+        while ei < layer.effects.len() {
+            if ei + 6 <= layer.effects.len()
+                && layer.effects[ei..ei + 6].iter().all(|e| e.enabled)
+                && layer.effects[ei].effect_id == "ec.channel.setchannels"
+                && layer.effects[ei + 1].effect_id == "ec.channel.calculations"
+                && layer.effects[ei + 2].effect_id == "ec.channel.setchannels"
+                && layer.effects[ei + 3].effect_id == "ec.blur.fastbox"
+                && layer.effects[ei + 4].effect_id == "ec.blur.gaussian"
+                && layer.effects[ei + 5].effect_id == "ec.channel.removecolormatting"
+            {
+                let mut p_box = eval_effect_params(project, comp, layer, &layer.effects[ei + 3], time, opts, expr_eval);
+                let mut p_gau = eval_effect_params(project, comp, layer, &layer.effects[ei + 4], time, opts, expr_eval);
+                if is_scaled {
+                    scale_effect_params_for_resolution("ec.blur.fastbox", &mut p_box, eval_scale);
+                    scale_effect_params_for_resolution("ec.blur.gaussian", &mut p_gau, eval_scale);
+                }
+                let box_r = p_box.get("blur_radius").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0) as f32;
+                let box_iter = p_box.get("iterations").and_then(|v| v.as_f64()).unwrap_or(3.0).round().clamp(1.0, 10.0) as f32;
+                let g_blur = p_gau.get("blurriness").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0) as f32;
+                let repeat = p_gau.get("repeat_edge_pixels").and_then(|v| v.as_bool()).unwrap_or(false);
+                let box_var = if box_r >= 0.5 {
+                    let r = box_r.round();
+                    box_iter * ((2.0 * r + 1.0).powi(2) - 1.0) / 12.0
+                } else {
+                    0.0
+                };
+                let g_sigma = if g_blur > 0.1 { (g_blur * 0.5).max(0.35) } else { 0.0 };
+                let total_sigma = (box_var + g_sigma * g_sigma).sqrt();
+                if total_sigma <= 0.05 {
+                    ei += 6;
+                    continue;
+                }
+                let _p = crate::profile::scope(|| {
+                    format!("  effect fused-css-blur(s={total_sigma:.1}) on `{}` {}x{}", layer.name, img.width, img.height)
+                });
+                let is_opaque = img.data.chunks_exact(4).all(|px| px[3] >= 1.0 - 1e-5);
+                if !is_opaque {
+                    for px in img.data.chunks_exact_mut(4) {
+                        let a = px[3].clamp(0.0, 1.0);
+                        px[0] *= a;
+                        px[1] *= a;
+                        px[2] *= a;
+                    }
+                }
+                let edge = if repeat {
+                    crate::model::kernels::Edge::Clamp
+                } else {
+                    crate::model::kernels::Edge::Zero
+                };
+                img.data = crate::model::kernels::gaussian_blur_4ch(
+                    &img.data,
+                    img.width as usize,
+                    img.height as usize,
+                    total_sigma,
+                    total_sigma,
+                    edge,
+                );
+                if !is_opaque {
+                    img.unpremultiply();
+                } else if !repeat {
+                    for px in img.data.chunks_exact_mut(4) {
+                        let a = px[3];
+                        if a > 1e-6 && a < 1.0 - 1e-5 {
+                            let inv = 1.0 / a;
+                            px[0] *= inv;
+                            px[1] *= inv;
+                            px[2] *= inv;
+                        } else if a <= 1e-6 {
+                            px[0] = 0.0;
+                            px[1] = 0.0;
+                            px[2] = 0.0;
+                        }
+                    }
+                }
+                ei += 6;
+                continue;
+            }
+            let eff = &layer.effects[ei];
+            ei += 1;
             if !eff.enabled {
                 continue;
             }

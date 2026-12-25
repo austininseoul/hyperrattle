@@ -274,6 +274,7 @@ fn resolve_center(pt: [f32; 2], w: u32, h: u32) -> [f32; 2] {
     }
 }
 
+#[allow(dead_code)]
 fn gaussian_kernel(sigma: f32) -> Vec<f32> {
     let r = (sigma * 3.0).ceil().clamp(1.0, 96.0) as i32;
     let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
@@ -292,25 +293,25 @@ fn gaussian_kernel(sigma: f32) -> Vec<f32> {
 }
 
 fn gaussian_blur_image(input: &ImageF32, radius_x: f32, radius_y: f32, repeat_edge: bool) -> ImageF32 {
-    use crate::model::kernels::{Edge, convolve_separable};
-    let kx = (radius_x > 0.1).then(|| gaussian_kernel((radius_x * 0.5).max(0.35)));
-    let ky = (radius_y > 0.1).then(|| gaussian_kernel((radius_y * 0.5).max(0.35)));
-    if kx.is_none() && ky.is_none() {
+    use crate::model::kernels::{Edge, gaussian_blur_4ch};
+    let sx = if radius_x > 0.1 { (radius_x * 0.5).max(0.35) } else { 0.0 };
+    let sy = if radius_y > 0.1 { (radius_y * 0.5).max(0.35) } else { 0.0 };
+    if sx == 0.0 && sy == 0.0 {
         return input.clone();
     }
     let edge = if repeat_edge { Edge::Clamp } else { Edge::Zero };
-    let data = convolve_separable(
+    let data = gaussian_blur_4ch(
         &input.data,
         input.width as usize,
         input.height as usize,
-        4,
-        kx.as_deref(),
-        ky.as_deref(),
+        sx,
+        sy,
         edge,
     );
     ImageF32 { width: input.width, height: input.height, data }
 }
 
+#[allow(dead_code)]
 fn box_blur_1d_h(src: &ImageF32, radius: i32, repeat_edge: bool) -> ImageF32 {
     if radius <= 0 {
         return src.clone();
@@ -347,6 +348,7 @@ fn box_blur_1d_h(src: &ImageF32, radius: i32, repeat_edge: bool) -> ImageF32 {
     out
 }
 
+#[allow(dead_code)]
 fn box_blur_1d_v(src: &ImageF32, radius: i32, repeat_edge: bool) -> ImageF32 {
     if radius <= 0 {
         return src.clone();
@@ -393,23 +395,19 @@ fn apply_gaussian(params: &HashMap<String, PropValue>, input: &ImageF32) -> Imag
 }
 
 fn apply_fast_box(params: &HashMap<String, PropValue>, input: &ImageF32) -> ImageF32 {
-    let radius = param_f32(params, "blur_radius", 5.0).round().clamp(0.0, 128.0) as i32;
+    use crate::model::kernels::{Edge, box_blur_4ch};
+    let radius = param_f32(params, "blur_radius", 5.0).round().clamp(0.0, 128.0) as usize;
     let iterations = param_f32(params, "iterations", 3.0).round().clamp(1.0, 10.0) as usize;
     let dims = param_i32(params, "blur_dimensions", 0);
     let repeat = param_bool(params, "repeat_edge_pixels", true);
     if radius == 0 {
         return input.clone();
     }
-    let mut cur = input.clone();
-    for _ in 0..iterations {
-        if dims == 0 || dims == 1 {
-            cur = box_blur_1d_h(&cur, radius, repeat);
-        }
-        if dims == 0 || dims == 2 {
-            cur = box_blur_1d_v(&cur, radius, repeat);
-        }
-    }
-    cur
+    let edge = if repeat { Edge::Clamp } else { Edge::Zero };
+    let rx = if dims == 0 || dims == 1 { vec![radius; iterations] } else { Vec::new() };
+    let ry = if dims == 0 || dims == 2 { vec![radius; iterations] } else { Vec::new() };
+    let data = box_blur_4ch(&input.data, input.width as usize, input.height as usize, &rx, &ry, edge);
+    ImageF32 { width: input.width, height: input.height, data }
 }
 
 fn apply_bilateral(params: &HashMap<String, PropValue>, input: &ImageF32) -> ImageF32 {

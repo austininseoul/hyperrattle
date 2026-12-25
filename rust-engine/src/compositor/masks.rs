@@ -351,19 +351,19 @@ pub fn gaussian_blur_mask(mask: &[f32], width: u32, height: u32, radius_x: f32, 
     if w == 0 || h == 0 || (radius_x < 0.05 && radius_y < 0.05) {
         return mask.to_vec();
     }
-    let kx = (radius_x >= 0.05).then(|| build_gaussian_kernel(radius_x));
-    let ky = (radius_y >= 0.05).then(|| build_gaussian_kernel(radius_y));
-    crate::model::kernels::convolve_separable(
+    let sx = if radius_x >= 0.05 { (radius_x * 0.5).max(0.25) } else { 0.0 };
+    let sy = if radius_y >= 0.05 { (radius_y * 0.5).max(0.25) } else { 0.0 };
+    crate::model::kernels::gaussian_blur_1ch(
         mask,
         w,
         h,
-        1,
-        kx.as_deref(),
-        ky.as_deref(),
+        sx,
+        sy,
         crate::model::kernels::Edge::Clamp,
     )
 }
 
+#[allow(dead_code)]
 pub(crate) fn build_gaussian_kernel(radius: f32) -> Vec<f32> {
     let sigma = (radius * 0.5).max(0.25);
     let half = (sigma * 3.0).ceil().min(256.0) as i32;

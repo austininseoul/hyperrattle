@@ -651,36 +651,30 @@ pub fn apply(
                 }
             });
 
-            // Multi-radius separable Gaussian halo (tight core + wide scatter), sharing `row_extents`.
+            // Multi-radius separable Gaussian halo (tight core + wide scatter) via O(1) box-Gaussian & 2x pyramid.
             let iw = bright.width as usize;
             let ih = bright.height as usize;
-            let extents = crate::model::kernels::row_extents(&bright.data, iw, ih, 4);
             let halo1 = ImageF32 {
                 width: bright.width,
                 height: bright.height,
-                data: crate::model::kernels::convolve_separable_with_extents(
+                data: crate::model::kernels::gaussian_blur_4ch(
                     &bright.data,
                     iw,
                     ih,
-                    4,
-                    Some(&k1),
-                    Some(&k1),
+                    sigma1,
+                    sigma1,
                     crate::model::kernels::Edge::Clamp,
-                    &extents,
                 ),
             };
             let halo2 = ImageF32 {
                 width: bright.width,
                 height: bright.height,
-                data: crate::model::kernels::convolve_separable_with_extents(
+                data: crate::model::kernels::gaussian_blur_4ch_wide(
                     &bright.data,
                     iw,
                     ih,
-                    4,
-                    Some(&k2),
-                    Some(&k2),
+                    sigma2,
                     crate::model::kernels::Edge::Clamp,
-                    &extents,
                 ),
             };
 

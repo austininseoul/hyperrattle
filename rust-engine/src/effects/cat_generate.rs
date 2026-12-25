@@ -1059,7 +1059,8 @@ pub fn apply(
                     let ty = y >> 4;
                     let ty_prev = y.saturating_sub(1) >> 4;
                     for x in 0..iw {
-                        if row[x * 4 + 3] != 0.0 {
+                        let a = row[x * 4 + 3];
+                        if a > 1e-6 && (row[x * 4] > 1e-6 || row[x * 4 + 1] > 1e-6 || row[x * 4 + 2] > 1e-6) {
                             let tx = x >> 4;
                             let tx_prev = x.saturating_sub(1) >> 4;
                             occ[ty * tw + tx] = 1;
