@@ -252,8 +252,9 @@ fn split_include_paths(spec: &str) -> Vec<&str> {
         while i < bytes.len() {
             if bytes[i] == b':' {
                 let seg = semi_part[start..i].trim().trim_matches('"').trim_matches('\'');
-                let is_drive_letter = seg.len() == 1
-                    && seg.as_bytes()[0].is_ascii_alphabetic()
+                let stripped = seg.strip_prefix("\\\\?\\").unwrap_or(seg);
+                let is_drive_letter = stripped.len() == 1
+                    && stripped.as_bytes()[0].is_ascii_alphabetic()
                     && i + 1 < bytes.len()
                     && (bytes[i + 1] == b'\\' || bytes[i + 1] == b'/');
                 if !is_drive_letter {
@@ -2548,6 +2549,10 @@ mod includepath_tests {
         assert_eq!(
             split_include_paths("C:/work/lib:D:/shared/inc"),
             vec!["C:/work/lib", "D:/shared/inc"]
+        );
+        assert_eq!(
+            split_include_paths(r"\\?\C:\work\lib;D:\shared"),
+            vec![r"\\?\C:\work\lib", r"D:\shared"]
         );
     }
 }

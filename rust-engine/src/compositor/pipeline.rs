@@ -2778,7 +2778,7 @@ fn render_layer_local_source(
                         (render_text_layer(&scaled_doc, w, h, time, origin), origin)
                     }
                 } else {
-                    let max_dim = comp.width.max(comp.height).saturating_mul(4).clamp(1024, 8192);
+                    let max_dim = comp.width.max(comp.height).saturating_mul(8).clamp(2048, 16_384);
                     render_text_layer_auto_bounded(active_doc, time, eval_scale, max_dim)
                 }
             } else {
@@ -3067,7 +3067,8 @@ fn resolve_footage_image_at(project: &Project, layer: &Layer, comp_time: f64) ->
         return ImageF32::new(0, 0);
     }
     let path = footage.active_path();
-    if path.exists()
+    if !path.to_str().is_some_and(|s| s.starts_with("mem://"))
+        && path.exists()
         && let Ok(dyn_img) = image::open(path)
     {
         let rgba = dyn_img.to_rgba8();

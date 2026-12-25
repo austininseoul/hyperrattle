@@ -72,8 +72,7 @@ pub fn parse_document_with_cache_and_io(
     expand_sub_compositions(&mut dom, root, base_dir, io, &mut diagnostics)?;
 
     let frame_tokens = base_dir
-        .filter(|d| !io.is_confined() || io.check_read(d.join("frame.md")).is_ok() || io.check_read(d.join("DESIGN.md")).is_ok())
-        .map(frame_md::load_tokens)
+        .map(|d| frame_md::load_tokens_with_io(d, io))
         .unwrap_or_default();
     let (vars, var_diags) = variables::collect_variables(&dom, root);
     diagnostics.extend(var_diags);
@@ -603,9 +602,10 @@ impl Styler {
         let sheets = collect_stylesheets(&dom, self.viewport);
         for sheet in &sheets {
             if !sheet.font_faces.is_empty() {
-                crate::media::resvg_render::register_stylesheet_font_faces(
+                crate::media::resvg_render::register_stylesheet_font_faces_with_io(
                     &sheet.font_faces,
                     self.base_dir.as_deref(),
+                    &self.io,
                 );
             }
         }

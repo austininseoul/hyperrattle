@@ -40,3 +40,29 @@ fn confined_parse_blocks_external_subcomp_and_file_uri() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[cfg(unix)]
+#[test]
+fn confined_parse_blocks_symlinked_frame_md_when_design_md_exists() {
+    let tmp = std::env::temp_dir().join(format!("hr_framemd_sym_{}", std::process::id()));
+    let root_dir = tmp.join("root");
+    let outside_dir = tmp.join("outside");
+    std::fs::create_dir_all(&root_dir).unwrap();
+    std::fs::create_dir_all(&outside_dir).unwrap();
+
+    let secret = outside_dir.join("secret.md");
+    std::fs::write(&secret, "---\ncolors:\n  leaked: \"#123456\"\n---\n").unwrap();
+    std::fs::write(root_dir.join("DESIGN.md"), "---\ncolors:\n  safe: \"#abcdef\"\n---\n").unwrap();
+    let _ = std::fs::remove_file(root_dir.join("frame.md"));
+    std::os::unix::fs::symlink(&secret, root_dir.join("frame.md")).unwrap();
+
+    let io = IoPolicy::confined(&root_dir, &root_dir).unwrap();
+    let html = r#"<div id="root" data-composition-id="main" data-width="64" data-height="64" data-fps="30" data-duration="1"></div>"#;
+    let doc = parse_html_with_io(html, Some(&root_dir), &io).expect("parse should succeed without reading symlink");
+    assert!(
+        !doc.frame_tokens.values().any(|v| v.contains("123456")),
+        "symlinked frame.md outside read_root must NOT leak tokens: {:?}",
+        doc.frame_tokens
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}

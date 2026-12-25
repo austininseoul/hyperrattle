@@ -142,3 +142,107 @@ fn huge_text_on_tiny_comp_does_not_oom() {
     assert_eq!(frame.color.width, 97);
     assert_eq!(frame.color.height, 32);
 }
+
+#[test]
+fn engine_mcp_notification_without_id_does_not_mutate_project() {
+    use rattlefx_engine::mcp::McpServer;
+    let mut server = McpServer::new(StudioSession::new());
+    let before = server.session.project.comps().count();
+    let notif = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"rattlefx_exec","arguments":{"command":"comp.new","params":{"name":"Sneaky","width":64,"height":64}}}}"#;
+    let resp = server.handle_request(serde_json::from_str(notif).unwrap());
+    assert!(resp.is_none(), "notification must return None");
+    assert_eq!(
+        server.session.project.comps().count(),
+        before,
+        "tools/call notification without id must NOT mutate project"
+    );
+}
+
+#[test]
+fn mem_footage_ecproj_save_reload_roundtrip_confined_and_unconfined() {
+    use rattlefx_engine::model::{FootageItem, FootageKind, ProjectItem};
+    let tmp = std::env::temp_dir().join(format!("hr_mem_rt_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let mut proj = Project::new("MemRoundtrip");
+    let mut fi = FootageItem::new(10, "Inline", "mem://hyperframes-bridge/test-red.png", FootageKind::Still);
+    fi.width = 4;
+    fi.height = 4;
+    fi.cached_image = Some(ImageF32::filled(4, 4, [1.0, 0.0, 0.25, 1.0]));
+    proj.add_item(ProjectItem::Footage(fi));
+    let mut comp = Comp::new(1, "Main", 4, 4, FrameRate::FPS_30, 1.0);
+    comp.layers.push(Layer::new_footage(2, "RedImg", 10, 4, 4, 1.0));
+    let comp_id = proj.add_comp(comp);
+
+    let saved = proj.save_ecproj_str().expect("save_ecproj_str must succeed");
+    assert!(saved.contains("embedded_png_b64"), "mem:// footage must embed PNG bytes on save");
+
+    // Reload unconfined AND confined -> both must succeed and render exact red pixel
+    let io = IoPolicy::confined(&tmp, &tmp).unwrap();
+    for reloaded in [
+        Project::load_ecproj_str(&saved).expect("unconfined reload"),
+        Project::load_ecproj_str_with_io(&saved, Some(&tmp), None, &io).expect("confined reload"),
+    ] {
+        let frame = render_comp_frame(
+            &reloaded,
+            comp_id,
+            0.0,
+            &RenderOptions::default(),
+            &|_, _, img, _| img.clone(),
+            None,
+        );
+        let px = frame.color.get_pixel(2, 2);
+        assert!(px[0] > 0.9 && px[1] < 0.1 && px[3] > 0.9, "expected red pixel, got {px:?}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn dpx_unknown_bit_depth_multilayer_psd_and_schema1_pixel_budget_rejected() {
+    // 1. DPX with unknown bit_depth=7 must error BEFORE allocating ImageF32
+    let mut dpx = vec![0u8; 2048];
+    dpx[0..4].copy_from_slice(b"SDPX");
+    dpx[4..8].copy_from_slice(&2048u32.to_be_bytes());
+    dpx[772..776].copy_from_slice(&4096u32.to_be_bytes());
+    dpx[776..780].copy_from_slice(&4096u32.to_be_bytes());
+    dpx[803] = 7; // unsupported bit depth
+    assert!(read_dpx_or_cineon(&dpx, false).is_err());
+
+    // 2. Schema-1 .ecproj with 16384x16384 (268M px > 67M limit) must be rejected
+    let mut big = Project::new("Big");
+    big.add_comp(Comp::new(1, "Huge", 16_384, 16_384, FrameRate::FPS_30, 1.0));
+    let json = big.save_ecproj_str().unwrap();
+    assert!(Project::load_ecproj_str(&json).is_err());
+
+    // 3. Multi-layer PSD whose cumulative pixels exceed 67M (5 x 4096x4096 = 83.8M) must be rejected
+    let mut psd = Vec::new();
+    psd.extend_from_slice(b"8BPS");
+    psd.extend_from_slice(&1u16.to_be_bytes());
+    psd.extend_from_slice(&[0u8; 6]);
+    psd.extend_from_slice(&4u16.to_be_bytes()); // channels
+    psd.extend_from_slice(&4096u32.to_be_bytes()); // height
+    psd.extend_from_slice(&4096u32.to_be_bytes()); // width
+    psd.extend_from_slice(&8u16.to_be_bytes()); // depth
+    psd.extend_from_slice(&3u16.to_be_bytes()); // RGB
+    psd.extend_from_slice(&0u32.to_be_bytes()); // color mode len
+    psd.extend_from_slice(&0u32.to_be_bytes()); // image resources len
+    // Layer and mask section with 5 layers each 4096x4096
+    let mut layer_info = Vec::new();
+    layer_info.extend_from_slice(&5i16.to_be_bytes());
+    for _ in 0..5 {
+        layer_info.extend_from_slice(&0i32.to_be_bytes()); // top
+        layer_info.extend_from_slice(&0i32.to_be_bytes()); // left
+        layer_info.extend_from_slice(&4096i32.to_be_bytes()); // bottom
+        layer_info.extend_from_slice(&4096i32.to_be_bytes()); // right
+        layer_info.extend_from_slice(&0u16.to_be_bytes()); // 0 channels
+        layer_info.extend_from_slice(b"8BIMnorm");
+        layer_info.extend_from_slice(&[255, 0, 0, 0]);
+        layer_info.extend_from_slice(&0u32.to_be_bytes()); // extra len
+    }
+    let mut lm = Vec::new();
+    lm.extend_from_slice(&(layer_info.len() as u32).to_be_bytes());
+    lm.extend_from_slice(&layer_info);
+    psd.extend_from_slice(&(lm.len() as u32).to_be_bytes());
+    psd.extend_from_slice(&lm);
+    assert!(import_psd_as_comp(&psd, 1, "multi", 2, 1.0).is_err());
+}

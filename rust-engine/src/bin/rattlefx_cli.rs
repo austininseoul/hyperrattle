@@ -55,6 +55,8 @@ macro_rules! outln {
             if e.kind() == std::io::ErrorKind::BrokenPipe {
                 std::process::exit(0);
             }
+            let _ = writeln!(std::io::stderr(), "error: failed to write stdout: {e}");
+            std::process::exit(1);
         }
     }};
 }
@@ -244,8 +246,11 @@ fn cmd_new(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String>
     let height: u32 = flag_val(args, &["--height"]).map(|s| s.parse().map_err(|_| "Invalid --height")).transpose()?.unwrap_or(1080);
     let fps: f64 = flag_val(args, &["--fps"]).map(|s| s.parse().map_err(|_| "Invalid --fps")).transpose()?.unwrap_or(30.0);
     let duration: f64 = flag_val(args, &["--duration"]).map(|s| s.parse().map_err(|_| "Invalid --duration")).transpose()?.unwrap_or(10.0);
-    if !(1..=16_384).contains(&width) || !(1..=16_384).contains(&height) {
-        return Err(format!("Invalid dimensions {width}x{height} (expected 1..=16384)"));
+    if !(1..=16_384).contains(&width)
+        || !(1..=16_384).contains(&height)
+        || (width as u64).saturating_mul(height as u64) > 67_108_864
+    {
+        return Err(format!("Invalid dimensions {width}x{height} (expected 1..=16384 and <=67M pixels)"));
     }
     if !fps.is_finite() || !(1.0..=240.0).contains(&fps) {
         return Err(format!("Invalid --fps {fps} (expected finite 1..=240)"));

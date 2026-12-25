@@ -228,6 +228,19 @@ fn resolve_contained_font_path(url: &str, canon_base: &Path) -> Option<std::path
 /// absolute paths, URI schemes such as `file://`, and `..`/symlink escapes. Only `data:` URIs
 /// are accepted when `base_dir` is `None`.
 pub fn register_stylesheet_font_faces(font_faces: &[(String, String)], base_dir: Option<&Path>) {
+    register_stylesheet_font_faces_with_io(
+        font_faces,
+        base_dir,
+        &rattlefx_engine::io_policy::IoPolicy::unrestricted(),
+    );
+}
+
+/// Like [`register_stylesheet_font_faces`] but also enforces `io` confinement before reading font files.
+pub fn register_stylesheet_font_faces_with_io(
+    font_faces: &[(String, String)],
+    base_dir: Option<&Path>,
+    io: &rattlefx_engine::io_policy::IoPolicy,
+) {
     let canon_base = base_dir.and_then(|d| std::fs::canonicalize(d).ok());
     for (family, url) in font_faces {
         let trimmed = url.trim().trim_matches(['"', '\'']);
@@ -251,6 +264,9 @@ pub fn register_stylesheet_font_faces(font_faces: &[(String, String)], base_dir:
             continue;
         };
         if let Some(font_path) = resolve_contained_font_path(trimmed, base) {
+            if io.is_confined() && io.check_read(&font_path).is_err() {
+                continue;
+            }
             let _ = register_font_face_file(family, &font_path, None, None);
         }
     }

@@ -163,11 +163,14 @@ impl McpServer {
 
         let params = obj.get("params").cloned().unwrap_or(Value::Object(Map::new()));
 
-        // Notifications produce no response
+        // Notifications produce no response and must never execute request methods such as tools/call.
         if method == "notifications/initialized" || method.starts_with("notifications/") {
             if method == "notifications/initialized" {
                 self.initialized = true;
             }
+            return None;
+        }
+        if is_notification {
             return None;
         }
 
@@ -180,10 +183,6 @@ impl McpServer {
             "resources/read" => self.handle_resources_read(params),
             other => Err((ERR_METHOD_NOT_FOUND, format!("Unknown method '{other}'"))),
         };
-
-        if is_notification {
-            return None;
-        }
 
         Some(match result {
             Ok(val) => rpc_ok(id, val),

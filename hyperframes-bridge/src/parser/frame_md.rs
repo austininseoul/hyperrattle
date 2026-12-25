@@ -332,6 +332,13 @@ pub fn parse_frame_md(text: &str) -> BTreeMap<String, String> {
 
 /// Loads `frame.md`, else `DESIGN.md` (case-insensitive), from `base_dir`.
 pub fn load_tokens(base_dir: &Path) -> BTreeMap<String, String> {
+    load_tokens_with_io(base_dir, &rattlefx_engine::io_policy::IoPolicy::unrestricted())
+}
+
+pub fn load_tokens_with_io(
+    base_dir: &Path,
+    io: &rattlefx_engine::io_policy::IoPolicy,
+) -> BTreeMap<String, String> {
     let Ok(dir) = std::fs::read_dir(base_dir) else {
         return BTreeMap::new();
     };
@@ -345,6 +352,7 @@ pub fn load_tokens(base_dir: &Path) -> BTreeMap<String, String> {
                     && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE_BYTES)
             })
         })
+        .filter(|p| !io.is_confined() || io.check_read(p).is_ok())
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map(|text| parse_frame_md(&text))
         .unwrap_or_default()

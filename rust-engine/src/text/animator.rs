@@ -201,7 +201,7 @@ pub fn render_text_layer(
 /// `(image, anchor_pixel_coords)` where `anchor_pixel_coords` is where text local `(0, 0)` sits
 /// inside `image`.
 pub fn render_text_layer_auto(doc: &TextDocument, time: f64) -> (ImageF32, [f32; 2]) {
-    render_text_layer_auto_max_dim(doc, time, 8192)
+    render_text_layer_auto_max_dim(doc, time, 16_384)
 }
 
 fn render_text_layer_auto_max_dim(doc: &TextDocument, time: f64, max_dim: u32) -> (ImageF32, [f32; 2]) {
@@ -212,8 +212,8 @@ fn render_text_layer_auto_max_dim(doc: &TextDocument, time: f64, max_dim: u32) -
     let pad = 4.0_f64;
     let origin_x = (-rect.left + pad).floor();
     let origin_y = (-rect.top + pad).floor();
-    const MAX_TEXT_SURFACE_PIXELS: u64 = 9_000_000;
-    let dim_cap = max_dim.clamp(64, 8192) as f64;
+    const MAX_TEXT_SURFACE_PIXELS: u64 = 36_000_000;
+    let dim_cap = max_dim.clamp(64, 16_384) as f64;
     let mut width = (rect.width + pad * 2.0 + 2.0).ceil().clamp(1.0, dim_cap) as u32;
     let mut height = (rect.height + pad * 2.0 + 2.0).ceil().clamp(1.0, dim_cap) as u32;
     let pixels = (width as u64) * (height as u64);
@@ -232,7 +232,7 @@ fn render_text_layer_auto_max_dim(doc: &TextDocument, time: f64, max_dim: u32) -
 /// Renders `doc` at `time` into a reduced-resolution surface scaled by `scale` (for Half/Quarter
 /// preview evaluation), returning `(scaled_image, scaled_anchor)`.
 pub fn render_text_layer_auto_scaled(doc: &TextDocument, time: f64, scale: f32) -> (ImageF32, [f32; 2]) {
-    render_text_layer_auto_bounded(doc, time, scale, 8192)
+    render_text_layer_auto_bounded(doc, time, scale, 16_384)
 }
 
 /// Like [`render_text_layer_auto_scaled`] but caps the offscreen text surface to `max_dim` on each
