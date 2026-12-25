@@ -32,7 +32,7 @@ use crate::text::render_text_layer_auto_scaled;
 use super::blend38::{blend_pixel_f32, composite_image_blend};
 use super::masks::{apply_masks_to_image_scaled, apply_track_matte, crop_image_with_mask_roi, try_single_add_mask_roi};
 use super::shapes::{Mat2D, render_shape_layer_scaled, render_shape_layer_tight};
-use super::styles::apply_layer_styles_scaled;
+use super::styles::{apply_layer_styles_scaled, max_style_pad};
 
 /// Options controlling composition frame rendering.
 #[derive(Clone, Debug)]
@@ -80,10 +80,110 @@ pub type StaticMaskCache = HashMap<(u64, u64), (usize, usize, usize, usize, Vec<
 /// static mask ROI cache, and optional pre-composited static bottom-layer backdrop.
 pub struct BatchRenderPlan {
     pub sources: StaticSourceCache,
+    /// Pre-baked local layer images with static `layer_styles` already applied (padded tight ROI).
+    pub styled_sources: StaticSourceCache,
     pub masks: StaticMaskCache,
     pub base_image: Option<ImageF32>,
     /// Number of top layers (`0..dynamic_top_count`) in the root comp that still need per-frame rendering.
     pub dynamic_top_count: usize,
+}
+
+/// Returns `(referenced_layer_uids, needs_all_layers)` for effects in `comp` that actually read `ctx.aux_layers`.
+fn collect_needed_aux_layers(comp: &Comp) -> (HashSet<u64>, bool) {
+    let mut ids = HashSet::new();
+    let mut all = false;
+    for l in &comp.layers {
+        if !l.enabled || !l.effects_active {
+            continue;
+        }
+        for eff in &l.effects {
+            if !eff.enabled {
+                continue;
+            }
+            for p in &eff.params {
+                if let Some(uid) = p.value.as_layer_ref() {
+                    ids.insert(uid);
+                }
+                for kf in &p.keyframes {
+                    if let Some(uid) = kf.value.as_layer_ref() {
+                        ids.insert(uid);
+                    }
+                }
+                if p.expression_enabled && matches!(p.value, PropValue::LayerRef(_)) {
+                    all = true;
+                }
+            }
+        }
+    }
+    (ids, all)
+}
+
+/// Returns true when an effect produces identical output for any `ctx.time` given static parameters.
+fn is_effect_time_invariant(effect_id: &str) -> bool {
+    !(effect_id.starts_with("ec.sim.")
+        || effect_id.starts_with("ec.time.")
+        || effect_id.starts_with("ec.noise.")
+        || matches!(
+            effect_id,
+            "ec.generate.radiowaves"
+                | "ec.generate.lightning"
+                | "ec.generate.advancedlightning"
+                | "ec.generate.waveworld"
+                | "ec.distort.turbulentdisplace"
+                | "ec.distort.wavewarp"
+                | "ec.stylize.strobe"
+                | "ec.text.numbers"
+                | "ec.text.timecode"
+        ))
+}
+
+fn are_effects_static(layer: &Layer) -> bool {
+    if !layer.effects_active || layer.effects.is_empty() {
+        return true;
+    }
+    layer.effects.iter().all(|eff| {
+        if !eff.enabled {
+            return true;
+        }
+        if !is_effect_time_invariant(&eff.effect_id) {
+            return false;
+        }
+        eff.params.iter().all(|p| {
+            is_prop_static(p)
+                && !matches!(p.value, PropValue::LayerRef(Some(_)))
+        })
+    })
+}
+
+fn is_pure_translate_transform(t: &Transform) -> bool {
+    if !is_prop_static(&t.scale)
+        || !is_prop_static(&t.z_rotation)
+        || !is_prop_static(&t.x_rotation)
+        || !is_prop_static(&t.y_rotation)
+        || !is_prop_static(&t.orientation)
+    {
+        return false;
+    }
+    let sc = t.scale.value.as_vec3().unwrap_or([100.0, 100.0, 100.0]);
+    let zr = t.z_rotation.value.as_f64().unwrap_or(0.0);
+    (sc[0] - 100.0).abs() < 1e-4 && (sc[1] - 100.0).abs() < 1e-4 && zr.abs() < 1e-4
+}
+
+fn pad_image_for_styles(img: &ImageF32, origin: [f32; 2], pad: usize) -> (ImageF32, [f32; 2]) {
+    if pad == 0 || img.is_empty() {
+        return (img.clone(), origin);
+    }
+    let sw = img.width as usize;
+    let sh = img.height as usize;
+    let dw = sw + pad * 2;
+    let dh = sh + pad * 2;
+    let mut out = ImageF32::new(dw as u32, dh as u32);
+    for y in 0..sh {
+        let src_off = y * sw * 4;
+        let dst_off = ((y + pad) * dw + pad) * 4;
+        out.data[dst_off..dst_off + sw * 4].copy_from_slice(&img.data[src_off..src_off + sw * 4]);
+    }
+    (out, [origin[0] + pad as f32, origin[1] + pad as f32])
 }
 
 #[inline]
@@ -408,7 +508,7 @@ fn is_layer_source_static(project: &Project, layer: &Layer, min_t: f64, max_t: f
     if !are_masks_static(layer) {
         return false;
     }
-    if layer.effects_active && layer.effects.iter().any(|e| e.enabled) {
+    if !are_effects_static(layer) {
         return false;
     }
     match layer.kind {
@@ -468,7 +568,7 @@ pub fn build_batch_render_plan(
     compute_object_ids: bool,
 ) -> BatchRenderPlan {
     let Some(comp) = project.comp_by_id(comp_id) else {
-        return BatchRenderPlan { sources: HashMap::new(), masks: HashMap::new(), base_image: None, dynamic_top_count: 0 };
+        return BatchRenderPlan { sources: HashMap::new(), styled_sources: HashMap::new(), masks: HashMap::new(), base_image: None, dynamic_top_count: 0 };
     };
     let min_t = times.iter().copied().fold(f64::INFINITY, f64::min);
     let max_t = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -501,7 +601,14 @@ pub fn build_batch_render_plan(
             } else {
                 l.in_point.max(0.0)
             };
-            if is_layer_source_static(project, l, c_min, c_max, 0) {
+            let is_plain_solid = matches!(l.kind, LayerKind::Solid | LayerKind::Guide)
+                && l.masks.is_empty()
+                && !(l.effects_active && l.effects.iter().any(|e| e.enabled))
+                && l.puppet.as_ref().is_none_or(|pm| !pm.enabled || pm.pins.is_empty())
+                && l.layer_styles.is_empty();
+            if is_plain_solid {
+                // Uniform solids are rendered directly with zero source buffer allocation.
+            } else if is_layer_source_static(project, l, c_min, c_max, 0) {
                 cache_jobs.push((cid, idx, sample_t));
             } else {
                 if !l.masks.is_empty() && are_masks_static(l) {
@@ -577,14 +684,67 @@ pub fn build_batch_render_plan(
         })
         .collect();
 
+    // Pre-bake static layer styles for pure-translation 2D layers (e.g. CSS text-shadow / box-shadow cards)
+    // so animated translate/opacity frames skip per-frame Gaussian blur and full-canvas allocations.
+    let styled_jobs: Vec<(u64, usize, f64, usize)> = if (scale - 1.0).abs() <= 1e-4 {
+        let mut jobs = Vec::new();
+        for &cid in &seen_comps {
+            let Some(c) = project.comp_by_id(cid) else { continue };
+            for (idx, l) in c.layers.iter().enumerate() {
+                if !l.enabled
+                    || l.is_3d
+                    || l.parent_id.is_some()
+                    || l.layer_styles.is_empty()
+                    || !l.layer_styles.iter().any(|s| s.enabled())
+                    || !are_layer_styles_static(l)
+                    || !is_pure_translate_transform(&l.transform)
+                    || !sources.contains_key(&(cid, l.uid))
+                {
+                    continue;
+                }
+                let active_lo = min_t.max(l.in_point);
+                let active_hi = max_t.min(l.out_point);
+                let sample_t = if active_lo <= active_hi {
+                    0.5 * (active_lo + active_hi)
+                } else {
+                    l.in_point.max(0.0)
+                };
+                if let Some(pad) = max_style_pad(&l.layer_styles, sample_t, scale) {
+                    jobs.push((cid, idx, sample_t, pad));
+                }
+            }
+        }
+        jobs
+    } else {
+        Vec::new()
+    };
+
+    let styled_sources: StaticSourceCache = styled_jobs
+        .par_iter()
+        .filter_map(|&(cid, idx, sample_t, pad)| {
+            let c = project.comp_by_id(cid)?;
+            let layer = &c.layers[idx];
+            let (local_img, local_org, es) = sources.get(&(cid, layer.uid))?;
+            if (*es - 1.0).abs() > 1e-4 || local_img.is_empty() {
+                return None;
+            }
+            let (padded, pad_org) = pad_image_for_styles(local_img, *local_org, pad);
+            let styled = apply_layer_styles_scaled(&padded, &layer.layer_styles, c.global_light, sample_t, scale);
+            let (cropped, crop_org) = tight_crop_image(styled, pad_org);
+            Some(((cid, layer.uid), (cropped, crop_org, *es)))
+        })
+        .collect();
+
     let mut plan = BatchRenderPlan {
         sources,
+        styled_sources,
         masks,
         base_image: None,
         dynamic_top_count: comp.layers.len(),
     };
 
-    let need_aux_layers = comp.layers.iter().any(|l| l.enabled && l.effects_active && !l.effects.is_empty());
+    let (aux_needed_ids, aux_needed_all) = collect_needed_aux_layers(comp);
+    let need_aux_layers = aux_needed_all || !aux_needed_ids.is_empty();
     let mut implicit_matte_indices: HashSet<usize> = HashSet::new();
     for (idx, layer) in comp.layers.iter().enumerate() {
         if layer.track_matte != TrackMatteType::None && layer.track_matte_layer_id.is_none() && idx > 0 {
@@ -612,6 +772,36 @@ pub fn build_batch_render_plan(
             }
             if !is_layer_static_over_range(project, layer, min_t, max_t) {
                 break;
+            }
+            let is_plain_solid = matches!(layer.kind, LayerKind::Solid | LayerKind::Guide)
+                && layer.masks.is_empty()
+                && !(layer.effects_active && layer.effects.iter().any(|e| e.enabled))
+                && layer.puppet.as_ref().is_none_or(|pm| !pm.enabled || pm.pins.is_empty())
+                && layer.layer_styles.is_empty();
+            if is_plain_solid {
+                let opacity = (eval_prop_f64(project, comp, layer, &layer.transform.opacity, min_t, opts, expr_eval, 100.0)
+                    * 0.01)
+                    .clamp(0.0, 1.0) as f32;
+                if opacity > 1e-6 {
+                    let (sw, sh, col) = resolve_solid_source(project, comp, layer);
+                    let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, min_t, opts, expr_eval);
+                    let to_out = Mat2D::scale(scale, scale).mul(world_2d);
+                    composite_solid_direct(
+                        &mut base,
+                        None,
+                        layer.uid as u32,
+                        sw as f32,
+                        sh as f32,
+                        col,
+                        to_out,
+                        layer.blend_mode,
+                        opacity,
+                        layer.uid as u32,
+                        true,
+                    );
+                }
+                consumed += 1;
+                continue;
             }
             let Some((local_img, local_origin, eval_scale)) = plan.sources.get(&(comp_id, layer.uid)) else {
                 break;
@@ -848,7 +1038,7 @@ fn render_comp_recursive(
         }
     }
 
-    let need_aux_layers = comp.layers.iter().any(|l| l.enabled && l.effects_active && !l.effects.is_empty());
+    let (aux_needed_ids, aux_needed_all) = collect_needed_aux_layers(comp);
     let mut aux_layers: HashMap<u64, ImageF32> = HashMap::new();
     let lights = collect_scene_lights(comp, time);
     let mut pending_3d_cards: Vec<LayerCard3D> = Vec::new();
@@ -914,6 +1104,7 @@ fn render_comp_recursive(
                 visited,
                 &frame,
                 &aux_layers,
+                plan,
             ) {
                 pending_3d_cards.push(card);
             }
@@ -959,67 +1150,214 @@ fn render_comp_recursive(
         let frame_seed = (time * comp.frame_rate.as_f64()).round() as i64;
         let seed = (frame_seed as u32).wrapping_add(layer.uid as u32);
 
-        // Zero-allocation direct warp+composite fast path for standard 2D layers: avoids allocating
-        // a full-canvas comp-space ImageF32 (33 MB at 1080p / 132 MB at 4K) per layer per frame.
+        let layer_needed_as_aux = aux_needed_all || aux_needed_ids.contains(&layer.uid);
+
+        // Zero-allocation direct warp+composite fast path for standard and styled 2D layers:
+        // avoids allocating full-canvas 33-132 MB ImageF32 temporaries per layer per frame.
         if !use_mb
-            && layer.layer_styles.is_empty()
             && layer.track_matte == TrackMatteType::None
-            && !need_aux_layers
+            && !layer_needed_as_aux
         {
             if opacity <= 1e-6 {
                 continue;
             }
-            let cached = plan.and_then(|p| p.sources.get(&(comp_id, layer.uid)));
-            let owned_local;
-            let (local_img, local_origin, eval_scale) = if let Some((img, org, es)) = cached {
-                (img, *org, *es)
-            } else {
-                owned_local = render_layer_local_source(
-                    project,
-                    comp,
-                    layer,
-                    idx,
-                    scale,
-                    time,
-                    opts,
-                    effect_runner,
-                    expr_eval,
-                    depth,
-                    visited,
-                    &frame,
-                    &aux_layers,
-                    plan,
+            let has_enabled_styles = layer.layer_styles.iter().any(|s| s.enabled());
+            if !has_enabled_styles {
+                // Plain uniform solid fast path (zero source allocation).
+                let is_plain_solid = matches!(layer.kind, LayerKind::Solid | LayerKind::Guide)
+                    && layer.masks.is_empty()
+                    && !(layer.effects_active && layer.effects.iter().any(|e| e.enabled))
+                    && layer.puppet.as_ref().is_none_or(|pm| !pm.enabled || pm.pins.is_empty());
+                if is_plain_solid {
+                    let (sw, sh, col) = resolve_solid_source(project, comp, layer);
+                    let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+                    let to_out = Mat2D::scale(scale, scale).mul(world_2d);
+                    composite_solid_direct(
+                        &mut frame.color,
+                        frame.object_ids.as_mut(),
+                        layer.uid as u32,
+                        sw as f32,
+                        sh as f32,
+                        col,
+                        to_out,
+                        layer.blend_mode,
+                        opacity,
+                        seed,
+                        plan.is_none(),
+                    );
+                    continue;
+                }
+
+                let cached = plan.and_then(|p| p.sources.get(&(comp_id, layer.uid)));
+                let owned_local;
+                let (local_img, local_origin, eval_scale) = if let Some((img, org, es)) = cached {
+                    (img, *org, *es)
+                } else {
+                    owned_local = render_layer_local_source(
+                        project,
+                        comp,
+                        layer,
+                        idx,
+                        scale,
+                        time,
+                        opts,
+                        effect_runner,
+                        expr_eval,
+                        depth,
+                        visited,
+                        &frame,
+                        &aux_layers,
+                        plan,
+                    );
+                    (&owned_local.0, owned_local.1, owned_local.2)
+                };
+                if local_img.is_empty() {
+                    continue;
+                }
+                let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+                let to_out = if (eval_scale - 1.0).abs() <= 1e-4 {
+                    Mat2D::scale(scale, scale)
+                        .mul(world_2d)
+                        .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+                } else {
+                    let inv_eval = 1.0 / eval_scale;
+                    Mat2D::scale(scale, scale)
+                        .mul(world_2d)
+                        .mul(Mat2D::scale(inv_eval, inv_eval))
+                        .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+                };
+                composite_warped_direct(
+                    &mut frame.color,
+                    frame.object_ids.as_mut(),
+                    layer.uid as u32,
+                    local_img,
+                    to_out,
+                    layer.quality_best,
+                    layer.blend_mode,
+                    opacity,
+                    seed,
+                    plan.is_none(),
                 );
-                (&owned_local.0, owned_local.1, owned_local.2)
-            };
-            if local_img.is_empty() {
+                continue;
+            } else if let Some((styled_img, styled_origin, eval_scale)) =
+                plan.and_then(|p| p.styled_sources.get(&(comp_id, layer.uid)))
+            {
+                if !styled_img.is_empty() {
+                    let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+                    let to_out = if (*eval_scale - 1.0).abs() <= 1e-4 {
+                        Mat2D::scale(scale, scale)
+                            .mul(world_2d)
+                            .mul(Mat2D::translate(-styled_origin[0], -styled_origin[1]))
+                    } else {
+                        let inv_eval = 1.0 / *eval_scale;
+                        Mat2D::scale(scale, scale)
+                            .mul(world_2d)
+                            .mul(Mat2D::scale(inv_eval, inv_eval))
+                            .mul(Mat2D::translate(-styled_origin[0], -styled_origin[1]))
+                    };
+                    composite_warped_direct(
+                        &mut frame.color,
+                        frame.object_ids.as_mut(),
+                        layer.uid as u32,
+                        styled_img,
+                        to_out,
+                        layer.quality_best,
+                        layer.blend_mode,
+                        opacity,
+                        seed,
+                        plan.is_none(),
+                    );
+                }
+                continue;
+            } else if let Some(pad) = max_style_pad(&layer.layer_styles, time, scale) {
+                // Tight comp-space ROI warp + style + direct composite (zero full-canvas 33 MB allocations).
+                let cached = plan.and_then(|p| p.sources.get(&(comp_id, layer.uid)));
+                let owned_local;
+                let (local_img, local_origin, eval_scale) = if let Some((img, org, es)) = cached {
+                    (img, *org, *es)
+                } else {
+                    owned_local = render_layer_local_source(
+                        project,
+                        comp,
+                        layer,
+                        idx,
+                        scale,
+                        time,
+                        opts,
+                        effect_runner,
+                        expr_eval,
+                        depth,
+                        visited,
+                        &frame,
+                        &aux_layers,
+                        plan,
+                    );
+                    (&owned_local.0, owned_local.1, owned_local.2)
+                };
+                if local_img.is_empty() {
+                    continue;
+                }
+                let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+                let to_out = if (eval_scale - 1.0).abs() <= 1e-4 {
+                    Mat2D::scale(scale, scale)
+                        .mul(world_2d)
+                        .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+                } else {
+                    let inv_eval = 1.0 / eval_scale;
+                    Mat2D::scale(scale, scale)
+                        .mul(world_2d)
+                        .mul(Mat2D::scale(inv_eval, inv_eval))
+                        .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
+                };
+                let sw_f = local_img.width as f32;
+                let sh_f = local_img.height as f32;
+                let corners = [
+                    to_out.transform_point([0.0, 0.0]),
+                    to_out.transform_point([sw_f, 0.0]),
+                    to_out.transform_point([sw_f, sh_f]),
+                    to_out.transform_point([0.0, sh_f]),
+                ];
+                let min_x = corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min);
+                let max_x = corners.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max);
+                let min_y = corners.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min);
+                let max_y = corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max);
+                let rx0 = (min_x.floor() as i32 - pad as i32).clamp(0, out_w as i32) as usize;
+                let ry0 = (min_y.floor() as i32 - pad as i32).clamp(0, out_h as i32) as usize;
+                let rx1 = (max_x.ceil() as i32 + 1 + pad as i32).clamp(0, out_w as i32) as usize;
+                let ry1 = (max_y.ceil() as i32 + 1 + pad as i32).clamp(0, out_h as i32) as usize;
+                if rx0 < rx1 && ry0 < ry1 {
+                    let rw = (rx1 - rx0) as u32;
+                    let rh = (ry1 - ry0) as u32;
+                    let local_to_roi = Mat2D::translate(-(rx0 as f32), -(ry0 as f32)).mul(to_out);
+                    let mut roi_img = ImageF32::new(rw, rh);
+                    composite_warped_direct(
+                        &mut roi_img,
+                        None,
+                        0,
+                        local_img,
+                        local_to_roi,
+                        layer.quality_best,
+                        BlendMode::Normal,
+                        1.0,
+                        seed,
+                        false,
+                    );
+                    let styled_roi = apply_layer_styles_scaled(&roi_img, &layer.layer_styles, comp.global_light, time, scale);
+                    composite_warped_direct(
+                        &mut frame.color,
+                        frame.object_ids.as_mut(),
+                        layer.uid as u32,
+                        &styled_roi,
+                        Mat2D::translate(rx0 as f32, ry0 as f32),
+                        false,
+                        layer.blend_mode,
+                        opacity,
+                        seed,
+                        plan.is_none(),
+                    );
+                }
                 continue;
             }
-            let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
-            let to_out = if (eval_scale - 1.0).abs() <= 1e-4 {
-                Mat2D::scale(scale, scale)
-                    .mul(world_2d)
-                    .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
-            } else {
-                let inv_eval = 1.0 / eval_scale;
-                Mat2D::scale(scale, scale)
-                    .mul(world_2d)
-                    .mul(Mat2D::scale(inv_eval, inv_eval))
-                    .mul(Mat2D::translate(-local_origin[0], -local_origin[1]))
-            };
-            composite_warped_direct(
-                &mut frame.color,
-                frame.object_ids.as_mut(),
-                layer.uid as u32,
-                local_img,
-                to_out,
-                layer.quality_best,
-                layer.blend_mode,
-                opacity,
-                seed,
-                plan.is_none(),
-            );
-            continue;
         }
 
         let rendered_comp_space = if use_mb {
@@ -1110,7 +1448,7 @@ fn render_comp_recursive(
             });
         }
 
-        if need_aux_layers {
+        if layer_needed_as_aux {
             aux_layers.insert(layer.uid, layer_img);
         }
     }
@@ -1203,6 +1541,7 @@ fn collect_collapsed_3d_precomp(
             visited,
             &dummy_frame,
             &empty_aux,
+            None,
         ) {
             card.world_matrix = parent_mat.mul(&card.world_matrix);
             out_cards.push(card);
@@ -1225,27 +1564,43 @@ fn build_3d_card_for_layer(
     visited: &mut HashSet<u64>,
     frame: &RenderFrame,
     aux_layers: &HashMap<u64, ImageF32>,
+    plan: Option<&BatchRenderPlan>,
 ) -> Option<LayerCard3D> {
     // Check if this Footage layer is a 3D OBJ/STL mesh!
     let mesh3d = load_layer_mesh3d(project, layer);
 
     let req_scale = opts.resolution_scale.clamp(0.05, 4.0);
-    let (mut img, scaled_origin, eval_scale) = render_layer_local_source(
-        project,
-        comp,
-        layer,
-        layer_idx,
-        req_scale,
-        time,
-        opts,
-        effect_runner,
-        expr_eval,
-        depth,
-        visited,
-        frame,
-        aux_layers,
-            None,
-    );
+    let is_plain_solid = matches!(layer.kind, LayerKind::Solid | LayerKind::Guide)
+        && layer.masks.is_empty()
+        && !(layer.effects_active && layer.effects.iter().any(|e| e.enabled))
+        && layer.puppet.as_ref().is_none_or(|pm| !pm.enabled || pm.pins.is_empty())
+        && layer.layer_styles.is_empty()
+        && mesh3d.is_none();
+
+    let (mut img, scaled_origin, eval_scale, logical_dims) = if is_plain_solid {
+        let (sw, sh, col) = resolve_solid_source(project, comp, layer);
+        (ImageF32::filled(1, 1, col), [0.0, 0.0], 1.0_f32, Some((sw.max(1) as f32, sh.max(1) as f32)))
+    } else if let Some((cached_img, cached_org, es)) = plan.and_then(|p| p.sources.get(&(comp.id, layer.uid))) {
+        (cached_img.clone(), *cached_org, *es, None)
+    } else {
+        let (im, org, es) = render_layer_local_source(
+            project,
+            comp,
+            layer,
+            layer_idx,
+            req_scale,
+            time,
+            opts,
+            effect_runner,
+            expr_eval,
+            depth,
+            visited,
+            frame,
+            aux_layers,
+            plan,
+        );
+        (im, org, es, None)
+    };
 
     if img.is_empty() && mesh3d.is_none() {
         return None;
@@ -1267,8 +1622,7 @@ fn build_3d_card_for_layer(
         .clamp(0.0, 1.0) as f32;
     let material = resolve_material(&layer.material, time);
 
-    let w = (img.width.max(1) as f32) * inv_s;
-    let h = (img.height.max(1) as f32) * inv_s;
+    let (w, h) = logical_dims.unwrap_or(((img.width.max(1) as f32) * inv_s, (img.height.max(1) as f32) * inv_s));
 
     Some(LayerCard3D {
         layer_uid: layer.uid,
@@ -1844,6 +2198,137 @@ fn blend_normal_dst(row: &mut [f32], i: usize, sr: f32, sg: f32, sb: f32, sa: f3
         row[i + 1] = (sg * sa + row[i + 1] * da_w) * inv_oa;
         row[i + 2] = (sb * sa + row[i + 2] * da_w) * inv_oa;
         row[i + 3] = out_a;
+    }
+}
+
+/// Composites a uniform solid rectangle `(sw x sh)` of color `col` directly onto `dst` under affine
+/// transform `forward` without allocating a source `ImageF32`.
+#[allow(clippy::too_many_arguments)]
+fn composite_solid_direct(
+    dst: &mut ImageF32,
+    mut object_ids: Option<&mut Vec<u32>>,
+    layer_uid: u32,
+    sw: f32,
+    sh: f32,
+    col: [f32; 4],
+    forward: Mat2D,
+    mode: BlendMode,
+    opacity: f32,
+    seed: u32,
+    allow_inner_par: bool,
+) {
+    let out_w = dst.width;
+    let out_h = dst.height;
+    let sa = (col[3] * opacity).clamp(0.0, 1.0);
+    if sw <= 0.0 || sh <= 0.0 || out_w == 0 || out_h == 0 || sa <= 1e-7 {
+        return;
+    }
+    let det = forward.a * forward.d - forward.b * forward.c;
+    if det.abs() < 1e-8 {
+        return;
+    }
+    let corners = [
+        forward.transform_point([0.0, 0.0]),
+        forward.transform_point([sw, 0.0]),
+        forward.transform_point([sw, sh]),
+        forward.transform_point([0.0, sh]),
+    ];
+    let min_x = corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min);
+    let max_x = corners.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max);
+    let min_y = corners.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min);
+    let max_y = corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max);
+    let x0 = (min_x.floor() as i32).clamp(0, out_w as i32) as usize;
+    let y0 = (min_y.floor() as i32).clamp(0, out_h as i32) as usize;
+    let x1 = (max_x.ceil() as i32).clamp(0, out_w as i32) as usize;
+    let y1 = (max_y.ceil() as i32).clamp(0, out_h as i32) as usize;
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let ow = out_w as usize;
+    let span_w = x1 - x0;
+    let span_h = y1 - y0;
+
+    let is_axis_aligned = forward.b.abs() < 1e-5 && forward.c.abs() < 1e-5 && forward.a > 0.0 && forward.d > 0.0;
+    let inv_det = 1.0 / det;
+    let ia = forward.d * inv_det;
+    let ib = -forward.b * inv_det;
+    let ic = -forward.c * inv_det;
+    let id = forward.a * inv_det;
+    let itx = -(ia * forward.tx + ic * forward.ty);
+    let ity = -(ib * forward.tx + id * forward.ty);
+
+    let dst_slice = &mut dst.data[y0 * ow * 4..y1 * ow * 4];
+    let fill_row = |ry: usize, dst_row: &mut [f32]| {
+        let y = y0 + ry;
+        if is_axis_aligned {
+            if mode == BlendMode::Normal {
+                if sa >= 1.0 - 1e-6 {
+                    let px = [col[0], col[1], col[2], sa];
+                    for chunk in dst_row[x0 * 4..x1 * 4].chunks_exact_mut(4) {
+                        chunk.copy_from_slice(&px);
+                    }
+                } else {
+                    for x in x0..x1 {
+                        blend_normal_dst(dst_row, x * 4, col[0], col[1], col[2], sa);
+                    }
+                }
+            } else {
+                let y_hash = (y as u32).wrapping_mul(0x9E37_79B1) ^ seed;
+                for x in x0..x1 {
+                    let di = x * 4;
+                    let d = [dst_row[di], dst_row[di + 1], dst_row[di + 2], dst_row[di + 3]];
+                    let out = blend_pixel_f32(d, col, mode, opacity, y_hash ^ (x as u32).wrapping_mul(0x1656_67B1));
+                    dst_row[di..di + 4].copy_from_slice(&out);
+                }
+            }
+            return;
+        }
+        let oy = y as f32 + 0.5;
+        let y_hash = (y as u32).wrapping_mul(0x9E37_79B1) ^ seed;
+        for x in x0..x1 {
+            let ox = x as f32 + 0.5;
+            let sx = ia * ox + ic * oy + itx;
+            let sy = ib * ox + id * oy + ity;
+            if sx < 0.0 || sy < 0.0 || sx >= sw || sy >= sh {
+                continue;
+            }
+            let di = x * 4;
+            if mode == BlendMode::Normal {
+                blend_normal_dst(dst_row, di, col[0], col[1], col[2], sa);
+            } else {
+                let d = [dst_row[di], dst_row[di + 1], dst_row[di + 2], dst_row[di + 3]];
+                let out = blend_pixel_f32(d, col, mode, opacity, y_hash ^ (x as u32).wrapping_mul(0x1656_67B1));
+                dst_row[di..di + 4].copy_from_slice(&out);
+            }
+        }
+    };
+    if allow_inner_par && span_w * span_h >= 262_144 {
+        dst_slice.par_chunks_mut(ow * 4).enumerate().for_each(|(ry, r)| fill_row(ry, r));
+    } else {
+        for (ry, r) in dst_slice.chunks_exact_mut(ow * 4).enumerate() {
+            fill_row(ry, r);
+        }
+    }
+    if let Some(ids) = object_ids.as_deref_mut()
+        && sa > 0.25
+    {
+        for ry in 0..span_h {
+            let y = y0 + ry;
+            let id_off = y * ow;
+            if is_axis_aligned {
+                ids[id_off + x0..id_off + x1].fill(layer_uid);
+            } else {
+                let oy = y as f32 + 0.5;
+                for x in x0..x1 {
+                    let ox = x as f32 + 0.5;
+                    let sx = ia * ox + ic * oy + itx;
+                    let sy = ib * ox + id * oy + ity;
+                    if sx >= 0.0 && sy >= 0.0 && sx < sw && sy < sh {
+                        ids[id_off + x] = layer_uid;
+                    }
+                }
+            }
+        }
     }
 }
 
