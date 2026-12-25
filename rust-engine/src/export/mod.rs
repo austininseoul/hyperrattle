@@ -16,7 +16,7 @@ pub use exr::{
     DecodedExr, EXR_MAGIC, ExrChannelDesc, ExrChromaticities, ExrCompression, ExrHeader, ExrPixelType, ExrWriteOptions,
     f16_to_f32, f32_to_f16, read_exr_frame, read_exr_image, write_exr_frame, write_exr_image,
 };
-pub use gif::{GifOptions, decode_gif, encode_gif};
+pub use gif::{GifOptions, GifPalette, decode_gif, encode_gif, encode_gif_indexed};
 pub use image_io::{
     DecodedDpx, PsdImportResult, cineon_log_to_linear, decode_image_bytes, decode_image_with_ext, encode_bmp,
     encode_jpeg, encode_png, encode_radiance_hdr, encode_still_for_format, encode_tga, encode_tiff,
@@ -26,5 +26,5 @@ pub use lut::ColorLut;
 pub use craft_codecs::{EncodePreset, VideoEncodeConfig};
 pub use video::{
     WebmVideoCodec, encode_mov_prores, encode_mov_uncompressed, encode_mp4_av1, encode_mp4_h264, mux_mp4_h264_samples, encode_mp4_hevc,
-    encode_video, encode_webm,
+    encode_video, encode_webm, mux_webm_packets,
 };

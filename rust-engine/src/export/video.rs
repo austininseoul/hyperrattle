@@ -1502,6 +1502,111 @@ fn build_opus_head(channels: u16, sample_rate: u32) -> Vec<u8> {
 }
 
 /// Encodes frames (+ optional Opus audio) into a valid WebM/Matroska (EBML `1A 45 DF A3`) container.
+/// Muxes already-encoded WebM video packets (`(bytes, is_keyframe)`) + optional audio into a WebM container.
+pub fn mux_webm_packets(
+    w: u32,
+    h: u32,
+    fps: f64,
+    codec: WebmVideoCodec,
+    packets: &[(Vec<u8>, bool)],
+    audio: Option<&AudioClip>,
+) -> Result<Vec<u8>, String> {
+    if packets.is_empty() {
+        return Err("Cannot mux WebM with zero video packets".to_string());
+    }
+    let frame_ms = (1000.0 / fps).round().max(1.0) as u64;
+    let duration_ms = (packets.len() as f64) * (1000.0 / fps);
+
+    let mut ebml_hdr_body = Vec::new();
+    ebml_hdr_body.extend_from_slice(&ebml_uint(&[0x42, 0x86], 1));
+    ebml_hdr_body.extend_from_slice(&ebml_uint(&[0x42, 0xf7], 1));
+    ebml_hdr_body.extend_from_slice(&ebml_uint(&[0x42, 0xf2], 4));
+    ebml_hdr_body.extend_from_slice(&ebml_uint(&[0x42, 0xf3], 8));
+    ebml_hdr_body.extend_from_slice(&ebml_str(&[0x42, 0x82], "webm"));
+    ebml_hdr_body.extend_from_slice(&ebml_uint(&[0x42, 0x87], 4));
+    ebml_hdr_body.extend_from_slice(&ebml_uint(&[0x42, 0x85], 2));
+    let ebml_hdr = ebml_elem(&[0x1a, 0x45, 0xdf, 0xa3], &ebml_hdr_body);
+
+    let mut info_body = Vec::new();
+    info_body.extend_from_slice(&ebml_uint(&[0x2a, 0xd7, 0xb1], 1_000_000));
+    info_body.extend_from_slice(&ebml_str(&[0x4d, 0x80], "RattleFX"));
+    info_body.extend_from_slice(&ebml_str(&[0x57, 0x41], "RattleFX Pure-Rust WebM"));
+    info_body.extend_from_slice(&ebml_f64(&[0x44, 0x89], duration_ms));
+    let info = ebml_elem(&[0x15, 0x49, 0xa9, 0x66], &info_body);
+
+    let mut tracks_body = Vec::new();
+    let mut v_video = Vec::new();
+    v_video.extend_from_slice(&ebml_uint(&[0xb0], w as u64));
+    v_video.extend_from_slice(&ebml_uint(&[0xba], h as u64));
+    let mut v_entry = Vec::new();
+    v_entry.extend_from_slice(&ebml_uint(&[0xd7], 1));
+    v_entry.extend_from_slice(&ebml_uint(&[0x73, 0xc5], 1));
+    v_entry.extend_from_slice(&ebml_uint(&[0x83], 1));
+    let codec_id = match codec {
+        WebmVideoCodec::Vp9 => "V_VP9",
+        WebmVideoCodec::Av1 => "V_AV1",
+    };
+    v_entry.extend_from_slice(&ebml_str(&[0x86], codec_id));
+    v_entry.extend_from_slice(&ebml_elem(&[0xe0], &v_video));
+    tracks_body.extend_from_slice(&ebml_elem(&[0xae], &v_entry));
+
+    let has_audio = audio.is_some_and(|a| !a.samples.is_empty() && a.sample_rate > 0 && a.channels > 0);
+    if let Some(clip) = audio
+        && has_audio
+    {
+        let mut a_audio = Vec::new();
+        a_audio.extend_from_slice(&ebml_f64(&[0xb5], 48_000.0));
+        a_audio.extend_from_slice(&ebml_uint(&[0x9f], (clip.channels as u64).clamp(1, 2)));
+        let mut a_entry = Vec::new();
+        a_entry.extend_from_slice(&ebml_uint(&[0xd7], 2));
+        a_entry.extend_from_slice(&ebml_uint(&[0x73, 0xc5], 2));
+        a_entry.extend_from_slice(&ebml_uint(&[0x83], 2));
+        a_entry.extend_from_slice(&ebml_str(&[0x86], "A_OPUS"));
+        a_entry.extend_from_slice(&ebml_elem(&[0x63, 0xa2], &build_opus_head(clip.channels, clip.sample_rate)));
+        a_entry.extend_from_slice(&ebml_elem(&[0xe1], &a_audio));
+        tracks_body.extend_from_slice(&ebml_elem(&[0xae], &a_entry));
+    }
+    let tracks = ebml_elem(&[0x16, 0x54, 0xae, 0x6b], &tracks_body);
+
+    let mut cluster_body = Vec::new();
+    cluster_body.extend_from_slice(&ebml_uint(&[0xe7], 0));
+    for (idx, (payload, is_key)) in packets.iter().enumerate() {
+        let tc = (idx as u64 * frame_ms).min(i16::MAX as u64) as i16;
+        let mut block = Vec::with_capacity(4 + payload.len());
+        block.push(0x81);
+        block.extend_from_slice(&tc.to_be_bytes());
+        block.push(if *is_key { 0x80 } else { 0x00 });
+        block.extend_from_slice(payload);
+        cluster_body.extend_from_slice(&ebml_elem(&[0xa3], &block));
+    }
+    if let Some(clip) = audio
+        && has_audio
+    {
+        let num_packets = ((clip.duration_secs() * 50.0).ceil() as usize).max(1);
+        for p in 0..num_packets {
+            let tc = ((p * 20) as u64).min(i16::MAX as u64) as i16;
+            let mut block = Vec::with_capacity(7);
+            block.push(0x82);
+            block.extend_from_slice(&tc.to_be_bytes());
+            block.push(0x80);
+            block.extend_from_slice(&[0xf8, 0xff, 0xfe]);
+            cluster_body.extend_from_slice(&ebml_elem(&[0xa3], &block));
+        }
+    }
+    let cluster = ebml_elem(&[0x1f, 0x43, 0xb6, 0x75], &cluster_body);
+
+    let mut seg_body = Vec::with_capacity(info.len() + tracks.len() + cluster.len());
+    seg_body.extend_from_slice(&info);
+    seg_body.extend_from_slice(&tracks);
+    seg_body.extend_from_slice(&cluster);
+    let segment = ebml_elem(&[0x18, 0x53, 0x80, 0x67], &seg_body);
+
+    let mut out = Vec::with_capacity(ebml_hdr.len() + segment.len());
+    out.extend_from_slice(&ebml_hdr);
+    out.extend_from_slice(&segment);
+    Ok(out)
+}
+
 pub fn encode_webm(
     frames: &[ImageF32],
     audio: Option<&AudioClip>,

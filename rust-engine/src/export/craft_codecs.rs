@@ -487,18 +487,13 @@ mod inner {
         mux_mp4_with_optional_aac(entry, fps_num, fps_den, total_frames, media_start, &all_packets, audio)
     }
 
-    /// Encodes frames (+ optional PCM audio) to Apple ProRes 422 HQ / 4444 MOV via `craft_video::prores`.
-    pub fn encode_mov_prores_craft(
-        frames: &[ImageF32],
-        audio: Option<&AudioClip>,
-        fps: f64,
+    /// Encodes a single `ImageF32` frame to Apple ProRes 422 HQ / 4444 packet bytes (zero per-row heap allocs).
+    pub fn encode_prores_frame_craft(
+        img: &ImageF32,
+        w: u32,
+        h: u32,
         with_alpha: bool,
     ) -> Result<Vec<u8>, String> {
-        use rayon::prelude::*;
-        let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
-        let w = first.width.max(2);
-        let h = first.height.max(2);
-        let (fps_num, fps_den) = fps_rational(fps);
         let profile = if with_alpha {
             craft_video::prores::Profile::P4444
         } else {
@@ -509,58 +504,85 @@ mod inner {
         } else {
             craft_video::prores::ChromaFormat::Yuv422
         };
-
-        let encoded: Result<Vec<Vec<u8>>, String> = frames
-            .par_iter()
-            .map(|img| {
-                let mut cfg = craft_video::prores::EncoderConfig::new(profile, w, h);
-                cfg.encode_alpha = with_alpha;
-                cfg.color = craft_video::prores::ColorInfo { primaries: 1, transfer: 1, matrix: 1 };
-                let mut enc = craft_video::prores::Encoder::with_config(cfg);
-                let mut fr = craft_video::prores::Frame::new(w, h, chroma, 10, with_alpha)
-                    .map_err(|e| format!("ProRes frame alloc failed: {e}"))?;
-                let wu = w as usize;
-                let hu = h as usize;
-                let cw = if with_alpha { wu } else { wu.div_ceil(2) };
-                for row in 0..hu {
-                    let src = &img.data[row * wu * 4..(row + 1) * wu * 4];
-                    let yr = &mut fr.y[row * wu..(row + 1) * wu];
-                    let cbr = &mut fr.cb[row * cw..(row + 1) * cw];
-                    let crr = &mut fr.cr[row * cw..(row + 1) * cw];
-                    let mut us = vec![0.0_f32; wu];
-                    let mut vs = vec![0.0_f32; wu];
-                    for x in 0..wu {
-                        let r = src[x * 4].clamp(0.0, 1.0);
-                        let g = src[x * 4 + 1].clamp(0.0, 1.0);
-                        let b = src[x * 4 + 2].clamp(0.0, 1.0);
-                        let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                        yr[x] = (64.0 + 876.0 * l).round().clamp(4.0, 1019.0) as u16;
-                        us[x] = (b - l) / 1.8556;
-                        vs[x] = (r - l) / 1.5748;
-                    }
-                    for cx in 0..cw {
-                        let (u, v) = if with_alpha {
-                            (us[cx], vs[cx])
-                        } else {
-                            let a = cx * 2;
-                            let b2 = (cx * 2 + 1).min(wu - 1);
-                            ((us[a] + us[b2]) * 0.5, (vs[a] + vs[b2]) * 0.5)
-                        };
-                        cbr[cx] = (512.0 + 896.0 * u).round().clamp(4.0, 1019.0) as u16;
-                        crr[cx] = (512.0 + 896.0 * v).round().clamp(4.0, 1019.0) as u16;
-                    }
-                    if let Some(ref mut alpha) = fr.alpha {
-                        let ar = &mut alpha[row * wu..(row + 1) * wu];
-                        for x in 0..wu {
-                            ar[x] = (src[x * 4 + 3].clamp(0.0, 1.0) * 1023.0).round().clamp(0.0, 1023.0) as u16;
-                        }
+        let mut cfg = craft_video::prores::EncoderConfig::new(profile, w, h);
+        cfg.encode_alpha = with_alpha;
+        cfg.color = craft_video::prores::ColorInfo { primaries: 1, transfer: 1, matrix: 1 };
+        let mut enc = craft_video::prores::Encoder::with_config(cfg);
+        let mut fr = craft_video::prores::Frame::new(w, h, chroma, 10, with_alpha)
+            .map_err(|e| format!("ProRes frame alloc failed: {e}"))?;
+        let wu = w as usize;
+        let hu = h as usize;
+        let cw = if with_alpha { wu } else { wu.div_ceil(2) };
+        const INV_CB: f32 = 896.0 / 1.8556;
+        const INV_CR: f32 = 896.0 / 1.5748;
+        for row in 0..hu {
+            let src = &img.data[row * wu * 4..(row + 1) * wu * 4];
+            let yr = &mut fr.y[row * wu..(row + 1) * wu];
+            let cbr = &mut fr.cb[row * cw..(row + 1) * cw];
+            let crr = &mut fr.cr[row * cw..(row + 1) * cw];
+            if with_alpha {
+                for x in 0..wu {
+                    let o = x * 4;
+                    let r = src[o].clamp(0.0, 1.0);
+                    let g = src[o + 1].clamp(0.0, 1.0);
+                    let b = src[o + 2].clamp(0.0, 1.0);
+                    let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    yr[x] = (64.5 + 876.0 * l).clamp(4.0, 1019.0) as u16;
+                    cbr[x] = (512.5 + (b - l) * INV_CB).clamp(4.0, 1019.0) as u16;
+                    crr[x] = (512.5 + (r - l) * INV_CR).clamp(4.0, 1019.0) as u16;
+                }
+            } else {
+                for cx in 0..cw {
+                    let x0 = cx * 2;
+                    let x1 = (x0 + 1).min(wu - 1);
+                    let o0 = x0 * 4;
+                    let r0 = src[o0].clamp(0.0, 1.0);
+                    let g0 = src[o0 + 1].clamp(0.0, 1.0);
+                    let b0 = src[o0 + 2].clamp(0.0, 1.0);
+                    let l0 = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0;
+                    yr[x0] = (64.5 + 876.0 * l0).clamp(4.0, 1019.0) as u16;
+                    if x1 != x0 {
+                        let o1 = x1 * 4;
+                        let r1 = src[o1].clamp(0.0, 1.0);
+                        let g1 = src[o1 + 1].clamp(0.0, 1.0);
+                        let b1 = src[o1 + 2].clamp(0.0, 1.0);
+                        let l1 = 0.2126 * r1 + 0.7152 * g1 + 0.0722 * b1;
+                        yr[x1] = (64.5 + 876.0 * l1).clamp(4.0, 1019.0) as u16;
+                        let u_avg = ((b0 - l0) + (b1 - l1)) * (0.5 * INV_CB);
+                        let v_avg = ((r0 - l0) + (r1 - l1)) * (0.5 * INV_CR);
+                        cbr[cx] = (512.5 + u_avg).clamp(4.0, 1019.0) as u16;
+                        crr[cx] = (512.5 + v_avg).clamp(4.0, 1019.0) as u16;
+                    } else {
+                        cbr[cx] = (512.5 + (b0 - l0) * INV_CB).clamp(4.0, 1019.0) as u16;
+                        crr[cx] = (512.5 + (r0 - l0) * INV_CR).clamp(4.0, 1019.0) as u16;
                     }
                 }
-                enc.encode(&fr).map_err(|e| format!("ProRes encode failed: {e}"))
-            })
-            .collect();
-        let encoded = encoded?;
+            }
+            if let Some(ref mut alpha) = fr.alpha {
+                let ar = &mut alpha[row * wu..(row + 1) * wu];
+                for x in 0..wu {
+                    ar[x] = (src[x * 4 + 3].clamp(0.0, 1.0) * 1023.0 + 0.5).clamp(0.0, 1023.0) as u16;
+                }
+            }
+        }
+        enc.encode(&fr).map_err(|e| format!("ProRes encode failed: {e}"))
+    }
 
+    /// Muxes encoded ProRes frame packets (+ optional PCM audio) into a faststart QuickTime MOV.
+    pub fn mux_prores_packets_craft(
+        w: u32,
+        h: u32,
+        fps: f64,
+        with_alpha: bool,
+        encoded: &[Vec<u8>],
+        audio: Option<&AudioClip>,
+    ) -> Result<Vec<u8>, String> {
+        let (fps_num, fps_den) = fps_rational(fps);
+        let profile = if with_alpha {
+            craft_video::prores::Profile::P4444
+        } else {
+            craft_video::prores::Profile::Hq
+        };
         let mut opts = WriterOptions::new(Brand::Mov);
         opts.movie_timescale = fps_num.max(1000);
         let mut mux = Mp4Writer::new(Cursor::new(Vec::<u8>::new()), opts)
@@ -596,7 +618,7 @@ mod inner {
             None
         };
 
-        for data in &encoded {
+        for data in encoded {
             mux.write_sample(vt, WriteSample { data, duration: fps_den, composition_offset: 0, is_sync: true })
                 .map_err(|e| format!("MOV write frame failed: {e}"))?;
         }
@@ -608,6 +630,24 @@ mod inner {
         Ok(cur.into_inner())
     }
 
+    /// Encodes frames (+ optional PCM audio) to Apple ProRes 422 HQ / 4444 MOV via `craft_video::prores`.
+    pub fn encode_mov_prores_craft(
+        frames: &[ImageF32],
+        audio: Option<&AudioClip>,
+        fps: f64,
+        with_alpha: bool,
+    ) -> Result<Vec<u8>, String> {
+        use rayon::prelude::*;
+        let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
+        let w = first.width.max(2);
+        let h = first.height.max(2);
+        let encoded: Result<Vec<Vec<u8>>, String> = frames
+            .par_iter()
+            .map(|img| encode_prores_frame_craft(img, w, h, with_alpha))
+            .collect();
+        mux_prores_packets_craft(w, h, fps, with_alpha, &encoded?, audio)
+    }
+
     pub fn encode_mp4_h264_craft(
         frames: &[ImageF32],
         audio: Option<&AudioClip>,
@@ -616,15 +656,113 @@ mod inner {
     ) -> Result<Vec<u8>, String> {
         use rayon::prelude::*;
         let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
-        let mut stream = CraftH264Stream::new(first.width, first.height, fps, cfg)?;
+        let w = first.width;
+        let h = first.height;
         let yuv_frames: Vec<Yuv420Planes> = frames
             .par_iter()
-            .map(|f| f32_rgba_to_yuv420(&f.data, f.width as usize, f.height as usize))
+            .map(|f| f32_rgba_to_yuv420(&f.data, w as usize, h as usize))
             .collect();
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
+        if cfg.bframes == 0 && yuv_frames.len() >= 16 {
+            let gop_len = cfg
+                .keyint
+                .map(|k| (k as usize).max(12))
+                .unwrap_or_else(|| yuv_frames.len().div_ceil(cores).clamp(12, two_sec));
+            let slices: Vec<&[Yuv420Planes]> = yuv_frames.chunks(gop_len).collect();
+            let enc_threads = (cores / slices.len().max(1)).max(1);
+            let gops: Result<Vec<EncodedGop>, String> = slices
+                .par_iter()
+                .map(|s| encode_h264_gop(w, h, fps, cfg, enc_threads, s))
+                .collect();
+            return mux_h264_gops(w, h, fps, &gops?, audio);
+        }
+        let mut stream = CraftH264Stream::new(w, h, fps, cfg)?;
         for (idx, planes) in yuv_frames.iter().enumerate() {
             stream.encode_yuv420(planes, idx as u64)?;
         }
         stream.finish(audio)
+    }
+
+    /// Encoded packets and `hvcc` config for one independent HEVC GOP.
+    pub struct EncodedHevcGop {
+        pub hvcc: Vec<u8>,
+        pub packets: Vec<(Vec<u8>, bool)>,
+        pub frames: u64,
+    }
+
+    /// Encodes one independent GOP of YUV 4:2:0 frames into HEVC Main-profile access units.
+    pub fn encode_hevc_gop(
+        w: u32,
+        h: u32,
+        fps: f64,
+        cfg: &VideoEncodeConfig,
+        yuv_frames: &[Yuv420Planes],
+    ) -> Result<EncodedHevcGop, String> {
+        let w_even = (w & !1).max(2);
+        let h_even = (h & !1).max(2);
+        let (fps_num, fps_den) = fps_rational(fps);
+        let mut hcfg = craft_video::hevc::EncoderConfig::new(w_even, h_even, fps_num, fps_den);
+        hcfg.profile = craft_video::hevc::Profile::Main;
+        hcfg.colour_primaries = 1;
+        hcfg.transfer_characteristics = 1;
+        hcfg.matrix_coeffs = 1;
+        hcfg.keyint = cfg.keyint.unwrap_or(yuv_frames.len().max(1) as u32);
+        hcfg.rate = if let Some(kbps) = cfg.bitrate_kbps {
+            craft_video::hevc::RateControl::Bitrate { kbps: kbps.max(100) }
+        } else {
+            let qp = cfg.crf.unwrap_or(26.0).round().clamp(4.0, 51.0) as u8;
+            craft_video::hevc::RateControl::ConstantQp(qp)
+        };
+        let mut enc = craft_video::hevc::Encoder::new(hcfg).map_err(|e| format!("HEVC encoder init failed: {e}"))?;
+        let wu = w_even as usize;
+        let hu = h_even as usize;
+        let cw = wu.div_ceil(2);
+        let ch = hu.div_ceil(2);
+        let mut y_u16 = vec![0u16; wu * hu];
+        let mut u_u16 = vec![0u16; cw * ch];
+        let mut v_u16 = vec![0u16; cw * ch];
+        let mut packets = Vec::with_capacity(yuv_frames.len());
+        for p in yuv_frames {
+            for (dst, &src) in y_u16.iter_mut().zip(&p.y) {
+                *dst = u16::from(src);
+            }
+            for (dst, &src) in u_u16.iter_mut().zip(&p.u) {
+                *dst = u16::from(src);
+            }
+            for (dst, &src) in v_u16.iter_mut().zip(&p.v) {
+                *dst = u16::from(src);
+            }
+            let fr = craft_video::hevc::Frame { y: &y_u16, u: &u_u16, v: &v_u16, y_stride: wu, uv_stride: cw };
+            let pk = enc.encode(&fr).map_err(|e| format!("HEVC encode failed: {e}"))?;
+            packets.push((pk.data, pk.keyframe));
+        }
+        Ok(EncodedHevcGop { hvcc: enc.hvcc(), packets, frames: yuv_frames.len() as u64 })
+    }
+
+    /// Muxes ordered encoded HEVC GOPs + optional AAC audio into a faststart MP4.
+    pub fn mux_hevc_gops(
+        w: u32,
+        h: u32,
+        fps: f64,
+        gops: &[EncodedHevcGop],
+        audio: Option<&AudioClip>,
+    ) -> Result<Vec<u8>, String> {
+        let first = gops.first().ok_or_else(|| "No HEVC GOPs to mux".to_string())?;
+        let w_even = (w & !1).max(2);
+        let h_even = (h & !1).max(2);
+        let (fps_num, fps_den) = fps_rational(fps);
+        let hvcc = HevcConfig::parse(&first.hvcc).unwrap_or_default();
+        let entry = SampleEntry::hevc(hvcc, w_even as u16, h_even as u16);
+        let mut all_packets = Vec::with_capacity(gops.iter().map(|g| g.packets.len()).sum());
+        let mut total_frames = 0u64;
+        for g in gops {
+            total_frames += g.frames;
+            for (data, key) in &g.packets {
+                all_packets.push(EncPacket { data: data.clone(), key: *key, cto: 0 });
+            }
+        }
+        mux_mp4_with_optional_aac(entry, fps_num, fps_den, total_frames, None, &all_packets, audio)
     }
 
     pub fn encode_mp4_hevc_craft(
@@ -637,34 +775,104 @@ mod inner {
         let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
         let w = (first.width & !1).max(2);
         let h = (first.height & !1).max(2);
-        let (fps_num, fps_den) = fps_rational(fps);
-        let mut hcfg = craft_video::hevc::EncoderConfig::new(w, h, fps_num, fps_den);
-        hcfg.profile = craft_video::hevc::Profile::Main;
-        hcfg.colour_primaries = 1;
-        hcfg.transfer_characteristics = 1;
-        hcfg.matrix_coeffs = 1;
-        hcfg.keyint = cfg.keyint.unwrap_or_else(|| ((fps_num as f64 / fps_den as f64) * 2.0).round().max(1.0) as u32);
-        hcfg.rate = if let Some(kbps) = cfg.bitrate_kbps {
-            craft_video::hevc::RateControl::Bitrate { kbps: kbps.max(100) }
-        } else {
-            let qp = cfg.crf.unwrap_or(26.0).round().clamp(4.0, 51.0) as u8;
-            craft_video::hevc::RateControl::ConstantQp(qp)
-        };
-        let mut enc = craft_video::hevc::Encoder::new(hcfg).map_err(|e| format!("HEVC encoder init failed: {e}"))?;
-        let planes_all: Vec<(Vec<u16>, Vec<u16>, Vec<u16>)> = frames
+        let yuv_frames: Vec<Yuv420Planes> = frames
             .par_iter()
-            .map(|f| f32_rgba_to_yuv420_u16(&f.data, w as usize, h as usize))
+            .map(|f| f32_rgba_to_yuv420(&f.data, w as usize, h as usize))
             .collect();
-        let mut packets = Vec::with_capacity(frames.len());
-        let cw = (w as usize).div_ceil(2);
-        for (y, u, v) in &planes_all {
-            let fr = craft_video::hevc::Frame { y, u, v, y_stride: w as usize, uv_stride: cw };
-            let pk = enc.encode(&fr).map_err(|e| format!("HEVC encode failed: {e}"))?;
-            packets.push(EncPacket { data: pk.data, key: pk.keyframe, cto: 0 });
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
+        let gop_len = cfg
+            .keyint
+            .map(|k| (k as usize).max(8))
+            .unwrap_or_else(|| yuv_frames.len().div_ceil(cores).clamp(8, two_sec));
+        let slices: Vec<&[Yuv420Planes]> = yuv_frames.chunks(gop_len).collect();
+        let gops: Result<Vec<EncodedHevcGop>, String> = slices
+            .par_iter()
+            .map(|s| encode_hevc_gop(w, h, fps, cfg, s))
+            .collect();
+        mux_hevc_gops(w, h, fps, &gops?, audio)
+    }
+
+    /// Encoded packets and `av1c` config for one independent AV1 GOP.
+    pub struct EncodedAv1Gop {
+        pub av1c: Vec<u8>,
+        pub packets: Vec<(Vec<u8>, bool)>,
+        pub frames: u64,
+    }
+
+    /// Encodes one independent GOP of YUV 4:2:0 frames into AV1 OBUs.
+    pub fn encode_av1_gop(
+        w: u32,
+        h: u32,
+        fps: f64,
+        cfg: &VideoEncodeConfig,
+        yuv_frames: &[Yuv420Planes],
+    ) -> Result<EncodedAv1Gop, String> {
+        let w_even = (w & !1).max(2);
+        let h_even = (h & !1).max(2);
+        let (fps_num, fps_den) = fps_rational(fps);
+        let mut acfg = craft_video::av1::EncoderConfig::new(w_even, h_even, fps_num, fps_den);
+        acfg.bit_depth = 8;
+        acfg.color_primaries = 1;
+        acfg.transfer_characteristics = 1;
+        acfg.matrix_coefficients = 1;
+        acfg.keyint = cfg.keyint.unwrap_or(yuv_frames.len().max(1) as u32);
+        acfg.rate = if let Some(kbps) = cfg.bitrate_kbps {
+            craft_video::av1::RateControl::Bitrate { kbps: kbps.max(100) }
+        } else {
+            let crf = cfg.crf.unwrap_or(23.0).clamp(0.0, 51.0);
+            let q = ((crf / 51.0) * 255.0).round().clamp(16.0, 240.0) as u8;
+            craft_video::av1::RateControl::ConstantQ(q)
+        };
+        let mut enc = craft_video::av1::Encoder::new(acfg).map_err(|e| format!("AV1 encoder init failed: {e}"))?;
+        let wu = w_even as usize;
+        let hu = h_even as usize;
+        let cw = wu.div_ceil(2);
+        let ch = hu.div_ceil(2);
+        let mut y_u16 = vec![0u16; wu * hu];
+        let mut u_u16 = vec![0u16; cw * ch];
+        let mut v_u16 = vec![0u16; cw * ch];
+        let mut packets = Vec::with_capacity(yuv_frames.len());
+        for p in yuv_frames {
+            for (dst, &src) in y_u16.iter_mut().zip(&p.y) {
+                *dst = u16::from(src);
+            }
+            for (dst, &src) in u_u16.iter_mut().zip(&p.u) {
+                *dst = u16::from(src);
+            }
+            for (dst, &src) in v_u16.iter_mut().zip(&p.v) {
+                *dst = u16::from(src);
+            }
+            let fr = craft_video::av1::Frame { y: &y_u16, u: &u_u16, v: &v_u16, y_stride: wu, uv_stride: cw };
+            let pk = enc.encode(&fr).map_err(|e| format!("AV1 encode failed: {e}"))?;
+            packets.push((pk.data, pk.keyframe));
         }
-        let hvcc = HevcConfig::parse(&enc.hvcc()).unwrap_or_default();
-        let entry = SampleEntry::hevc(hvcc, w as u16, h as u16);
-        mux_mp4_with_optional_aac(entry, fps_num, fps_den, frames.len() as u64, None, &packets, audio)
+        Ok(EncodedAv1Gop { av1c: enc.av1c(), packets, frames: yuv_frames.len() as u64 })
+    }
+
+    /// Muxes ordered encoded AV1 GOPs + optional AAC audio into a faststart MP4.
+    pub fn mux_av1_gops(
+        w: u32,
+        h: u32,
+        fps: f64,
+        gops: &[EncodedAv1Gop],
+        audio: Option<&AudioClip>,
+    ) -> Result<Vec<u8>, String> {
+        let first = gops.first().ok_or_else(|| "No AV1 GOPs to mux".to_string())?;
+        let w_even = (w & !1).max(2);
+        let h_even = (h & !1).max(2);
+        let (fps_num, fps_den) = fps_rational(fps);
+        let av1c = Av1Config::parse(&first.av1c).unwrap_or_default();
+        let entry = SampleEntry::video(FourCc(*b"av01"), CodecConfig::Av1(av1c), w_even as u16, h_even as u16);
+        let mut all_packets = Vec::with_capacity(gops.iter().map(|g| g.packets.len()).sum());
+        let mut total_frames = 0u64;
+        for g in gops {
+            total_frames += g.frames;
+            for (data, key) in &g.packets {
+                all_packets.push(EncPacket { data: data.clone(), key: *key, cto: 0 });
+            }
+        }
+        mux_mp4_with_optional_aac(entry, fps_num, fps_den, total_frames, None, &all_packets, audio)
     }
 
     pub fn encode_mp4_av1_craft(
@@ -677,53 +885,39 @@ mod inner {
         let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
         let w = (first.width & !1).max(2);
         let h = (first.height & !1).max(2);
-        let (fps_num, fps_den) = fps_rational(fps);
-        let mut acfg = craft_video::av1::EncoderConfig::new(w, h, fps_num, fps_den);
-        acfg.bit_depth = 8;
-        acfg.color_primaries = 1;
-        acfg.transfer_characteristics = 1;
-        acfg.matrix_coefficients = 1;
-        acfg.keyint = cfg.keyint.unwrap_or_else(|| ((fps_num as f64 / fps_den as f64) * 2.0).round().max(1.0) as u32);
-        acfg.rate = if let Some(kbps) = cfg.bitrate_kbps {
-            craft_video::av1::RateControl::Bitrate { kbps: kbps.max(100) }
-        } else {
-            // Map CRF ~23 to AV1 qindex ~115 (0..255)
-            let crf = cfg.crf.unwrap_or(23.0).clamp(0.0, 51.0);
-            let q = ((crf / 51.0) * 255.0).round().clamp(16.0, 240.0) as u8;
-            craft_video::av1::RateControl::ConstantQ(q)
-        };
-        let mut enc = craft_video::av1::Encoder::new(acfg).map_err(|e| format!("AV1 encoder init failed: {e}"))?;
-        let planes_all: Vec<(Vec<u16>, Vec<u16>, Vec<u16>)> = frames
+        let yuv_frames: Vec<Yuv420Planes> = frames
             .par_iter()
-            .map(|f| f32_rgba_to_yuv420_u16(&f.data, w as usize, h as usize))
+            .map(|f| f32_rgba_to_yuv420(&f.data, w as usize, h as usize))
             .collect();
-        let mut packets = Vec::with_capacity(frames.len());
-        let cw = (w as usize).div_ceil(2);
-        for (y, u, v) in &planes_all {
-            let fr = craft_video::av1::Frame { y, u, v, y_stride: w as usize, uv_stride: cw };
-            let pk = enc.encode(&fr).map_err(|e| format!("AV1 encode failed: {e}"))?;
-            packets.push(EncPacket { data: pk.data, key: pk.keyframe, cto: 0 });
-        }
-        let av1c = Av1Config::parse(&enc.av1c()).unwrap_or_default();
-        let entry = SampleEntry::video(FourCc(*b"av01"), CodecConfig::Av1(av1c), w as u16, h as u16);
-        mux_mp4_with_optional_aac(entry, fps_num, fps_den, frames.len() as u64, None, &packets, audio)
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
+        let gop_len = cfg
+            .keyint
+            .map(|k| (k as usize).max(8))
+            .unwrap_or_else(|| yuv_frames.len().div_ceil(cores).clamp(8, two_sec));
+        let slices: Vec<&[Yuv420Planes]> = yuv_frames.chunks(gop_len).collect();
+        let gops: Result<Vec<EncodedAv1Gop>, String> = slices
+            .par_iter()
+            .map(|s| encode_av1_gop(w, h, fps, cfg, s))
+            .collect();
+        mux_av1_gops(w, h, fps, &gops?, audio)
     }
 
-    /// Encodes real compressed VP9 frames using `craft_video::vp9::Encoder`.
-    pub fn encode_vp9_packets_craft(
-        frames: &[ImageF32],
+    /// Encodes one independent GOP of YUV 4:2:0 frames into VP9 packets.
+    pub fn encode_vp9_gop(
+        w: u32,
+        h: u32,
         fps: f64,
         cfg: &VideoEncodeConfig,
+        yuv_frames: &[Yuv420Planes],
     ) -> Result<Vec<(Vec<u8>, bool)>, String> {
-        use rayon::prelude::*;
-        let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
-        let w = (first.width & !1).max(2);
-        let h = (first.height & !1).max(2);
+        let w_even = (w & !1).max(2);
+        let h_even = (h & !1).max(2);
         let vcfg = craft_video::vp9::EncoderConfig {
-            width: w,
-            height: h,
+            width: w_even,
+            height: h_even,
             frame_rate: fps.max(1.0),
-            keyframe_interval: cfg.keyint.unwrap_or_else(|| (fps * 2.0).round().max(1.0) as u32),
+            keyframe_interval: cfg.keyint.unwrap_or(yuv_frames.len().max(1) as u32),
             target_kbps: cfg.bitrate_kbps,
             quality: if let Some(crf) = cfg.crf {
                 (100.0 - (crf.clamp(0.0, 51.0) / 51.0) * 75.0).round().clamp(20.0, 98.0) as u8
@@ -733,17 +927,45 @@ mod inner {
             ..Default::default()
         };
         let mut enc = craft_video::vp9::Vp9Encoder::new(vcfg);
-        let yuv_frames: Vec<Yuv420Planes> = frames
-            .par_iter()
-            .map(|f| f32_rgba_to_yuv420(&f.data, w as usize, h as usize))
-            .collect();
-        let mut out = Vec::with_capacity(frames.len());
+        let mut out = Vec::with_capacity(yuv_frames.len());
         for (i, p) in yuv_frames.iter().enumerate() {
             let ef = enc.encode_frame(&p.y, &p.u, &p.v, i == 0);
             if ef.is_empty() {
                 return Err(format!("VP9 encoder produced empty frame at index {i}"));
             }
             out.push((ef.data, ef.key));
+        }
+        Ok(out)
+    }
+
+    /// Encodes real compressed VP9 frames in parallel GOPs using `craft_video::vp9::Vp9Encoder`.
+    pub fn encode_vp9_packets_craft(
+        frames: &[ImageF32],
+        fps: f64,
+        cfg: &VideoEncodeConfig,
+    ) -> Result<Vec<(Vec<u8>, bool)>, String> {
+        use rayon::prelude::*;
+        let first = frames.first().ok_or_else(|| "No frames to encode".to_string())?;
+        let w = (first.width & !1).max(2);
+        let h = (first.height & !1).max(2);
+        let yuv_frames: Vec<Yuv420Planes> = frames
+            .par_iter()
+            .map(|f| f32_rgba_to_yuv420(&f.data, w as usize, h as usize))
+            .collect();
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
+        let gop_len = cfg
+            .keyint
+            .map(|k| (k as usize).max(8))
+            .unwrap_or_else(|| yuv_frames.len().div_ceil(cores).clamp(8, two_sec));
+        let slices: Vec<&[Yuv420Planes]> = yuv_frames.chunks(gop_len).collect();
+        let gops: Result<Vec<Vec<(Vec<u8>, bool)>>, String> = slices
+            .par_iter()
+            .map(|s| encode_vp9_gop(w, h, fps, cfg, s))
+            .collect();
+        let mut out = Vec::with_capacity(yuv_frames.len());
+        for g in gops? {
+            out.extend(g);
         }
         Ok(out)
     }
@@ -902,8 +1124,10 @@ mod inner {
 
 #[cfg(feature = "craft-codecs")]
 pub use inner::{
-    CraftH264Stream, EncodedGop, encode_h264_gop, encode_mov_prores_craft, mux_h264_gops, decode_mp4_audio_only, decode_mp4_media, encode_mp4_av1_craft, encode_mp4_h264_craft,
-    encode_mp4_hevc_craft, encode_vp9_packets_craft,
+    CraftH264Stream, EncodedAv1Gop, EncodedGop, EncodedHevcGop, decode_mp4_audio_only, decode_mp4_media,
+    encode_av1_gop, encode_h264_gop, encode_hevc_gop, encode_mov_prores_craft, encode_mp4_av1_craft,
+    encode_mp4_h264_craft, encode_mp4_hevc_craft, encode_prores_frame_craft, encode_vp9_gop,
+    encode_vp9_packets_craft, mux_av1_gops, mux_h264_gops, mux_hevc_gops, mux_prores_packets_craft,
 };
 
 /// Decodes an MP4/MOV video (+ optional AAC audio) using pure-Rust `craft-libs` when compiled with `craft-codecs`.

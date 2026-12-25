@@ -264,19 +264,30 @@ pub fn render_project(project: &Project, req: &RenderRequest) -> Result<RenderOu
             } else {
                 None
             };
-            if req.format == ExportFormat::Mp4H264 && resize_to.is_none() {
+            let stream_fmt = match req.format {
+                ExportFormat::Mp4H264 => Some(rattlefx_engine::session::StreamingVideoFormat::H264),
+                ExportFormat::Mp4Hevc => Some(rattlefx_engine::session::StreamingVideoFormat::Hevc),
+                ExportFormat::Mp4Av1 => Some(rattlefx_engine::session::StreamingVideoFormat::Av1),
+                ExportFormat::WebmVp9 => Some(rattlefx_engine::session::StreamingVideoFormat::WebmVp9),
+                ExportFormat::MovProRes => Some(rattlefx_engine::session::StreamingVideoFormat::ProRes),
+                ExportFormat::Gif => Some(rattlefx_engine::session::StreamingVideoFormat::Gif),
+                _ => None,
+            };
+            if let Some(sfmt) = stream_fmt
+                && resize_to.is_none()
+            {
                 let concurrency = std::thread::available_parallelism().map_or(4, |n| n.get()).min(times.len()).max(1);
                 check_memory(concurrency, mem_w, mem_h)?;
-                let mut session = StudioSession::new();
-                session.project = project.clone();
-                let (bytes, w, h, render_ms, encode_ms) = session
-                    .render_mp4_h264_streaming_with_config(
+                let (bytes, w, h, render_ms, encode_ms) =
+                    rattlefx_engine::session::render_video_streaming_project(
+                        project,
                         comp_id,
                         &times,
                         out.fps,
                         audio_clip.as_ref(),
                         &options,
                         &req.encode,
+                        sfmt,
                         req.cancel.as_deref(),
                     )
                     .map_err(|e| {

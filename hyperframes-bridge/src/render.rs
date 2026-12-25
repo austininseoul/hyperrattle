@@ -3,8 +3,7 @@ use std::path::Path;
 
 use rattlefx_engine::compositor::RenderOptions;
 use rattlefx_engine::export::{
-    ExrWriteOptions, GifOptions, WebmVideoCodec, encode_gif, encode_jpeg, encode_mov_prores, encode_mp4_av1,
-    encode_mp4_h264, encode_mp4_hevc, encode_png, encode_webm, write_exr_image,
+    ExrWriteOptions, encode_jpeg, encode_png, write_exr_image,
 };
 use rattlefx_engine::lottie::export_comp_to_dotlottie;
 use rattlefx_engine::model::{AudioClip, ImageF32};
@@ -21,19 +20,6 @@ fn encode_error(e: impl Into<String>) -> BridgeError {
 
 fn no_comp() -> BridgeError {
     BridgeError::new("no-comp", "No active composition")
-}
-
-/// Renders `times` in parallel, preserving order.
-fn render_frames(
-    session: &StudioSession,
-    comp_id: u64,
-    times: &[f64],
-    opts: &RenderOptions,
-) -> Result<Vec<ImageF32>, BridgeError> {
-    session
-        .render_frames_batch(comp_id, times, opts, None)
-        .map(|frames| frames.into_iter().map(|f| f.color).collect())
-        .map_err(|e| BridgeError::new("render-error", e))
 }
 
 pub fn render_frame(
@@ -94,22 +80,17 @@ pub fn render_to_bytes(
     let mix = mix_comp_audio(&session.project, comp_id, start, end, SAMPLE_RATE);
     let audio = mix.map(|m| AudioClip { sample_rate: m.sample_rate, channels: 2, samples: m.samples });
     let audio = audio.as_ref();
-    if format == ExportFormat::Mp4H264 {
-        return session
-            .render_mp4_h264_streaming_with_config(comp_id, &times, fps, audio, &opts.render_options, &opts.encode, None)
-            .map(|(bytes, ..)| bytes)
-            .map_err(encode_error);
-    }
-    let frames = render_frames(&session, comp_id, &times, &opts.render_options)?;
-    if format == ExportFormat::Gif {
-        return encode_gif(&frames, &GifOptions { fps, ..GifOptions::default() }).map_err(encode_error);
-    }
-    match format {
-        ExportFormat::Mp4Hevc => encode_mp4_hevc(&frames, audio, fps),
-        ExportFormat::Mp4Av1 => encode_mp4_av1(&frames, audio, fps),
-        ExportFormat::MovProRes => encode_mov_prores(&frames, audio, fps, false),
-        ExportFormat::WebmVp9 => encode_webm(&frames, audio, fps, WebmVideoCodec::Vp9),
-        _ => encode_mp4_h264(&frames, audio, fps),
-    }
-    .map_err(encode_error)
+    let sfmt = match format {
+        ExportFormat::Mp4H264 => rattlefx_engine::session::StreamingVideoFormat::H264,
+        ExportFormat::Mp4Hevc => rattlefx_engine::session::StreamingVideoFormat::Hevc,
+        ExportFormat::Mp4Av1 => rattlefx_engine::session::StreamingVideoFormat::Av1,
+        ExportFormat::MovProRes => rattlefx_engine::session::StreamingVideoFormat::ProRes,
+        ExportFormat::WebmVp9 => rattlefx_engine::session::StreamingVideoFormat::WebmVp9,
+        ExportFormat::Gif => rattlefx_engine::session::StreamingVideoFormat::Gif,
+        _ => rattlefx_engine::session::StreamingVideoFormat::H264,
+    };
+    session
+        .render_video_streaming_with_config(comp_id, &times, fps, audio, &opts.render_options, &opts.encode, sfmt, None)
+        .map(|(bytes, ..)| bytes)
+        .map_err(encode_error)
 }

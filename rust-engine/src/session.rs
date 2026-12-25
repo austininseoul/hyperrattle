@@ -613,226 +613,43 @@ impl StudioSession {
         encode_cfg: &crate::export::VideoEncodeConfig,
         cancel: Option<&AtomicBool>,
     ) -> Result<(Vec<u8>, u32, u32, f64, f64), String> {
-        use rayon::prelude::*;
-        use std::time::Instant;
-        use crate::export::h264_cavlc::H264Encoder;
-        use crate::export::mux_mp4_h264_samples;
+        render_video_streaming_project(
+            &self.project,
+            comp_id,
+            times,
+            fps,
+            audio,
+            opts,
+            encode_cfg,
+            StreamingVideoFormat::H264,
+            cancel,
+        )
+    }
 
-        let comp = self.project.comp_by_id(comp_id).ok_or_else(|| format!("Composition {comp_id} not found"))?;
-        if times.is_empty() {
-            return Err("No frames to encode".to_string());
-        }
-        let scale = opts.resolution_scale.clamp(0.05, 4.0);
-        let out_w = ((comp.width as f32) * scale).round().max(1.0) as u32;
-        let out_h = ((comp.height as f32) * scale).round().max(1.0) as u32;
-        let qp: u8 = 22;
-
-        let effect_runner = |effect_id: &str,
-                             params: &HashMap<String, PropValue>,
-                             input: &ImageF32,
-                             ctx: &EffectContext<'_>|
-         -> ImageF32 { apply_effect(effect_id, params, input, ctx) };
-        let expr_eval = |project: &Project,
-                         comp: &Comp,
-                         layer: &Layer,
-                         prop: &Property,
-                         t: f64|
-         -> Option<PropValue> {
-            let code = prop.expression.as_deref()?;
-            evaluate_expression(code, project, comp, layer, prop, t).ok()
-        };
-
-        let wall_start = Instant::now();
-        let cache_start = Instant::now();
-        let plan = if times.len() > 1 {
-            Some(build_batch_render_plan(&self.project, comp_id, times, opts, &effect_runner, Some(&expr_eval), false))
-        } else {
-            None
-        };
-        let cache_us = cache_start.elapsed().as_micros() as u64;
-
-        #[cfg(feature = "craft-codecs")]
-        if !encode_cfg.intra_only {
-            use crate::export::craft_codecs::{
-                CraftH264Stream, EncodedGop, Yuv420Planes, encode_h264_gop, f32_rgba_to_yuv420, mux_h264_gops,
-            };
-            let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-            let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
-            let target_gop = encode_cfg.keyint.map(|k| (k as usize).max(24)).unwrap_or(two_sec);
-
-            if encode_cfg.bframes == 0 && times.len() >= target_gop * 2 {
-                let gop_slices: Vec<&[f64]> = times.chunks(target_gop).collect();
-                let n_gops = gop_slices.len();
-                let enc_threads = 1usize;
-                let wave_size = cores.max(1);
-                let mut all_gops: Vec<EncodedGop> = Vec::with_capacity(n_gops);
-                let render_cpu_us = AtomicU64::new(0);
-                let encode_cpu_us = AtomicU64::new(0);
-                let par_start = Instant::now();
-
-                for wave in gop_slices.chunks(wave_size) {
-                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                        return Err("cancelled".to_string());
-                    }
-                    let wave_res: Result<Vec<EncodedGop>, String> = wave
-                        .par_iter()
-                        .map(|gop_times| {
-                            let mut scratch = Some(ImageF32::new(out_w, out_h));
-                            let mut yuvs = Vec::with_capacity(gop_times.len());
-                            let r0 = Instant::now();
-                            for &t in *gop_times {
-                                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                                    return Err("cancelled".to_string());
-                                }
-                                let frame = render_comp_frame_with_plan(
-                                    &self.project,
-                                    comp_id,
-                                    t,
-                                    opts,
-                                    &effect_runner,
-                                    Some(&expr_eval),
-                                    plan.as_ref(),
-                                    false,
-                                    scratch.take(),
-                                );
-                                yuvs.push(f32_rgba_to_yuv420(
-                                    &frame.color.data,
-                                    frame.color.width as usize,
-                                    frame.color.height as usize,
-                                ));
-                                scratch = Some(frame.color);
-                            }
-                            render_cpu_us.fetch_add(r0.elapsed().as_micros() as u64, Ordering::Relaxed);
-                            let e0 = Instant::now();
-                            let gop = encode_h264_gop(out_w, out_h, fps, encode_cfg, enc_threads, &yuvs)?;
-                            encode_cpu_us.fetch_add(e0.elapsed().as_micros() as u64, Ordering::Relaxed);
-                            Ok(gop)
-                        })
-                        .collect();
-                    all_gops.extend(wave_res?);
-                }
-
-                let mux0 = Instant::now();
-                let bytes = mux_h264_gops(out_w, out_h, fps, &all_gops, audio)?;
-                let mux_ms = mux0.elapsed().as_secs_f64() * 1000.0;
-                let par_wall_ms = par_start.elapsed().as_secs_f64() * 1000.0;
-                let r_cpu = render_cpu_us.load(Ordering::Relaxed) as f64;
-                let e_cpu = encode_cpu_us.load(Ordering::Relaxed) as f64;
-                let sum = (r_cpu + e_cpu).max(1.0);
-                let render_ms = cache_us as f64 / 1000.0 + par_wall_ms * (r_cpu / sum);
-                let encode_ms = mux_ms + par_wall_ms * (e_cpu / sum);
-                return Ok((bytes, out_w, out_h, render_ms, encode_ms));
-            }
-
-            let mut single_cfg = *encode_cfg;
-            if single_cfg.bframes == 0 { single_cfg.bframes = 2; }
-            let mut stream = CraftH264Stream::new(out_w, out_h, fps, &single_cfg)?;
-            let batch_len: usize = 32;
-            let mut render_total_ms = cache_us as f64 / 1000.0;
-            let mut encode_total_ms = 0.0_f64;
-            let mut frame_idx: u64 = 0;
-
-            for chunk in times.chunks(batch_len) {
-                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                    return Err("cancelled".to_string());
-                }
-                let r0 = Instant::now();
-                let yuv_batch: Result<Vec<Yuv420Planes>, String> = chunk
-                    .par_iter()
-                    .map_init(
-                        || Some(ImageF32::new(out_w, out_h)),
-                        |scratch, &t| {
-                            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                                return Err("cancelled".to_string());
-                            }
-                            let frame = render_comp_frame_with_plan(
-                                &self.project,
-                                comp_id,
-                                t,
-                                opts,
-                                &effect_runner,
-                                Some(&expr_eval),
-                                plan.as_ref(),
-                                false,
-                                scratch.take(),
-                            );
-                            let yuv = f32_rgba_to_yuv420(&frame.color.data, frame.color.width as usize, frame.color.height as usize);
-                            *scratch = Some(frame.color);
-                            Ok(yuv)
-                        },
-                    )
-                    .collect();
-                let yuv_batch = yuv_batch?;
-                render_total_ms += r0.elapsed().as_secs_f64() * 1000.0;
-
-                let e0 = Instant::now();
-                for planes in &yuv_batch {
-                    stream.encode_yuv420(planes, frame_idx)?;
-                    frame_idx += 1;
-                }
-                encode_total_ms += e0.elapsed().as_secs_f64() * 1000.0;
-            }
-            let e_fin = Instant::now();
-            let bytes = stream.finish(audio)?;
-            encode_total_ms += e_fin.elapsed().as_secs_f64() * 1000.0;
-            return Ok((bytes, out_w, out_h, render_total_ms, encode_total_ms));
-        }
-
-        let _ = encode_cfg;
-        let proto = H264Encoder::new(out_w, out_h, fps, qp);
-        let sps = proto.sps().to_vec();
-        let pps = proto.pps().to_vec();
-
-        let render_cpu_us = AtomicU64::new(0);
-        let encode_cpu_us = AtomicU64::new(0);
-
-        // Reuse one (H264Encoder, ImageF32) pair per worker thread to eliminate per-frame mmap/munmap
-        // page faults and TLB shootdowns across 1080p and 4K frames.
-        let samples: Result<Vec<Vec<u8>>, String> = times
-            .par_iter()
-            .enumerate()
-            .map_init(
-                || (H264Encoder::new(out_w, out_h, fps, qp), Some(ImageF32::new(out_w, out_h))),
-                |(enc, scratch), (idx, &t)| {
-                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                        return Err("cancelled".to_string());
-                    }
-                    let t0 = Instant::now();
-                    let frame = render_comp_frame_with_plan(
-                        &self.project,
-                        comp_id,
-                        t,
-                        opts,
-                        &effect_runner,
-                        Some(&expr_eval),
-                        plan.as_ref(),
-                        false,
-                        scratch.take(),
-                    );
-                    render_cpu_us.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
-
-                    let t1 = Instant::now();
-                    let nal = enc.encode_f32(&frame.color.data, (idx & 1) != 0);
-                    encode_cpu_us.fetch_add(t1.elapsed().as_micros() as u64, Ordering::Relaxed);
-                    *scratch = Some(frame.color);
-                    Ok(nal)
-                },
-            )
-            .collect();
-        let samples = samples?;
-
-        let mux_start = Instant::now();
-        let bytes = mux_mp4_h264_samples(out_w, out_h, fps, &sps, &pps, &samples, audio)?;
-        let mux_us = mux_start.elapsed().as_micros() as u64;
-
-        let total_wall_ms = wall_start.elapsed().as_secs_f64() * 1000.0;
-        let r_tot = render_cpu_us.load(Ordering::Relaxed) as f64;
-        let e_tot = encode_cpu_us.load(Ordering::Relaxed) as f64;
-        let par_wall_ms = (total_wall_ms - (cache_us + mux_us) as f64 / 1000.0).max(0.0);
-        let sum = (r_tot + e_tot).max(1.0);
-        let render_ms = cache_us as f64 / 1000.0 + par_wall_ms * (r_tot / sum);
-        let encode_ms = mux_us as f64 / 1000.0 + par_wall_ms * (e_tot / sum);
-        Ok((bytes, out_w, out_h, render_ms, encode_ms))
+    /// Streaming parallel render-and-encode for any video/animation format with bounded RAM and all-cores GOP parallelism.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_video_streaming_with_config(
+        &self,
+        comp_id: u64,
+        times: &[f64],
+        fps: f64,
+        audio: Option<&crate::model::AudioClip>,
+        opts: &RenderOptions,
+        encode_cfg: &crate::export::VideoEncodeConfig,
+        format: StreamingVideoFormat,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(Vec<u8>, u32, u32, f64, f64), String> {
+        render_video_streaming_project(
+            &self.project,
+            comp_id,
+            times,
+            fps,
+            audio,
+            opts,
+            encode_cfg,
+            format,
+            cancel,
+        )
     }
 
     /// Undoes the most recent mutating command, returning the undone action label.
@@ -1250,4 +1067,536 @@ fn draw_tiny_label(img: &mut ImageF32, x0: u32, y0: u32, text: &str) {
             }
         }
     }
+}
+
+
+/// Video and animation formats supported by the streaming all-cores render-and-encode pipeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamingVideoFormat {
+    H264,
+    Hevc,
+    Av1,
+    WebmVp9,
+    ProRes,
+    ProRes4444,
+    Gif,
+}
+
+/// Renders and encodes `comp_id` directly from `&Project` (zero `Project::clone`) using decoupled
+/// all-cores frame rendering and parallel GOP encoding with bounded peak memory.
+#[allow(clippy::too_many_arguments)]
+pub fn render_video_streaming_project(
+    project: &Project,
+    comp_id: u64,
+    times: &[f64],
+    fps: f64,
+    audio: Option<&crate::model::AudioClip>,
+    opts: &RenderOptions,
+    encode_cfg: &crate::export::VideoEncodeConfig,
+    format: StreamingVideoFormat,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Vec<u8>, u32, u32, f64, f64), String> {
+    use rayon::prelude::*;
+    use std::time::Instant;
+    use crate::export::h264_cavlc::H264Encoder;
+    use crate::export::mux_mp4_h264_samples;
+
+    let comp = project.comp_by_id(comp_id).ok_or_else(|| format!("Composition {comp_id} not found"))?;
+    if times.is_empty() {
+        return Err("No frames to encode".to_string());
+    }
+    let scale = opts.resolution_scale.clamp(0.05, 4.0);
+    let out_w = ((comp.width as f32) * scale).round().max(1.0) as u32;
+    let out_h = ((comp.height as f32) * scale).round().max(1.0) as u32;
+    let qp: u8 = 22;
+
+    let effect_runner = |effect_id: &str,
+                         params: &HashMap<String, PropValue>,
+                         input: &ImageF32,
+                         ctx: &EffectContext<'_>|
+     -> ImageF32 { apply_effect(effect_id, params, input, ctx) };
+    let expr_eval = |project: &Project,
+                     comp: &Comp,
+                     layer: &Layer,
+                     prop: &Property,
+                     t: f64|
+     -> Option<PropValue> {
+        let code = prop.expression.as_deref()?;
+        evaluate_expression(code, project, comp, layer, prop, t).ok()
+    };
+
+    let wall_start = Instant::now();
+    let cache_start = Instant::now();
+    let plan = if times.len() > 1 {
+        Some(build_batch_render_plan(project, comp_id, times, opts, &effect_runner, Some(&expr_eval), false))
+    } else {
+        None
+    };
+    let cache_us = cache_start.elapsed().as_micros() as u64;
+
+    if format == StreamingVideoFormat::Gif {
+        use crate::export::gif::{GifOptions, GifPalette, encode_gif_indexed};
+        let n = times.len();
+        let sample_step = (n / 12).max(1);
+        let sample_indices: Vec<usize> = (0..n).step_by(sample_step).collect();
+        let r0 = Instant::now();
+        let sample_frames: Result<Vec<(usize, Vec<u8>)>, String> = sample_indices
+            .par_iter()
+            .map_init(
+                || Some(ImageF32::new(out_w, out_h)),
+                |scratch, &idx| {
+                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                        return Err("cancelled".to_string());
+                    }
+                    let frame = render_comp_frame_with_plan(
+                        project,
+                        comp_id,
+                        times[idx],
+                        opts,
+                        &effect_runner,
+                        Some(&expr_eval),
+                        plan.as_ref(),
+                        false,
+                        scratch.take(),
+                    );
+                    let rgba = frame.color.to_rgba8();
+                    *scratch = Some(frame.color);
+                    Ok((idx, rgba))
+                },
+            )
+            .collect();
+        let sample_frames = sample_frames?;
+        let mut render_ms = (cache_us as f64 / 1000.0) + r0.elapsed().as_secs_f64() * 1000.0;
+
+        let p0 = Instant::now();
+        let refs: Vec<&[u8]> = sample_frames.iter().map(|(_, v)| v.as_slice()).collect();
+        let palette = GifPalette::from_rgba_samples(&refs);
+        let sample_map: HashMap<usize, Vec<u8>> = sample_frames.into_iter().collect();
+        let mut encode_ms = p0.elapsed().as_secs_f64() * 1000.0;
+
+        // Quantize pre-rendered sample frames directly, render & quantize remaining frames in parallel.
+        let r1 = Instant::now();
+        let indexed: Result<Vec<Vec<u8>>, String> = (0..n)
+            .into_par_iter()
+            .map_init(
+                || Some(ImageF32::new(out_w, out_h)),
+                |scratch, idx| {
+                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                        return Err("cancelled".to_string());
+                    }
+                    if let Some(rgba) = sample_map.get(&idx) {
+                        let tmp = ImageF32::from_rgba8(out_w, out_h, rgba);
+                        return Ok(palette.quantize_f32(&tmp));
+                    }
+                    let frame = render_comp_frame_with_plan(
+                        project,
+                        comp_id,
+                        times[idx],
+                        opts,
+                        &effect_runner,
+                        Some(&expr_eval),
+                        plan.as_ref(),
+                        false,
+                        scratch.take(),
+                    );
+                    let q = palette.quantize_f32(&frame.color);
+                    *scratch = Some(frame.color);
+                    Ok(q)
+                },
+            )
+            .collect();
+        let indexed = indexed?;
+        drop(sample_map);
+        render_ms += r1.elapsed().as_secs_f64() * 1000.0;
+
+        let e0 = Instant::now();
+        let bytes = encode_gif_indexed(out_w, out_h, &palette, &indexed, &GifOptions { fps, ..GifOptions::default() })?;
+        encode_ms += e0.elapsed().as_secs_f64() * 1000.0;
+        return Ok((bytes, out_w, out_h, render_ms, encode_ms));
+    }
+
+    #[cfg(feature = "craft-codecs")]
+    {
+        use crate::export::craft_codecs::{
+            CraftH264Stream, EncodedAv1Gop, EncodedGop, EncodedHevcGop, Yuv420Planes, encode_av1_gop,
+            encode_h264_gop, encode_hevc_gop, encode_prores_frame_craft, encode_vp9_gop, f32_rgba_to_yuv420,
+            mux_av1_gops, mux_h264_gops, mux_hevc_gops, mux_prores_packets_craft,
+        };
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
+        let yuv_bytes = ((out_w as usize) * (out_h as usize) * 3 / 2).max(1);
+        let max_wave_frames = (256 * 1024 * 1024 / yuv_bytes).clamp(cores.max(16), 144);
+
+        match format {
+            StreamingVideoFormat::ProRes | StreamingVideoFormat::ProRes4444 => {
+                let with_alpha = format == StreamingVideoFormat::ProRes4444;
+                let render_cpu_us = AtomicU64::new(0);
+                let encode_cpu_us = AtomicU64::new(0);
+                let par_start = Instant::now();
+                let packets: Result<Vec<Vec<u8>>, String> = times
+                    .par_iter()
+                    .map_init(
+                        || Some(ImageF32::new(out_w, out_h)),
+                        |scratch, &t| {
+                            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                                return Err("cancelled".to_string());
+                            }
+                            let r0 = Instant::now();
+                            let frame = render_comp_frame_with_plan(
+                                project,
+                                comp_id,
+                                t,
+                                opts,
+                                &effect_runner,
+                                Some(&expr_eval),
+                                plan.as_ref(),
+                                false,
+                                scratch.take(),
+                            );
+                            render_cpu_us.fetch_add(r0.elapsed().as_micros() as u64, Ordering::Relaxed);
+                            let e0 = Instant::now();
+                            let pkt = encode_prores_frame_craft(&frame.color, out_w, out_h, with_alpha)?;
+                            encode_cpu_us.fetch_add(e0.elapsed().as_micros() as u64, Ordering::Relaxed);
+                            *scratch = Some(frame.color);
+                            Ok(pkt)
+                        },
+                    )
+                    .collect();
+                let packets = packets?;
+                let par_wall_ms = par_start.elapsed().as_secs_f64() * 1000.0;
+                let mux0 = Instant::now();
+                let bytes = mux_prores_packets_craft(out_w, out_h, fps, with_alpha, &packets, audio)?;
+                let mux_ms = mux0.elapsed().as_secs_f64() * 1000.0;
+                let r_cpu = render_cpu_us.load(Ordering::Relaxed) as f64;
+                let e_cpu = encode_cpu_us.load(Ordering::Relaxed) as f64;
+                let sum = (r_cpu + e_cpu).max(1.0);
+                let render_ms = cache_us as f64 / 1000.0 + par_wall_ms * (r_cpu / sum);
+                let encode_ms = mux_ms + par_wall_ms * (e_cpu / sum);
+                return Ok((bytes, out_w, out_h, render_ms, encode_ms));
+            }
+            StreamingVideoFormat::Hevc | StreamingVideoFormat::Av1 | StreamingVideoFormat::WebmVp9 => {
+                let gop_len = encode_cfg
+                    .keyint
+                    .map(|k| (k as usize).max(8))
+                    .unwrap_or_else(|| times.len().div_ceil(cores).clamp(8, two_sec));
+                let gop_slices: Vec<&[f64]> = times.chunks(gop_len).collect();
+                let gops_per_wave = (max_wave_frames / gop_len.max(1)).max(1).min(cores.max(1));
+                let mut render_total_ms = cache_us as f64 / 1000.0;
+                let mut encode_total_ms = 0.0_f64;
+
+                let mut hevc_gops: Vec<EncodedHevcGop> = Vec::new();
+                let mut av1_gops: Vec<EncodedAv1Gop> = Vec::new();
+                let mut vp9_packets: Vec<(Vec<u8>, bool)> = Vec::new();
+
+                for wave in gop_slices.chunks(gops_per_wave) {
+                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                        return Err("cancelled".to_string());
+                    }
+                    let wave_times: Vec<f64> = wave.iter().flat_map(|s| s.iter().copied()).collect();
+                    let r0 = Instant::now();
+                    let wave_yuvs: Result<Vec<Yuv420Planes>, String> = wave_times
+                        .par_iter()
+                        .map_init(
+                            || Some(ImageF32::new(out_w, out_h)),
+                            |scratch, &t| {
+                                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                                    return Err("cancelled".to_string());
+                                }
+                                let frame = render_comp_frame_with_plan(
+                                    project,
+                                    comp_id,
+                                    t,
+                                    opts,
+                                    &effect_runner,
+                                    Some(&expr_eval),
+                                    plan.as_ref(),
+                                    false,
+                                    scratch.take(),
+                                );
+                                let yuv = f32_rgba_to_yuv420(&frame.color.data, frame.color.width as usize, frame.color.height as usize);
+                                *scratch = Some(frame.color);
+                                Ok(yuv)
+                            },
+                        )
+                        .collect();
+                    let wave_yuvs = wave_yuvs?;
+                    render_total_ms += r0.elapsed().as_secs_f64() * 1000.0;
+
+                    let mut slices: Vec<&[Yuv420Planes]> = Vec::with_capacity(wave.len());
+                    let mut off = 0usize;
+                    for s in wave {
+                        slices.push(&wave_yuvs[off..off + s.len()]);
+                        off += s.len();
+                    }
+
+                    let e0 = Instant::now();
+                    match format {
+                        StreamingVideoFormat::Hevc => {
+                            let res: Result<Vec<EncodedHevcGop>, String> = slices
+                                .par_iter()
+                                .map(|s| encode_hevc_gop(out_w, out_h, fps, encode_cfg, s))
+                                .collect();
+                            hevc_gops.extend(res?);
+                        }
+                        StreamingVideoFormat::Av1 => {
+                            let res: Result<Vec<EncodedAv1Gop>, String> = slices
+                                .par_iter()
+                                .map(|s| encode_av1_gop(out_w, out_h, fps, encode_cfg, s))
+                                .collect();
+                            av1_gops.extend(res?);
+                        }
+                        StreamingVideoFormat::WebmVp9 => {
+                            let res: Result<Vec<Vec<(Vec<u8>, bool)>>, String> = slices
+                                .par_iter()
+                                .map(|s| encode_vp9_gop(out_w, out_h, fps, encode_cfg, s))
+                                .collect();
+                            for g in res? {
+                                vp9_packets.extend(g);
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                    encode_total_ms += e0.elapsed().as_secs_f64() * 1000.0;
+                }
+
+                let m0 = Instant::now();
+                let bytes = match format {
+                    StreamingVideoFormat::Hevc => mux_hevc_gops(out_w, out_h, fps, &hevc_gops, audio)?,
+                    StreamingVideoFormat::Av1 => mux_av1_gops(out_w, out_h, fps, &av1_gops, audio)?,
+                    StreamingVideoFormat::WebmVp9 => crate::export::mux_webm_packets(
+                        (out_w & !1).max(2),
+                        (out_h & !1).max(2),
+                        fps,
+                        crate::export::WebmVideoCodec::Vp9,
+                        &vp9_packets,
+                        audio,
+                    )?,
+                    _ => unreachable!(),
+                };
+                encode_total_ms += m0.elapsed().as_secs_f64() * 1000.0;
+                return Ok((bytes, out_w, out_h, render_total_ms, encode_total_ms));
+            }
+            StreamingVideoFormat::H264 if !encode_cfg.intra_only => {
+                if encode_cfg.bframes == 0 && times.len() >= 16 {
+                    let min_gop = if encode_cfg.bitrate_kbps.is_some() { 24 } else { 14 };
+                    let gop_len = encode_cfg
+                        .keyint
+                        .map(|k| (k as usize).max(12))
+                        .unwrap_or_else(|| times.len().div_ceil(cores).clamp(min_gop, two_sec));
+                    let gop_slices: Vec<&[f64]> = times.chunks(gop_len).collect();
+                    let gops_per_wave = (max_wave_frames / gop_len.max(1)).max(1).min(cores.max(1));
+                    let mut all_gops: Vec<EncodedGop> = Vec::with_capacity(gop_slices.len());
+                    let mut render_total_ms = cache_us as f64 / 1000.0;
+                    let mut encode_total_ms = 0.0_f64;
+
+                    for wave in gop_slices.chunks(gops_per_wave) {
+                        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                            return Err("cancelled".to_string());
+                        }
+                        let wave_times: Vec<f64> = wave.iter().flat_map(|s| s.iter().copied()).collect();
+                        let r0 = Instant::now();
+                        let wave_yuvs: Result<Vec<Yuv420Planes>, String> = wave_times
+                            .par_iter()
+                            .map_init(
+                                || Some(ImageF32::new(out_w, out_h)),
+                                |scratch, &t| {
+                                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                                        return Err("cancelled".to_string());
+                                    }
+                                    let frame = render_comp_frame_with_plan(
+                                        project,
+                                        comp_id,
+                                        t,
+                                        opts,
+                                        &effect_runner,
+                                        Some(&expr_eval),
+                                        plan.as_ref(),
+                                        false,
+                                        scratch.take(),
+                                    );
+                                    let yuv = f32_rgba_to_yuv420(
+                                        &frame.color.data,
+                                        frame.color.width as usize,
+                                        frame.color.height as usize,
+                                    );
+                                    *scratch = Some(frame.color);
+                                    Ok(yuv)
+                                },
+                            )
+                            .collect();
+                        let wave_yuvs = wave_yuvs?;
+                        render_total_ms += r0.elapsed().as_secs_f64() * 1000.0;
+
+                        let mut slices: Vec<&[Yuv420Planes]> = Vec::with_capacity(wave.len());
+                        let mut off = 0usize;
+                        for s in wave {
+                            slices.push(&wave_yuvs[off..off + s.len()]);
+                            off += s.len();
+                        }
+                        let enc_threads = (cores / slices.len().max(1)).max(1);
+                        let e0 = Instant::now();
+                        let wave_res: Result<Vec<EncodedGop>, String> = slices
+                            .par_iter()
+                            .map(|s| encode_h264_gop(out_w, out_h, fps, encode_cfg, enc_threads, s))
+                            .collect();
+                        all_gops.extend(wave_res?);
+                        encode_total_ms += e0.elapsed().as_secs_f64() * 1000.0;
+                    }
+
+                    let mux0 = Instant::now();
+                    let bytes = mux_h264_gops(out_w, out_h, fps, &all_gops, audio)?;
+                    encode_total_ms += mux0.elapsed().as_secs_f64() * 1000.0;
+                    return Ok((bytes, out_w, out_h, render_total_ms, encode_total_ms));
+                }
+
+                let mut single_cfg = *encode_cfg;
+                if single_cfg.bframes == 0 {
+                    single_cfg.bframes = 2;
+                }
+                let mut stream = CraftH264Stream::new(out_w, out_h, fps, &single_cfg)?;
+                let batch_len: usize = 32;
+                let mut render_total_ms = cache_us as f64 / 1000.0;
+                let mut encode_total_ms = 0.0_f64;
+                let mut frame_idx: u64 = 0;
+
+                for chunk in times.chunks(batch_len) {
+                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                        return Err("cancelled".to_string());
+                    }
+                    let r0 = Instant::now();
+                    let yuv_batch: Result<Vec<Yuv420Planes>, String> = chunk
+                        .par_iter()
+                        .map_init(
+                            || Some(ImageF32::new(out_w, out_h)),
+                            |scratch, &t| {
+                                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                                    return Err("cancelled".to_string());
+                                }
+                                let frame = render_comp_frame_with_plan(
+                                    project,
+                                    comp_id,
+                                    t,
+                                    opts,
+                                    &effect_runner,
+                                    Some(&expr_eval),
+                                    plan.as_ref(),
+                                    false,
+                                    scratch.take(),
+                                );
+                                let yuv = f32_rgba_to_yuv420(&frame.color.data, frame.color.width as usize, frame.color.height as usize);
+                                *scratch = Some(frame.color);
+                                Ok(yuv)
+                            },
+                        )
+                        .collect();
+                    let yuv_batch = yuv_batch?;
+                    render_total_ms += r0.elapsed().as_secs_f64() * 1000.0;
+
+                    let e0 = Instant::now();
+                    for planes in &yuv_batch {
+                        stream.encode_yuv420(planes, frame_idx)?;
+                        frame_idx += 1;
+                    }
+                    encode_total_ms += e0.elapsed().as_secs_f64() * 1000.0;
+                }
+                let e_fin = Instant::now();
+                let bytes = stream.finish(audio)?;
+                encode_total_ms += e_fin.elapsed().as_secs_f64() * 1000.0;
+                return Ok((bytes, out_w, out_h, render_total_ms, encode_total_ms));
+            }
+            StreamingVideoFormat::H264 | StreamingVideoFormat::Gif => {}
+        }
+    }
+
+    #[cfg(not(feature = "craft-codecs"))]
+    if format != StreamingVideoFormat::H264 {
+        let r0 = Instant::now();
+        let frames: Result<Vec<ImageF32>, String> = times
+            .par_iter()
+            .map(|&t| {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return Err("cancelled".to_string());
+                }
+                Ok(render_comp_frame_with_plan(
+                    project,
+                    comp_id,
+                    t,
+                    opts,
+                    &effect_runner,
+                    Some(&expr_eval),
+                    plan.as_ref(),
+                    false,
+                    None,
+                )
+                .color)
+            })
+            .collect();
+        let frames = frames?;
+        let render_ms = cache_us as f64 / 1000.0 + r0.elapsed().as_secs_f64() * 1000.0;
+        let e0 = Instant::now();
+        let bytes = match format {
+            StreamingVideoFormat::Hevc => crate::export::encode_mp4_hevc(&frames, audio, fps)?,
+            StreamingVideoFormat::Av1 => crate::export::encode_mp4_av1(&frames, audio, fps)?,
+            StreamingVideoFormat::WebmVp9 => crate::export::encode_webm(&frames, audio, fps, crate::export::WebmVideoCodec::Vp9)?,
+            StreamingVideoFormat::ProRes => crate::export::encode_mov_prores(&frames, audio, fps, false)?,
+            StreamingVideoFormat::ProRes4444 => crate::export::encode_mov_prores(&frames, audio, fps, true)?,
+            StreamingVideoFormat::H264 | StreamingVideoFormat::Gif => unreachable!(),
+        };
+        let encode_ms = e0.elapsed().as_secs_f64() * 1000.0;
+        return Ok((bytes, out_w, out_h, render_ms, encode_ms));
+    }
+
+    let _ = encode_cfg;
+    let proto = H264Encoder::new(out_w, out_h, fps, qp);
+    let sps = proto.sps().to_vec();
+    let pps = proto.pps().to_vec();
+
+    let render_cpu_us = AtomicU64::new(0);
+    let encode_cpu_us = AtomicU64::new(0);
+
+    let samples: Result<Vec<Vec<u8>>, String> = times
+        .par_iter()
+        .enumerate()
+        .map_init(
+            || (H264Encoder::new(out_w, out_h, fps, qp), Some(ImageF32::new(out_w, out_h))),
+            |(enc, scratch), (idx, &t)| {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return Err("cancelled".to_string());
+                }
+                let t0 = Instant::now();
+                let frame = render_comp_frame_with_plan(
+                    project,
+                    comp_id,
+                    t,
+                    opts,
+                    &effect_runner,
+                    Some(&expr_eval),
+                    plan.as_ref(),
+                    false,
+                    scratch.take(),
+                );
+                render_cpu_us.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+
+                let t1 = Instant::now();
+                let nal = enc.encode_f32(&frame.color.data, (idx & 1) != 0);
+                encode_cpu_us.fetch_add(t1.elapsed().as_micros() as u64, Ordering::Relaxed);
+                *scratch = Some(frame.color);
+                Ok(nal)
+            },
+        )
+        .collect();
+    let samples = samples?;
+
+    let mux_start = Instant::now();
+    let bytes = mux_mp4_h264_samples(out_w, out_h, fps, &sps, &pps, &samples, audio)?;
+    let mux_us = mux_start.elapsed().as_micros() as u64;
+
+    let total_wall_ms = wall_start.elapsed().as_secs_f64() * 1000.0;
+    let r_tot = render_cpu_us.load(Ordering::Relaxed) as f64;
+    let e_tot = encode_cpu_us.load(Ordering::Relaxed) as f64;
+    let par_wall_ms = (total_wall_ms - (cache_us + mux_us) as f64 / 1000.0).max(0.0);
+    let sum = (r_tot + e_tot).max(1.0);
+    let render_ms = cache_us as f64 / 1000.0 + par_wall_ms * (r_tot / sum);
+    let encode_ms = mux_us as f64 / 1000.0 + par_wall_ms * (e_tot / sum);
+    Ok((bytes, out_w, out_h, render_ms, encode_ms))
 }
