@@ -47,6 +47,7 @@ struct GlyphCacheKey {
 }
 
 enum FontSource {
+    #[cfg(feature = "embedded-fonts")]
     Embedded(&'static [u8]),
     File(PathBuf),
 }

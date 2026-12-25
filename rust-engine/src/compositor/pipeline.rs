@@ -78,14 +78,52 @@ pub type StaticMaskCache = HashMap<(u64, u64), (usize, usize, usize, usize, Vec<
 
 /// Precomputed multi-frame batch rendering plan: static layer & static Precomp cache (tight-cropped),
 /// static mask ROI cache, and optional pre-composited static bottom-layer backdrop.
+/// Pre-rasterized local source buffers for dynamic `source_text` layers across unique strings,
+/// keyed by `(comp_id, layer_uid, text_string)`.
+pub type DynamicTextCache = HashMap<(u64, u64, String), (ImageF32, [f32; 2], f32)>;
+
 pub struct BatchRenderPlan {
     pub sources: StaticSourceCache,
     /// Pre-baked local layer images with static `layer_styles` already applied (padded tight ROI).
     pub styled_sources: StaticSourceCache,
+    /// Pre-rasterized sources for animated-`source_text` text layers (e.g. counters / kinetic captions).
+    pub dynamic_text_sources: DynamicTextCache,
+    /// Pre-styled sources for animated-`source_text` text layers with static `layer_styles`.
+    pub dynamic_text_styled_sources: DynamicTextCache,
+    /// Fast membership check so non-cached text layers avoid evaluating `text_at` on cache lookup.
+    pub dynamic_text_layers: HashSet<(u64, u64)>,
     pub masks: StaticMaskCache,
     pub base_image: Option<ImageF32>,
     /// Number of top layers (`0..dynamic_top_count`) in the root comp that still need per-frame rendering.
     pub dynamic_top_count: usize,
+}
+
+impl BatchRenderPlan {
+    #[inline]
+    pub fn get_source(&self, comp_id: u64, layer: &Layer, time: f64) -> Option<&(ImageF32, [f32; 2], f32)> {
+        if let Some(hit) = self.sources.get(&(comp_id, layer.uid)) {
+            return Some(hit);
+        }
+        if layer.kind == LayerKind::Text && self.dynamic_text_layers.contains(&(comp_id, layer.uid)) {
+            if let Some(ref doc) = layer.text {
+                return self.dynamic_text_sources.get(&(comp_id, layer.uid, doc.text_at(time)));
+            }
+        }
+        None
+    }
+
+    #[inline]
+    pub fn get_styled_source(&self, comp_id: u64, layer: &Layer, time: f64) -> Option<&(ImageF32, [f32; 2], f32)> {
+        if let Some(hit) = self.styled_sources.get(&(comp_id, layer.uid)) {
+            return Some(hit);
+        }
+        if layer.kind == LayerKind::Text && self.dynamic_text_layers.contains(&(comp_id, layer.uid)) {
+            if let Some(ref doc) = layer.text {
+                return self.dynamic_text_styled_sources.get(&(comp_id, layer.uid, doc.text_at(time)));
+            }
+        }
+        None
+    }
 }
 
 /// Returns `(referenced_layer_uids, needs_all_layers)` for effects in `comp` that actually read `ctx.aux_layers`.
@@ -568,7 +606,16 @@ pub fn build_batch_render_plan(
     compute_object_ids: bool,
 ) -> BatchRenderPlan {
     let Some(comp) = project.comp_by_id(comp_id) else {
-        return BatchRenderPlan { sources: HashMap::new(), styled_sources: HashMap::new(), masks: HashMap::new(), base_image: None, dynamic_top_count: 0 };
+        return BatchRenderPlan {
+            sources: HashMap::new(),
+            styled_sources: HashMap::new(),
+            dynamic_text_sources: HashMap::new(),
+            dynamic_text_styled_sources: HashMap::new(),
+            dynamic_text_layers: HashSet::new(),
+            masks: HashMap::new(),
+            base_image: None,
+            dynamic_top_count: 0,
+        };
     };
     let min_t = times.iter().copied().fold(f64::INFINITY, f64::min);
     let max_t = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -735,9 +782,125 @@ pub fn build_batch_render_plan(
         })
         .collect();
 
+    // Pre-rasterize & pre-style unique strings of dynamic `source_text` layers (e.g. counters /
+    // captions holding the same string across multiple frames) in parallel across all cores.
+    let mut dyn_text_jobs: Vec<(u64, usize, String, f64)> = Vec::new();
+    let mut dynamic_text_layers: HashSet<(u64, u64)> = HashSet::new();
+    if times.len() > 1 {
+        for &cid in &seen_comps {
+            if cid != comp_id {
+                continue;
+            }
+            let Some(c) = project.comp_by_id(cid) else { continue };
+            for (idx, l) in c.layers.iter().enumerate() {
+                if !l.enabled
+                    || l.kind != LayerKind::Text
+                    || sources.contains_key(&(cid, l.uid))
+                    || !are_masks_static(l)
+                    || !are_effects_static(l)
+                    || l.puppet.as_ref().is_some_and(|pm| pm.enabled && !pm.pins.is_empty())
+                {
+                    continue;
+                }
+                let Some(ref doc) = l.text else { continue };
+                if !doc.animators.is_empty() || doc.source_text.expression.is_some() {
+                    continue;
+                }
+                let mut seen_str: HashMap<String, f64> = HashMap::new();
+                let mut active_frames = 0usize;
+                for &t in times {
+                    if t < l.in_point - 1e-9 || t >= l.out_point - 1e-9 {
+                        continue;
+                    }
+                    active_frames += 1;
+                    let s = doc.text_at(t);
+                    seen_str.entry(s).or_insert(t);
+                    if seen_str.len() > 256 {
+                        break;
+                    }
+                }
+                if !seen_str.is_empty() && seen_str.len() <= 256 && seen_str.len() < active_frames {
+                    dynamic_text_layers.insert((cid, l.uid));
+                    for (s, sample_t) in seen_str {
+                        dyn_text_jobs.push((cid, idx, s, sample_t));
+                    }
+                }
+            }
+        }
+    }
+
+    let dynamic_text_sources: DynamicTextCache = dyn_text_jobs
+        .par_iter()
+        .filter_map(|(cid, idx, text_key, sample_t)| {
+            let c = project.comp_by_id(*cid)?;
+            let layer = &c.layers[*idx];
+            let mut visited = HashSet::new();
+            visited.insert(*cid);
+            let (img, org, es) = render_layer_local_source(
+                project,
+                c,
+                layer,
+                *idx,
+                scale,
+                *sample_t,
+                opts,
+                effect_runner,
+                expr_eval,
+                0,
+                &mut visited,
+                &dummy_frame,
+                &empty_aux,
+                None,
+            );
+            Some(((*cid, layer.uid, text_key.clone()), (img, org, es)))
+        })
+        .collect();
+
+    let dyn_styled_jobs: Vec<(u64, usize, String, f64, usize)> = if (scale - 1.0).abs() <= 1e-4 {
+        dyn_text_jobs
+            .iter()
+            .filter_map(|(cid, idx, text_key, sample_t)| {
+                let c = project.comp_by_id(*cid)?;
+                let l = &c.layers[*idx];
+                if l.is_3d
+                    || l.parent_id.is_some()
+                    || l.layer_styles.is_empty()
+                    || !l.layer_styles.iter().any(|s| s.enabled())
+                    || !are_layer_styles_static(l)
+                    || !is_pure_translate_transform(&l.transform)
+                {
+                    return None;
+                }
+                let pad = max_style_pad(&l.layer_styles, *sample_t, scale)?;
+                Some((*cid, *idx, text_key.clone(), *sample_t, pad))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let dynamic_text_styled_sources: DynamicTextCache = dyn_styled_jobs
+        .par_iter()
+        .filter_map(|(cid, idx, text_key, sample_t, pad)| {
+            let c = project.comp_by_id(*cid)?;
+            let layer = &c.layers[*idx];
+            let (local_img, local_org, es) = dynamic_text_sources.get(&(*cid, layer.uid, text_key.clone()))?;
+            if (*es - 1.0).abs() > 1e-4 || local_img.is_empty() {
+                return None;
+            }
+            let (padded, pad_org) = pad_image_for_styles(local_img, *local_org, *pad);
+            let styled = apply_layer_styles_scaled(&padded, &layer.layer_styles, c.global_light, *sample_t, scale);
+            let (cropped, crop_org) = tight_crop_image(styled, pad_org);
+            Some(((*cid, layer.uid, text_key.clone()), (cropped, crop_org, *es)))
+        })
+        .collect();
+
     let mut plan = BatchRenderPlan {
         sources,
         styled_sources,
+        dynamic_text_sources,
+        dynamic_text_styled_sources,
+        dynamic_text_layers,
         masks,
         base_image: None,
         dynamic_top_count: comp.layers.len(),
@@ -1188,7 +1351,7 @@ fn render_comp_recursive(
                     continue;
                 }
 
-                let cached = plan.and_then(|p| p.sources.get(&(comp_id, layer.uid)));
+                let cached = plan.and_then(|p| p.get_source(comp_id, layer, time));
                 let owned_local;
                 let (local_img, local_origin, eval_scale) = if let Some((img, org, es)) = cached {
                     (img, *org, *es)
@@ -1240,7 +1403,7 @@ fn render_comp_recursive(
                 );
                 continue;
             } else if let Some((styled_img, styled_origin, eval_scale)) =
-                plan.and_then(|p| p.styled_sources.get(&(comp_id, layer.uid)))
+                plan.and_then(|p| p.get_styled_source(comp_id, layer, time))
             {
                 if !styled_img.is_empty() {
                     let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
@@ -1271,7 +1434,7 @@ fn render_comp_recursive(
                 continue;
             } else if let Some(pad) = max_style_pad(&layer.layer_styles, time, scale) {
                 // Tight comp-space ROI warp + style + direct composite (zero full-canvas 33 MB allocations).
-                let cached = plan.and_then(|p| p.sources.get(&(comp_id, layer.uid)));
+                let cached = plan.and_then(|p| p.get_source(comp_id, layer, time));
                 let owned_local;
                 let (local_img, local_origin, eval_scale) = if let Some((img, org, es)) = cached {
                     (img, *org, *es)
@@ -1580,7 +1743,7 @@ fn build_3d_card_for_layer(
     let (mut img, scaled_origin, eval_scale, logical_dims) = if is_plain_solid {
         let (sw, sh, col) = resolve_solid_source(project, comp, layer);
         (ImageF32::filled(1, 1, col), [0.0, 0.0], 1.0_f32, Some((sw.max(1) as f32, sh.max(1) as f32)))
-    } else if let Some((cached_img, cached_org, es)) = plan.and_then(|p| p.sources.get(&(comp.id, layer.uid))) {
+    } else if let Some((cached_img, cached_org, es)) = plan.and_then(|p| p.get_source(comp.id, layer, time)) {
         (cached_img.clone(), *cached_org, *es, None)
     } else {
         let (im, org, es) = render_layer_local_source(

@@ -274,24 +274,6 @@ fn resolve_center(pt: [f32; 2], w: u32, h: u32) -> [f32; 2] {
     }
 }
 
-#[allow(dead_code)]
-fn gaussian_kernel(sigma: f32) -> Vec<f32> {
-    let r = (sigma * 3.0).ceil().clamp(1.0, 96.0) as i32;
-    let inv_2s2 = 1.0 / (2.0 * sigma * sigma);
-    let mut k = Vec::with_capacity((2 * r + 1) as usize);
-    let mut sum = 0.0_f32;
-    for i in -r..=r {
-        let w = (-(i * i) as f32 * inv_2s2).exp();
-        k.push(w);
-        sum += w;
-    }
-    let inv = 1.0 / sum.max(1e-8);
-    for w in &mut k {
-        *w *= inv;
-    }
-    k
-}
-
 fn gaussian_blur_image(input: &ImageF32, radius_x: f32, radius_y: f32, repeat_edge: bool) -> ImageF32 {
     use crate::model::kernels::{Edge, gaussian_blur_4ch};
     let sx = if radius_x > 0.1 { (radius_x * 0.5).max(0.35) } else { 0.0 };
@@ -309,80 +291,6 @@ fn gaussian_blur_image(input: &ImageF32, radius_x: f32, radius_y: f32, repeat_ed
         edge,
     );
     ImageF32 { width: input.width, height: input.height, data }
-}
-
-#[allow(dead_code)]
-fn box_blur_1d_h(src: &ImageF32, radius: i32, repeat_edge: bool) -> ImageF32 {
-    if radius <= 0 {
-        return src.clone();
-    }
-    let w = src.width as usize;
-    let h = src.height as usize;
-    let mut out = ImageF32::new(src.width, src.height);
-    let inv = 1.0 / (2 * radius + 1) as f32;
-
-    for y in 0..h {
-        let mut acc = [0.0_f32; 4];
-        for k in -radius..=radius {
-            let p = if repeat_edge {
-                src.get_pixel_clamped(k, y as i32)
-            } else {
-                src.get_pixel(k, y as i32)
-            };
-            for c in 0..4 {
-                acc[c] += p[c];
-            }
-        }
-        out.set_pixel(0, y as u32, [acc[0] * inv, acc[1] * inv, acc[2] * inv, acc[3] * inv]);
-        for x in 1..w {
-            let old_x = x as i32 - radius - 1;
-            let new_x = x as i32 + radius;
-            let p_old = if repeat_edge { src.get_pixel_clamped(old_x, y as i32) } else { src.get_pixel(old_x, y as i32) };
-            let p_new = if repeat_edge { src.get_pixel_clamped(new_x, y as i32) } else { src.get_pixel(new_x, y as i32) };
-            for c in 0..4 {
-                acc[c] += p_new[c] - p_old[c];
-            }
-            out.set_pixel(x as u32, y as u32, [acc[0] * inv, acc[1] * inv, acc[2] * inv, acc[3] * inv]);
-        }
-    }
-    out
-}
-
-#[allow(dead_code)]
-fn box_blur_1d_v(src: &ImageF32, radius: i32, repeat_edge: bool) -> ImageF32 {
-    if radius <= 0 {
-        return src.clone();
-    }
-    let w = src.width as usize;
-    let h = src.height as usize;
-    let mut out = ImageF32::new(src.width, src.height);
-    let inv = 1.0 / (2 * radius + 1) as f32;
-
-    for x in 0..w {
-        let mut acc = [0.0_f32; 4];
-        for k in -radius..=radius {
-            let p = if repeat_edge {
-                src.get_pixel_clamped(x as i32, k)
-            } else {
-                src.get_pixel(x as i32, k)
-            };
-            for c in 0..4 {
-                acc[c] += p[c];
-            }
-        }
-        out.set_pixel(x as u32, 0, [acc[0] * inv, acc[1] * inv, acc[2] * inv, acc[3] * inv]);
-        for y in 1..h {
-            let old_y = y as i32 - radius - 1;
-            let new_y = y as i32 + radius;
-            let p_old = if repeat_edge { src.get_pixel_clamped(x as i32, old_y) } else { src.get_pixel(x as i32, old_y) };
-            let p_new = if repeat_edge { src.get_pixel_clamped(x as i32, new_y) } else { src.get_pixel(x as i32, new_y) };
-            for c in 0..4 {
-                acc[c] += p_new[c] - p_old[c];
-            }
-            out.set_pixel(x as u32, y as u32, [acc[0] * inv, acc[1] * inv, acc[2] * inv, acc[3] * inv]);
-        }
-    }
-    out
 }
 
 fn apply_gaussian(params: &HashMap<String, PropValue>, input: &ImageF32) -> ImageF32 {

@@ -363,27 +363,6 @@ pub fn gaussian_blur_mask(mask: &[f32], width: u32, height: u32, radius_x: f32, 
     )
 }
 
-#[allow(dead_code)]
-pub(crate) fn build_gaussian_kernel(radius: f32) -> Vec<f32> {
-    let sigma = (radius * 0.5).max(0.25);
-    let half = (sigma * 3.0).ceil().min(256.0) as i32;
-    let len = (half * 2 + 1) as usize;
-    let mut k = Vec::with_capacity(len);
-    let inv2s2 = 1.0 / (2.0 * sigma * sigma);
-    let mut sum = 0.0_f32;
-    for i in -half..=half {
-        let v = (-(i * i) as f32 * inv2s2).exp();
-        k.push(v);
-        sum += v;
-    }
-    if sum > 0.0 {
-        for v in &mut k {
-            *v /= sum;
-        }
-    }
-    k
-}
-
 /// Evaluates all masks on a layer at `time` and returns a combined alpha mask in `[0.0, 1.0]`
 /// (or `None` if no active non-`None` masks exist).
 pub fn evaluate_layer_masks(masks: &[Mask], width: u32, height: u32, time: f64) -> Option<Vec<f32>> {
