@@ -207,14 +207,14 @@ pub fn render_comp_frame_to_yuv_with_plan(
                 enum DirtyOp<'a> {
                     Solid(u32, f32, f32, [f32; 4], Mat2D, BlendMode, f32, u32),
                     Cached(u32, &'a ImageF32, Mat2D, bool, BlendMode, f32, u32),
+                    Owned(u32, ImageF32, Mat2D, bool, BlendMode, f32, u32),
                 }
                 let mut ops: Vec<DirtyOp<'_>> = Vec::with_capacity(layer_count);
+                let mut layer_rects: Vec<[usize; 4]> = Vec::with_capacity(layer_count);
                 let mut can_dirty = true;
-                let mut min_x = out_w as usize;
-                let mut min_y = out_h as usize;
-                let mut max_x = 0usize;
-                let mut max_y = 0usize;
                 let frame_seed = (time * comp.frame_rate.as_f64()).round() as i64;
+                let dummy_frame = RenderFrame::new(1, 1);
+                let empty_aux: HashMap<u64, ImageF32> = HashMap::new();
 
                 for idx in (0..layer_count).rev() {
                     let layer = &comp.layers[idx];
@@ -281,11 +281,7 @@ pub fn render_comp_frame_to_yuv_with_plan(
                             simg.height as f32,
                             DirtyOp::Cached(layer.uid as u32, simg, m, layer.quality_best, layer.blend_mode, opacity, seed),
                         )
-                    } else {
-                        let Some((img, org, es)) = p.get_source(comp_id, layer, time) else {
-                            can_dirty = false;
-                            break;
-                        };
+                    } else if let Some((img, org, es)) = p.get_source(comp_id, layer, time) {
                         if img.is_empty() {
                             continue;
                         }
@@ -305,6 +301,49 @@ pub fn render_comp_frame_to_yuv_with_plan(
                             img.height as f32,
                             DirtyOp::Cached(layer.uid as u32, img, m, layer.quality_best, layer.blend_mode, opacity, seed),
                         )
+                    } else if layer.kind == LayerKind::Precomp {
+                        let mut visited = HashSet::new();
+                        visited.insert(comp_id);
+                        let (img, org, es) = render_layer_local_source(
+                            project,
+                            comp,
+                            layer,
+                            idx,
+                            scale,
+                            time,
+                            opts,
+                            effect_runner,
+                            expr_eval,
+                            0,
+                            &mut visited,
+                            &dummy_frame,
+                            &empty_aux,
+                            plan,
+                        );
+                        if img.is_empty() {
+                            continue;
+                        }
+                        let w2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+                        let m = if (es - 1.0).abs() <= 1e-4 {
+                            Mat2D::scale(scale, scale).mul(w2d).mul(Mat2D::translate(-org[0], -org[1]))
+                        } else {
+                            let inv_e = 1.0 / es;
+                            Mat2D::scale(scale, scale)
+                                .mul(w2d)
+                                .mul(Mat2D::scale(inv_e, inv_e))
+                                .mul(Mat2D::translate(-org[0], -org[1]))
+                        };
+                        let sw_f = img.width as f32;
+                        let sh_f = img.height as f32;
+                        (
+                            m,
+                            sw_f,
+                            sh_f,
+                            DirtyOp::Owned(layer.uid as u32, img, m, layer.quality_best, layer.blend_mode, opacity, seed),
+                        )
+                    } else {
+                        can_dirty = false;
+                        break;
                     };
 
                     let corners = [
@@ -313,19 +352,24 @@ pub fn render_comp_frame_to_yuv_with_plan(
                         to_out.transform_point([sw, sh]),
                         to_out.transform_point([0.0, sh]),
                     ];
-                    let lx0 = (corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min).floor() - 2.0)
-                        .clamp(0.0, out_w as f32) as usize;
-                    let ly0 = (corners.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min).floor() - 2.0)
-                        .clamp(0.0, out_h as f32) as usize;
-                    let lx1 = (corners.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max).ceil() + 2.0)
-                        .clamp(0.0, out_w as f32) as usize;
-                    let ly1 = (corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).ceil() + 2.0)
-                        .clamp(0.0, out_h as f32) as usize;
+                    let lx0 = ((corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min).floor() - 2.0)
+                        .clamp(0.0, out_w as f32) as usize)
+                        & !1;
+                    let ly0 = ((corners.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min).floor() - 2.0)
+                        .clamp(0.0, out_h as f32) as usize)
+                        & !1;
+                    let lx1 = (((corners.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max).ceil() + 2.0)
+                        .clamp(0.0, out_w as f32) as usize
+                        + 1)
+                        & !1)
+                        .min(out_w as usize);
+                    let ly1 = (((corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).ceil() + 2.0)
+                        .clamp(0.0, out_h as f32) as usize
+                        + 1)
+                        & !1)
+                        .min(out_h as usize);
                     if lx0 < lx1 && ly0 < ly1 {
-                        min_x = min_x.min(lx0);
-                        min_y = min_y.min(ly0);
-                        max_x = max_x.max(lx1);
-                        max_y = max_y.max(ly1);
+                        layer_rects.push([lx0, ly0, lx1, ly1]);
                         ops.push(op);
                     }
                 }
@@ -335,22 +379,22 @@ pub fn render_comp_frame_to_yuv_with_plan(
                         Some(b) if b.width == out_w && b.height == out_h => b,
                         _ => ImageF32::new(out_w, out_h),
                     };
-                    if ops.is_empty() || min_x >= max_x || min_y >= max_y {
+                    if ops.is_empty() || layer_rects.is_empty() {
                         return (base_yuv.clone(), buf);
                     }
-                    let rx0 = min_x & !1;
-                    let ry0 = min_y & !1;
-                    let rx1 = ((max_x + 1) & !1).min(out_w as usize);
-                    let ry1 = ((max_y + 1) & !1).min(out_h as usize);
-                    let dirty_area = (rx1 - rx0) * (ry1 - ry0);
+                    // Sum per-layer dirty rect areas so disjoint corner elements (e.g. 4K title +
+                    // bottom progress bar + stat cards) avoid restoring/converting the empty center.
+                    let sum_area: usize = layer_rects.iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum();
                     let full_area = (out_w as usize) * (out_h as usize);
-                    if dirty_area * 100 < full_area * 75 {
+                    if sum_area * 100 < full_area * 75 {
                         let row_stride = out_w as usize * 4;
-                        let x_off0 = rx0 * 4;
-                        let x_off1 = rx1 * 4;
-                        for y in ry0..ry1 {
-                            let r = y * row_stride;
-                            buf.data[r + x_off0..r + x_off1].copy_from_slice(&base_img.data[r + x_off0..r + x_off1]);
+                        for &[rx0, ry0, rx1, ry1] in &layer_rects {
+                            let x_off0 = rx0 * 4;
+                            let x_off1 = rx1 * 4;
+                            for y in ry0..ry1 {
+                                let r = y * row_stride;
+                                buf.data[r + x_off0..r + x_off1].copy_from_slice(&base_img.data[r + x_off0..r + x_off1]);
+                            }
                         }
                         for op in ops {
                             match op {
@@ -360,16 +404,21 @@ pub fn render_comp_frame_to_yuv_with_plan(
                                 DirtyOp::Cached(uid, img, m, qb, mode, opacity, seed) => {
                                     composite_warped_direct(&mut buf, None, uid, img, m, qb, mode, opacity, seed, false);
                                 }
+                                DirtyOp::Owned(uid, img, m, qb, mode, opacity, seed) => {
+                                    composite_warped_direct(&mut buf, None, uid, &img, m, qb, mode, opacity, seed, false);
+                                }
                             }
                         }
                         let mut yuv = base_yuv.clone();
-                        crate::export::craft_codecs::patch_yuv420_rect(
-                            &mut yuv,
-                            &buf.data,
-                            out_w as usize,
-                            out_h as usize,
-                            [rx0, ry0, rx1, ry1],
-                        );
+                        for &rect in &layer_rects {
+                            crate::export::craft_codecs::patch_yuv420_rect(
+                                &mut yuv,
+                                &buf.data,
+                                out_w as usize,
+                                out_h as usize,
+                                rect,
+                            );
+                        }
                         return (yuv, buf);
                     }
                     reuse_buf = Some(buf);
@@ -3078,7 +3127,7 @@ fn composite_yuv420_warped_direct(
             let ix0 = sx as usize;
             let ix1 = (ix0 + 1).min(sw_max);
             let fx = if quality_best { sx - ix0 as f32 } else { 0.0 };
-            let cx = (sx * 0.5).clamp(0.0, cw_max as f32);
+            let cx = (sx * 0.5 - 0.25).clamp(0.0, cw_max as f32);
             let cx0 = cx as usize;
             let cx1 = (cx0 + 1).min(cw_max);
             let cfx = if quality_best { cx - cx0 as f32 } else { 0.0 };
@@ -3094,7 +3143,7 @@ fn composite_yuv420_warped_direct(
         let iy1 = (iy0 + 1).min(sh_max);
         let fy = if quality_best { sy - iy0 as f32 } else { 0.0 };
         let wy0 = 1.0 - fy;
-        let cy = (sy * 0.5).clamp(0.0, ch_max as f32);
+        let cy = (sy * 0.5 - 0.25).clamp(0.0, ch_max as f32);
         let cy0 = cy as usize;
         let cy1 = (cy0 + 1).min(ch_max);
         let cfy = if quality_best { cy - cy0 as f32 } else { 0.0 };

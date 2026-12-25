@@ -1413,7 +1413,7 @@ pub fn render_video_streaming_project(
             }
             StreamingVideoFormat::H264 if !encode_cfg.intra_only => {
                 if encode_cfg.bframes == 0 && times.len() >= 16 {
-                    let min_gop = if encode_cfg.bitrate_kbps.is_some() { 24 } else { 14 };
+                    let min_gop = if encode_cfg.bitrate_kbps.is_some() { 32 } else { 14 };
                     let gop_len = encode_cfg
                         .keyint
                         .map(|k| (k as usize).max(12))
