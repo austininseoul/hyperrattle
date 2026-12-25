@@ -2161,7 +2161,7 @@ fn flush_3d_bin(
             9
         },
         compute_object_ids: frame.object_ids.is_some(),
-        compute_normals: frame.normals.is_some(),
+        compute_normals: frame.object_ids.is_some(),
     };
     render_3d_scene(cards, lights, &cam, &scene_opts, frame);
 }

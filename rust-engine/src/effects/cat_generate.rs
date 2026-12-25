@@ -1054,7 +1054,7 @@ pub fn apply(
 
             // Fast L3-resident 2x radial ray accumulation: radial light rays are inherently
             // low-pass blurred along rays, while `orig` stays 100% sharp full resolution.
-            if iw >= 320 && ih >= 180 && ray_len >= 0.08 {
+            if iw * ih >= 300_000 && ray_len >= 0.08 {
                 let dw = iw.div_ceil(2);
                 let dh = ih.div_ceil(2);
                 let full_row = iw * 4;

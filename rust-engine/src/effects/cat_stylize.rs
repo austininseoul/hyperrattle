@@ -683,22 +683,51 @@ pub fn apply(
                 bright.chunks_exact_mut(roi_row).enumerate().for_each(extract_row);
             }
 
-            let halo1 = crate::model::kernels::gaussian_blur_4ch(
-                &bright,
-                rw,
-                rh,
-                sigma1,
-                sigma1,
-                crate::model::kernels::Edge::Clamp,
-            );
-            let halo2 = crate::model::kernels::gaussian_blur_4ch(
-                &bright,
-                rw,
-                rh,
-                sigma2,
-                sigma2,
-                crate::model::kernels::Edge::Clamp,
-            );
+            let (halo1, halo2) = if rw * rh <= 200_000 {
+                let r1 = (sigma1 * 2.6).ceil().clamp(1.0, 48.0) as i32;
+                let r2 = (sigma2 * 2.6).ceil().clamp(1.0, 48.0) as i32;
+                let k1 = crate::model::kernels::gaussian_weights(sigma1, r1);
+                let k2 = crate::model::kernels::gaussian_weights(sigma2, r2);
+                (
+                    crate::model::kernels::convolve_separable(
+                        &bright,
+                        rw,
+                        rh,
+                        4,
+                        Some(&k1),
+                        Some(&k1),
+                        crate::model::kernels::Edge::Clamp,
+                    ),
+                    crate::model::kernels::convolve_separable(
+                        &bright,
+                        rw,
+                        rh,
+                        4,
+                        Some(&k2),
+                        Some(&k2),
+                        crate::model::kernels::Edge::Clamp,
+                    ),
+                )
+            } else {
+                (
+                    crate::model::kernels::gaussian_blur_4ch(
+                        &bright,
+                        rw,
+                        rh,
+                        sigma1,
+                        sigma1,
+                        crate::model::kernels::Edge::Clamp,
+                    ),
+                    crate::model::kernels::gaussian_blur_4ch(
+                        &bright,
+                        rw,
+                        rh,
+                        sigma2,
+                        sigma2,
+                        crate::model::kernels::Edge::Clamp,
+                    ),
+                )
+            };
 
             let mut out = if comp_orig == 2 {
                 ImageF32::new(input.width, input.height)

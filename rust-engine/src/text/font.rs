@@ -348,9 +348,7 @@ impl FontFace {
     }
 
     fn get_metrics(&self) -> Option<&FastFontMetrics> {
-        if self.source.is_none() {
-            return None;
-        }
+        self.source.as_ref()?;
         self.metrics
             .get_or_init(|| match self.source.as_ref()? {
                 #[cfg(feature = "embedded-fonts")]

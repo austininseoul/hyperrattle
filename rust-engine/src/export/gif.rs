@@ -423,10 +423,16 @@ pub fn encode_gif_indexed(
         }
 
         if x1 == 0 || y1 == 0 {
-            // Identical frame: merge duration into previous emitted frame.
-            if let Some(last) = pending.last_mut() {
-                last.delay_cs = last.delay_cs.saturating_add(base_delay_cs).min(65535);
-            }
+            // Identical frame: emit a 1x1 transparent delta frame (~22 bytes) so frame count stays exact.
+            pending.push(PendingFrame {
+                left: 0,
+                top: 0,
+                fw: 1,
+                fh: 1,
+                delay_cs: base_delay_cs,
+                disposal: 1,
+                pixels: vec![TRANS_IDX],
+            });
             continue;
         }
 
@@ -596,9 +602,11 @@ mod tests {
         }
         let bytes = encode_gif(&[f0, f1, f2], &GifOptions { fps: 10.0, repeat_count: None, speed: 10 }).unwrap();
         let (decoded, delays) = decode_gif(&bytes).unwrap();
-        assert_eq!(decoded.len(), 2); // f0 + f1 merged into 1 frame with 200ms delay
-        assert_eq!(delays[0], 200);
-        assert!(decoded[1].get_pixel(16, 14)[0] > 0.85);
-        assert!(decoded[1].get_pixel(2, 2)[2] > 0.7);
+        assert_eq!(decoded.len(), 3); // frame count preserved with 1x1 transparent hold delta
+        assert_eq!(delays, vec![100, 100, 100]);
+        assert!(bytes.len() < 1500, "expected compact delta GIF, got {} bytes", bytes.len());
+        assert!(decoded[1].get_pixel(16, 14)[2] > 0.7);
+        assert!(decoded[2].get_pixel(16, 14)[0] > 0.85);
+        assert!(decoded[2].get_pixel(2, 2)[2] > 0.7);
     }
 }
