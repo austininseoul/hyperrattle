@@ -129,6 +129,66 @@ def has_panic(rc: int, err_text: str) -> str | None:
     return None
 
 
+
+def read_png_rgba_pixel(path: Path, x: int, y: int) -> tuple[int, int, int, int]:
+    """Pure-stdlib 8-bit RGB/RGBA PNG pixel reader (zero Pillow dependency)."""
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+    pos = 8
+    w = h = bit_depth = color_type = 0
+    idat = bytearray()
+    while pos + 8 <= len(data):
+        ln, tag = struct.unpack(">I4s", data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + ln]
+        pos += 12 + ln
+        if tag == b"IHDR":
+            w, h, bit_depth, color_type = struct.unpack(">IIBB", chunk[:10])
+        elif tag == b"IDAT":
+            idat.extend(chunk)
+        elif tag == b"IEND":
+            break
+    assert bit_depth == 8 and color_type in (2, 6), f"unsupported PNG mode {bit_depth}/{color_type}"
+    bpp = 4 if color_type == 6 else 3
+    stride = w * bpp
+    raw = zlib.decompress(bytes(idat))
+    prev = bytearray(stride)
+    cur = bytearray(stride)
+    for row in range(y + 1):
+        base = row * (stride + 1)
+        ftype = raw[base]
+        row_in = raw[base + 1:base + 1 + stride]
+        if ftype == 0:
+            cur[:] = row_in
+        elif ftype == 1:
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (row_in[i] + a) & 0xFF
+        elif ftype == 2:
+            for i in range(stride):
+                cur[i] = (row_in[i] + prev[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (row_in[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:
+            for i in range(stride):
+                a = cur[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                pa = abs(b - c)
+                pb = abs(a - c)
+                pc = abs(a + b - 2 * c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                cur[i] = (row_in[i] + pr) & 0xFF
+        else:
+            raise ValueError(f"unknown PNG filter {ftype}")
+        prev[:] = cur
+    off = x * bpp
+    if bpp == 4:
+        return (cur[off], cur[off + 1], cur[off + 2], cur[off + 3])
+    return (cur[off], cur[off + 1], cur[off + 2], 255)
+
+
 def make_minimal_png(w: int = 8, h: int = 8, rgba: tuple[int, int, int, int] = (20, 120, 255, 255)) -> bytes:
     def chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
@@ -764,10 +824,8 @@ def sc_merge_webm_alpha_bottom_bg(ctx: Context, work: Path, tmp: Path, seed: int
     if to or p or rc != 0:
         return res("merge_webm_alpha_bottom_bg", "merge", seed, False, p or "render_failed", f"rc={rc}", t0, err)
     try:
-        from PIL import Image
-        im = Image.open(out_png).convert("RGBA")
-        left = im.getpixel((40, 45))
-        right = im.getpixel((120, 45))
+        left = read_png_rgba_pixel(out_png, 40, 45)
+        right = read_png_rgba_pixel(out_png, 120, 45)
         if ctx.capture_dir:
             shutil.copyfile(out_png, ctx.capture_dir / "merge_webm_alpha_bottom_bg.png")
         if not (left[0] < 40 and left[1] > 210 and left[2] > 210):
@@ -1143,11 +1201,9 @@ def sc_odd_width_hevc_vp9_shear(ctx: Context, work: Path, tmp: Path, seed: int) 
             dec_png = work / f"odd65_{fmt}.png"
             ff = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(out_vid), "-vframes", "1", str(dec_png)], capture_output=True)
             if ff.returncode == 0 and dec_png.exists():
-                from PIL import Image
-                im = Image.open(dec_png).convert("RGB")
                 # Check bottom-left (10, 56) is STILL white (>200) and bottom-right (50, 56) is STILL black (<55)
-                bl = im.getpixel((10, 56))
-                br = im.getpixel((50, 56))
+                bl = read_png_rgba_pixel(dec_png, 10, 56)
+                br = read_png_rgba_pixel(dec_png, 50, 56)
                 if ctx.capture_dir and fmt == "webm":
                     shutil.copyfile(dec_png, ctx.capture_dir / "odd_width_vp9_shear.png")
                 if bl[0] < 180 or br[0] > 75:
