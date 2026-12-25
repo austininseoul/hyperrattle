@@ -42,7 +42,7 @@ pub fn engine_font_family(css_family: &str) -> String {
         if norm == "jetbrainsmono" {
             return MONO.to_string();
         }
-        if global_font_library().loaded_faces().any(|(family, _)| family == norm) {
+        if global_font_library().has_family(&norm) {
             return name.to_string();
         }
         if is_monospace(&norm) {

@@ -100,6 +100,8 @@ impl FontFace {
 /// and graceful fallback to built-in crisp 8x12 procedural ASCII glyphs.
 pub struct FontLibrary {
     faces: Vec<FontFace>,
+    allow_system_scan: bool,
+    system_faces: OnceLock<Vec<FontFace>>,
     cache: RwLock<HashMap<GlyphCacheKey, GlyphBitmap>>,
 }
 
@@ -132,6 +134,8 @@ impl FontLibrary {
     pub fn empty() -> Self {
         Self {
             faces: Vec::new(),
+            allow_system_scan: false,
+            system_faces: OnceLock::new(),
             cache: RwLock::new(HashMap::new()),
         }
     }
@@ -173,12 +177,7 @@ impl FontLibrary {
             lib.load_embedded_fonts();
         }
 
-        for sys_dir in [Path::new("/usr/local/share/fonts"), Path::new("/usr/share/fonts")] {
-            if sys_dir.is_dir() {
-                let _ = lib.load_from_dir_recursive_inner(sys_dir, 0, &mut visited);
-            }
-        }
-
+        lib.allow_system_scan = true;
         lib
     }
 
@@ -361,7 +360,7 @@ impl FontLibrary {
                 return cached.clone();
             }
 
-            let primary = self.faces[face_idx].get_font();
+            let primary = self.face_at(face_idx).and_then(|f| f.get_font());
             // If glyph is missing in the primary face, try already-loaded faces first, then lazy faces, then procedural.
             let bitmap = if let Some(font) = primary
                 && (font.lookup_glyph_index(ch) != 0 || ch.is_whitespace())
@@ -422,7 +421,7 @@ impl FontLibrary {
     pub fn advance_width(&self, family: &str, style: &str, ch: char, px_size: f32) -> f32 {
         let px = px_size.max(1.0);
         if let Some(face_idx) = self.resolve_face_index(family, style) {
-            if let Some(font) = self.faces[face_idx].get_font()
+            if let Some(font) = self.face_at(face_idx).and_then(|f| f.get_font())
                 && (font.lookup_glyph_index(ch) != 0 || ch.is_whitespace())
             {
                 return font.metrics(ch, px).advance_width;
@@ -454,7 +453,7 @@ impl FontLibrary {
     pub fn line_metrics(&self, family: &str, style: &str, px_size: f32) -> (f32, f32, f32) {
         let px = px_size.max(1.0);
         if let Some(face_idx) = self.resolve_face_index(family, style)
-            && let Some(font) = self.faces[face_idx].get_font()
+            && let Some(font) = self.face_at(face_idx).and_then(|f| f.get_font())
             && let Some(m) = font.horizontal_line_metrics(px)
         {
             return (m.ascent, m.descent, m.line_gap);
@@ -466,25 +465,96 @@ impl FontLibrary {
     pub fn kern(&self, family: &str, style: &str, a: char, b: char, px_size: f32) -> f32 {
         let px = px_size.max(1.0);
         if let Some(face_idx) = self.resolve_face_index(family, style)
-            && let Some(font) = self.faces[face_idx].get_font()
+            && let Some(font) = self.face_at(face_idx).and_then(|f| f.get_font())
         {
             return font.horizontal_kern(a, b, px).unwrap_or(0.0);
         }
         0.0
     }
 
-    fn resolve_face_index(&self, family: &str, style: &str) -> Option<usize> {
-        if self.faces.is_empty() {
-            return None;
+    fn system_faces(&self) -> &[FontFace] {
+        if !self.allow_system_scan {
+            return &[];
         }
+        self.system_faces
+            .get_or_init(|| {
+                let mut tmp = FontLibrary::empty();
+                let mut visited = HashSet::new();
+                for sys_dir in [Path::new("/usr/local/share/fonts"), Path::new("/usr/share/fonts")] {
+                    if sys_dir.is_dir() {
+                        let _ = tmp.load_from_dir_recursive_inner(sys_dir, 0, &mut visited);
+                    }
+                }
+                tmp.faces
+            })
+            .as_slice()
+    }
+
+    fn face_at(&self, idx: usize) -> Option<&FontFace> {
+        if idx < self.faces.len() {
+            self.faces.get(idx)
+        } else {
+            self.system_faces().get(idx - self.faces.len())
+        }
+    }
+
+    /// Returns true if `family_norm` exists in project/embedded faces or (for explicit custom names) system fonts.
+    pub fn has_family(&self, family_norm: &str) -> bool {
+        if self.faces.iter().any(|f| f.family_norm == family_norm) {
+            return true;
+        }
+        if matches!(
+            family_norm,
+            "" | "sansserif"
+                | "sans"
+                | "serif"
+                | "monospace"
+                | "mono"
+                | "systemui"
+                | "uisansserif"
+                | "uimonospace"
+                | "applesystem"
+                | "blinkmacsystemfont"
+                | "segoeui"
+                | "roboto"
+                | "helveticaneue"
+                | "helvetica"
+                | "arial"
+        ) {
+            return false;
+        }
+        self.system_faces().iter().any(|f| f.family_norm == family_norm)
+    }
+
+    fn best_in_slice<F>(faces: &[FontFace], predicate: F, target_weight: u16, target_italic: bool) -> Option<usize>
+    where
+        F: Fn(&FontFace) -> bool,
+    {
+        let mut best: Option<(usize, u32)> = None;
+        for (idx, face) in faces.iter().enumerate() {
+            if !predicate(face) {
+                continue;
+            }
+            let italic_pen = if face.italic == target_italic { 0 } else { 500 };
+            let weight_diff = (face.weight as i32 - target_weight as i32).unsigned_abs();
+            let score = italic_pen + weight_diff;
+            if best.is_none_or(|(_, b)| score < b) {
+                best = Some((idx, score));
+            }
+        }
+        best.map(|(idx, _)| idx)
+    }
+
+    fn resolve_face_index(&self, family: &str, style: &str) -> Option<usize> {
         let raw_family = normalize_family(family);
         let target_family = canonical_family_alias(family);
         let (target_weight, target_italic) = parse_style(style);
 
-        // 1. Exact match on the requested family name if loaded directly (e.g. system or project fonts).
+        // 1. Exact match on project / embedded faces first (zero /usr/share/fonts walk for Inter / JetBrains Mono).
         if !raw_family.is_empty()
             && raw_family != target_family
-            && let Some(idx) = self.best_face_matching(
+            && let Some(idx) = Self::best_in_slice(
+                &self.faces,
                 |f| f.family_norm == raw_family,
                 target_weight,
                 target_italic,
@@ -493,13 +563,56 @@ impl FontLibrary {
             return Some(idx);
         }
 
-        // 2. Exact canonical alias match.
-        if let Some(idx) = self.best_face_matching(
+        let is_generic_or_embedded = matches!(
+            raw_family.as_str(),
+            "" | "inter"
+                | "jetbrainsmono"
+                | "sansserif"
+                | "sans"
+                | "monospace"
+                | "mono"
+                | "systemui"
+                | "uisansserif"
+                | "uimonospace"
+                | "applesystem"
+                | "blinkmacsystemfont"
+                | "segoeui"
+                | "roboto"
+                | "helveticaneue"
+                | "helvetica"
+                | "arial"
+        );
+
+        if !is_generic_or_embedded && !raw_family.is_empty() {
+            let sys = self.system_faces();
+            if let Some(si) = Self::best_in_slice(sys, |f| f.family_norm == raw_family, target_weight, target_italic) {
+                return Some(self.faces.len() + si);
+            }
+        }
+
+        // 2. Exact canonical alias match in project / embedded faces.
+        if let Some(idx) = Self::best_in_slice(
+            &self.faces,
             |f| f.family_norm == target_family,
             target_weight,
             target_italic,
         ) {
             return Some(idx);
+        }
+
+        if self.allow_system_scan {
+            let sys = self.system_faces();
+            if let Some(si) = Self::best_in_slice(sys, |f| f.family_norm == target_family, target_weight, target_italic) {
+                return Some(self.faces.len() + si);
+            }
+        }
+        if self.faces.is_empty() {
+            let sys = self.system_faces();
+            if !sys.is_empty() {
+                return Self::best_in_slice(sys, |_| true, target_weight, target_italic)
+                    .map(|si| self.faces.len() + si);
+            }
+            return None;
         }
 
         // 2. Partial substring match on normalized family name.
