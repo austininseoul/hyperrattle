@@ -110,6 +110,18 @@ pub fn gpu_fallbacks() -> u64 {
     GPU_FALLBACKS.load(Ordering::Relaxed)
 }
 
+/// Returns `(bind_group_creates, bind_group_hits)` across the GPU engine's cached BindGroups.
+pub fn gpu_bind_group_stats() -> (u64, u64) {
+    #[cfg(feature = "gpu")]
+    {
+        engine::bind_group_stats()
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        (0, 0)
+    }
+}
+
 #[cfg(feature = "gpu")]
 fn record_gpu_dispatch() {
     GPU_DISPATCHES.fetch_add(1, Ordering::Relaxed);
