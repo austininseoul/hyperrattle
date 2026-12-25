@@ -1,5 +1,5 @@
 //! Local asset resolution and import into an engine [`Project`].
-use std::hash::{DefaultHasher, Hasher};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rattlefx_engine::aep::import::{import_aep as read_aep, import_aepx};
 use rattlefx_engine::compositor::shapes::render_shape_layer_scaled;
 use rattlefx_engine::export::gif::decode_gif;
-use rattlefx_engine::export::image_io::{decode_image_with_ext, encode_png};
+use rattlefx_engine::export::image_io::decode_image_with_ext;
+#[cfg(test)]
+use rattlefx_engine::export::image_io::encode_png;
 use rattlefx_engine::lottie::import::{LottieImportReport, import_dotlottie, import_lottie_json};
 use rattlefx_engine::model::{
     Comp, FootageItem, FootageKind, FrameRate, ImageF32, Layer, LineCap, LineJoin, Project, ProjectItem, PropValue, ShapeItem,
@@ -122,7 +124,7 @@ fn base64_decode(input: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn materialise_data_uri(src: &str) -> Result<PathBuf, String> {
+fn decode_data_uri(src: &str) -> Result<(Vec<u8>, &'static str), String> {
     let bad = |why: &str| format!("invalid data URI ({why}): {}", short(src));
     let (meta, payload) = src.get(5..).and_then(|s| s.split_once(',')).ok_or_else(|| bad("missing ','"))?;
     let meta = meta.to_ascii_lowercase();
@@ -144,6 +146,17 @@ fn materialise_data_uri(src: &str) -> Result<PathBuf, String> {
         "video/quicktime" => "mov",
         _ => sniff_extension(&bytes),
     };
+    Ok((bytes, ext))
+}
+
+fn virtual_mem_path(bytes: &[u8], ext: &str) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytes);
+    PathBuf::from(format!("mem://hyperframes-bridge/{:016x}-{}.{ext}", hasher.finish(), bytes.len()))
+}
+
+fn materialise_data_uri(src: &str) -> Result<PathBuf, String> {
+    let (bytes, ext) = decode_data_uri(src)?;
     write_temp(&bytes, ext)
 }
 
@@ -197,6 +210,12 @@ fn file_name(path: &Path) -> String {
 }
 
 fn load(src: &str, base: Option<&Path>) -> Result<(PathBuf, Vec<u8>), String> {
+    let trimmed = src.trim();
+    if trimmed.split_once(':').is_some_and(|(s, _)| s.eq_ignore_ascii_case("data")) {
+        let (bytes, ext) = decode_data_uri(trimmed)?;
+        let path = virtual_mem_path(&bytes, ext);
+        return Ok((path, bytes));
+    }
     let path = resolve_src(src, base)?;
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", short(src)))?;
     Ok((path, bytes))
@@ -327,6 +346,27 @@ fn probe_image_header_size(path: &Path) -> Option<(f64, f64)> {
 
 /// Natural pixel size of an image / svg / lottie / video source.
 pub fn natural_size(src: &str, base_dir: Option<&Path>) -> Option<(f64, f64)> {
+    let trimmed = src.trim();
+    if trimmed.split_once(':').is_some_and(|(s, _)| s.eq_ignore_ascii_case("data")) {
+        let (bytes, ext) = decode_data_uri(trimmed).ok()?;
+        return match ext {
+            "mp4" | "m4v" | "mov" => mp4_info(&bytes).size,
+            "svg" => svg_size(&String::from_utf8_lossy(&bytes)),
+            "json" => {
+                let root: Value = serde_json::from_slice(&bytes).ok()?;
+                Some((root.get("w")?.as_f64()?, root.get("h")?.as_f64()?))
+            }
+            "lottie" => {
+                let report = import_dotlottie(&bytes, 1).ok()?;
+                Some((f64::from(report.comp.width), f64::from(report.comp.height)))
+            }
+            "webm" | "mkv" => webm_info(&bytes).size,
+            ext => {
+                let image = decode_image_with_ext(&bytes, ext).ok()?;
+                Some((f64::from(image.width), f64::from(image.height)))
+            }
+        };
+    }
     let path = resolve_src(src, base_dir).ok()?;
     match extension(&path).as_str() {
         "mp4" | "m4v" | "mov" => {
@@ -375,6 +415,23 @@ pub fn natural_size(src: &str, base_dir: Option<&Path>) -> Option<(f64, f64)> {
 
 /// Natural duration in seconds of audio / video / lottie / gif.
 pub fn natural_duration(src: &str, base_dir: Option<&Path>) -> Option<f64> {
+    let trimmed = src.trim();
+    if trimmed.split_once(':').is_some_and(|(s, _)| s.eq_ignore_ascii_case("data")) {
+        let (bytes, ext) = decode_data_uri(trimmed).ok()?;
+        return match ext {
+            "mp4" | "m4v" | "mov" | "m4a" => mp4_info(&bytes).duration,
+            "gif" => gif_duration(&decode_gif(&bytes).ok()?.1),
+            "json" => {
+                let root: Value = serde_json::from_slice(&bytes).ok()?;
+                let rate = root.get("fr")?.as_f64().filter(|r| *r > 0.0)?;
+                let start = root.get("ip").and_then(Value::as_f64).unwrap_or(0.0);
+                Some((root.get("op")?.as_f64()? - start) / rate)
+            }
+            "lottie" => Some(import_dotlottie(&bytes, 1).ok()?.comp.duration),
+            "webm" | "mkv" => webm_info(&bytes).duration,
+            _ => decode_pcm(&bytes).ok().map(|c| c.duration_secs()),
+        };
+    }
     let path = resolve_src(src, base_dir).ok()?;
     match extension(&path).as_str() {
         "mp4" | "m4v" | "mov" | "m4a" => {
@@ -518,12 +575,11 @@ pub fn import_image(p: &mut Project, src: &str, base: Option<&Path>) -> Result<I
         return Ok(found);
     }
     let (path, image) = if svg {
-        // The footage path is the rasterised PNG so the engine can reload it.
-        let image = rasterise_svg(p, &String::from_utf8_lossy(&bytes), &mut warnings)?;
-        let path = write_temp(&encode_png(&image)?, "png")?;
+        let path = virtual_mem_path(&bytes, "svg.png");
         if let Some(found) = existing_footage(p, &path) {
             return Ok(Imported { warnings, ..found });
         }
+        let image = rasterise_svg(p, &String::from_utf8_lossy(&bytes), &mut warnings)?;
         (path, image)
     } else {
         let image = decode_image_with_ext(&bytes, &ext).map_err(|e| format!("cannot decode image {}: {e}", short(src)))?;
@@ -549,8 +605,10 @@ fn import_animated_gif(
     let mut start = 0.0;
     for (i, frame) in frames.into_iter().enumerate() {
         let name = format!("{} {}", file_name(source), i + 1);
-        // Each frame needs its own file so that a saved project can reload it.
-        let path = write_temp(&encode_png(&frame)?, "png")?;
+        let mut h = DefaultHasher::new();
+        source.hash(&mut h);
+        i.hash(&mut h);
+        let path = PathBuf::from(format!("mem://hyperframes-bridge/gif-{:016x}-{i}.png", h.finish()));
         let item = match existing_footage(p, &path) {
             Some(found) => found.item_id,
             None => {

@@ -133,6 +133,9 @@ pub fn frame_state_fingerprint(
             }
             let Some(pl) = comp.layers.iter().find(|l| l.uid == pid) else { break };
             if pl.transform.position.expression.is_some()
+                || pl.transform.position_x.as_ref().is_some_and(|p| p.expression.is_some())
+                || pl.transform.position_y.as_ref().is_some_and(|p| p.expression.is_some())
+                || pl.transform.position_z.as_ref().is_some_and(|p| p.expression.is_some())
                 || pl.transform.scale.expression.is_some()
                 || pl.transform.z_rotation.expression.is_some()
                 || pl.transform.anchor_point.expression.is_some()
@@ -145,6 +148,9 @@ pub fn frame_state_fingerprint(
             .clamp(0.0, 1.0) as f32;
         if opacity <= 1e-6 {
             continue;
+        }
+        if layer.blend_mode == BlendMode::DancingDissolve {
+            return None;
         }
         let has_styles = layer.layer_styles.iter().any(|s| s.enabled());
         let is_plain_solid = !has_styles
@@ -1664,6 +1670,11 @@ fn render_comp_recursive(
                             .and_then(|sid| project.footage_by_id(sid))
                             .and_then(|f| f.cached_video.as_ref())
                             .is_some_and(|v| {
+                                // Never skip comp background clear if video carries an alpha plane (e.g. WebM VP9+alpha)
+                                // or RGBA frames that may have transparency.
+                                if v.frames.iter().any(|f| f.a.is_some()) {
+                                    return false;
+                                }
                                 let op = eval_prop_f64(project, comp, l, &l.transform.opacity, time, opts, expr_eval, 100.0);
                                 if op < 99.99 {
                                     return false;
