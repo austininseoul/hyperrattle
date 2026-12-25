@@ -40,21 +40,27 @@ struct Input {
 
 impl Input {
     fn open(path: &Path) -> Result<Self, HfError> {
+        Self::open_with_comp(path, None)
+    }
+
+    fn open_with_comp(path: &Path, comp: Option<&str>) -> Result<Self, HfError> {
         let path = resolve_html_path(path)?;
         let ext = ext_of(&path);
         if !matches!(ext.as_str(), "html" | "htm" | "ecproj") {
             return Err(HfError::new("unsupported-input", format!("Cannot read {} as a composition", path.display()))
                 .with_hint("Pass a project directory, an .html or an .ecproj file"));
         }
+        let absolute = fs::canonicalize(&path).map_err(|e| io_error(&path, &e))?;
+        let dir = absolute.parent().unwrap_or(Path::new("/")).to_path_buf();
         let text = read_text(&path)?;
         load_project_fonts(&path);
         let source = if ext == "ecproj" {
-            Source::Ecproj(Box::new(Project::load_ecproj_str(&text).map_err(|e| HfError::new("invalid-ecproj", e))?))
+            let project = Project::load_ecproj_str_with_base_for_comp(&text, Some(&dir), comp)
+                .map_err(|e| HfError::new("invalid-ecproj", e))?;
+            Source::Ecproj(Box::new(project))
         } else {
             Source::Html(text)
         };
-        let absolute = fs::canonicalize(&path).map_err(|e| io_error(&path, &e))?;
-        let dir = absolute.parent().unwrap_or(Path::new("/")).to_path_buf();
         Ok(Self { path, dir, source })
     }
 
@@ -124,7 +130,7 @@ pub fn render(a: &RenderArgs) -> CmdResult {
 
     let started = Instant::now();
     let input_path = resolve_render_input(&a.path, a.composition.as_deref());
-    let input = Input::open(&input_path)?;
+    let input = Input::open_with_comp(&input_path, a.comp.as_deref())?;
     if a.strict
         && let Source::Html(html) = &input.source
     {
@@ -189,7 +195,7 @@ pub fn snapshot(a: &SnapshotArgs) -> CmdResult {
     {
         return Err(usage_error(format!("The contact sheet is a PNG file, not {}", sheet.display())));
     }
-    let input = Input::open(&a.path)?;
+    let input = Input::open_with_comp(&a.path, a.comp.as_deref())?;
     let project = input.project()?;
     let comp = project.active_comp().ok_or_else(no_comp)?;
     let mut times = if a.at.is_empty() { spread_times(a.count.map_or(DEFAULT_SNAPSHOT_COUNT, |n| n as usize), comp.duration) } else { a.at.clone() };

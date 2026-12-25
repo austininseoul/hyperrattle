@@ -135,14 +135,16 @@ fn ecproj_is_not_html() -> TestResult {
     let op = r#"{"op":"set_text","element_id":"title","text":"a"}"#;
     for args in [
         &["check", "p.ecproj", "--json"][..],
-        &["info", "p.ecproj", "--json"],
-        &["timeline", "p.ecproj", "--json"],
         &["preview", "p.ecproj", "--port", "0", "--json"],
         &["patch", "p.ecproj", "--op", op, "--json"],
         &["add", "kinetic-title", "--into", "p.ecproj", "--json"],
     ] {
         let (code, v) = json_run(&d, args)?;
         assert_eq!((code, &v["error"]["code"]), (1, &json!("unsupported-input")), "{args:?}: {v}");
+    }
+    for args in [&["info", "p.ecproj", "--json"][..], &["timeline", "p.ecproj", "--json"]] {
+        let (code, v) = json_run(&d, args)?;
+        assert_eq!(code, 0, "{args:?}: {v}");
     }
     Ok(())
 }

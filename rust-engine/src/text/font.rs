@@ -48,6 +48,8 @@ struct GlyphCacheKey {
 
 struct FontFace {
     family_norm: String,
+    face_aliases: Vec<String>,
+    family_aliases: Vec<String>,
     weight: u16,
     italic: bool,
     font: Font,
@@ -230,25 +232,45 @@ impl FontLibrary {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Unknown");
-        let (family, style) = split_filename_family_style(stem);
-        let family_norm = normalize_family(&family);
-        let (weight, italic) = parse_style(&style);
-        if self.has_face(&family_norm, weight, italic) {
+        let (family, style, has_explicit_style) = split_filename_family_style(stem);
+        let stem_norm = normalize_family(stem);
+        if !stem_norm.is_empty()
+            && self
+                .faces
+                .iter()
+                .any(|f| f.face_aliases.iter().any(|a| a == &stem_norm))
+        {
             return false;
         }
         let Ok(bytes) = std::fs::read(path) else {
             return false;
         };
-        let loaded = self.register_font_bytes(&family, &style, &bytes);
-        if loaded && !stem.eq_ignore_ascii_case(&family) {
-            let stem_norm = normalize_family(stem);
-            if !self.has_face(&stem_norm, weight, italic) {
-                let _ = self.register_font_bytes(stem, &style, &bytes);
-            }
+        let (mut face_aliases, family_aliases, ot_weight, ot_italic) =
+            extract_opentype_metadata(&bytes);
+        if !stem_norm.is_empty() && !face_aliases.contains(&stem_norm) {
+            face_aliases.push(stem_norm);
         }
-        loaded
+        if face_aliases
+            .iter()
+            .any(|a| self.faces.iter().any(|f| f.face_aliases.iter().any(|e| e == a)))
+        {
+            return false;
+        }
+        let (parsed_weight, parsed_italic) = parse_style(&style);
+        let weight = if has_explicit_style {
+            parsed_weight
+        } else {
+            ot_weight.unwrap_or(parsed_weight)
+        };
+        let italic = if has_explicit_style {
+            parsed_italic
+        } else {
+            ot_italic.unwrap_or(parsed_italic)
+        };
+        self.register_font_bytes_with_meta(&family, weight, italic, &bytes, face_aliases, family_aliases)
     }
 
+    #[cfg(feature = "embedded-fonts")]
     fn has_face(&self, family_norm: &str, weight: u16, italic: bool) -> bool {
         self.faces
             .iter()
@@ -257,6 +279,21 @@ impl FontLibrary {
 
     /// Parses and registers raw TrueType/OpenType font bytes under `(family, style)`.
     pub fn register_font_bytes(&mut self, family: &str, style: &str, bytes: &[u8]) -> bool {
+        let (face_aliases, family_aliases, _ot_weight, _ot_italic) =
+            extract_opentype_metadata(bytes);
+        let (weight, italic) = parse_style(style);
+        self.register_font_bytes_with_meta(family, weight, italic, bytes, face_aliases, family_aliases)
+    }
+
+    fn register_font_bytes_with_meta(
+        &mut self,
+        family: &str,
+        weight: u16,
+        italic: bool,
+        bytes: &[u8],
+        extra_face_aliases: Vec<String>,
+        extra_family_aliases: Vec<String>,
+    ) -> bool {
         let settings = FontSettings {
             collection_index: 0,
             scale: 64.0,
@@ -266,9 +303,22 @@ impl FontLibrary {
             return false;
         };
         let family_norm = normalize_family(family);
-        let (weight, italic) = parse_style(style);
+        let mut face_aliases = Vec::new();
+        for a in extra_face_aliases {
+            if !a.is_empty() && !face_aliases.contains(&a) {
+                face_aliases.push(a);
+            }
+        }
+        let mut family_aliases = Vec::new();
+        for a in extra_family_aliases {
+            if !a.is_empty() && a != family_norm && !family_aliases.contains(&a) {
+                family_aliases.push(a);
+            }
+        }
         self.faces.push(FontFace {
             family_norm,
+            face_aliases,
+            family_aliases,
             weight,
             italic,
             font,
@@ -390,11 +440,10 @@ impl FontLibrary {
         let target_family = canonical_family_alias(family);
         let (target_weight, target_italic) = parse_style(style);
 
-        // 1. Exact match on the requested family name if loaded directly (e.g. system or project fonts).
+        // 1. Exact match on face-specific PostScript/full/stem name (e.g. `IKS-Mont600`, `Coolvetica-Regular`).
         if !raw_family.is_empty()
-            && raw_family != target_family
             && let Some(idx) = self.best_face_matching(
-                |f| f.family_norm == raw_family,
+                |f| f.face_aliases.iter().any(|a| a == &raw_family),
                 target_weight,
                 target_italic,
             )
@@ -402,19 +451,42 @@ impl FontLibrary {
             return Some(idx);
         }
 
-        // 2. Exact canonical alias match.
-        if let Some(idx) = self.best_face_matching(
-            |f| f.family_norm == target_family,
-            target_weight,
-            target_italic,
-        ) {
+        // 2. Exact match on normalized family or OpenType family alias.
+        if !raw_family.is_empty()
+            && let Some(idx) = self.best_face_matching(
+                |f| f.family_norm == raw_family || f.family_aliases.iter().any(|a| a == &raw_family),
+                target_weight,
+                target_italic,
+            )
+        {
             return Some(idx);
         }
 
-        // 2. Partial substring match on normalized family name.
+        // 3. Exact canonical alias match.
+        if target_family != raw_family
+            && let Some(idx) = self.best_face_matching(
+                |f| {
+                    f.family_norm == target_family
+                        || f.family_aliases.iter().any(|a| a == &target_family)
+                        || f.face_aliases.iter().any(|a| a == &target_family)
+                },
+                target_weight,
+                target_italic,
+            )
+        {
+            return Some(idx);
+        }
+
+        // 4. Partial substring match on normalized family name.
         if !target_family.is_empty()
             && let Some(idx) = self.best_face_matching(
-                |f| f.family_norm.contains(&target_family) || target_family.contains(&f.family_norm),
+                |f| {
+                    f.family_norm.contains(&target_family)
+                        || target_family.contains(&f.family_norm)
+                        || f.family_aliases
+                            .iter()
+                            .any(|a| a.contains(&target_family) || target_family.contains(a))
+                },
                 target_weight,
                 target_italic,
             )
@@ -464,6 +536,39 @@ fn normalize_family(s: &str) -> String {
         .collect()
 }
 
+fn extract_opentype_metadata(bytes: &[u8]) -> (Vec<String>, Vec<String>, Option<u16>, Option<bool>) {
+    let Ok(face) = ttf_parser::Face::parse(bytes, 0) else {
+        return (Vec::new(), Vec::new(), None, None);
+    };
+    let mut face_aliases = Vec::new();
+    let mut family_aliases = Vec::new();
+    for name in face.names() {
+        let Some(raw) = name.to_string() else {
+            continue;
+        };
+        let norm = normalize_family(&raw);
+        if norm.is_empty() {
+            continue;
+        }
+        match name.name_id {
+            ttf_parser::name_id::POST_SCRIPT_NAME | ttf_parser::name_id::FULL_NAME => {
+                if !face_aliases.contains(&norm) {
+                    face_aliases.push(norm);
+                }
+            }
+            ttf_parser::name_id::FAMILY | ttf_parser::name_id::TYPOGRAPHIC_FAMILY => {
+                if !family_aliases.contains(&norm) {
+                    family_aliases.push(norm);
+                }
+            }
+            _ => {}
+        }
+    }
+    let ot_weight = Some(face.weight().to_number());
+    let ot_italic = Some(face.is_italic());
+    (face_aliases, family_aliases, ot_weight, ot_italic)
+}
+
 fn is_font_file(path: &Path) -> bool {
     path.is_file()
         && path
@@ -486,14 +591,49 @@ fn canonical_family_alias(family: &str) -> String {
     }
 }
 
-fn split_filename_family_style(stem: &str) -> (String, String) {
-    if let Some((fam, sty)) = stem.split_once('-') {
-        (fam.to_string(), sty.to_string())
-    } else if let Some((fam, sty)) = stem.split_once('_') {
-        (fam.to_string(), sty.to_string())
-    } else {
-        (stem.to_string(), "Regular".to_string())
+fn is_known_style_suffix(suffix: &str) -> bool {
+    let norm = normalize_family(suffix);
+    if norm.is_empty() {
+        return false;
     }
+    let stripped = norm
+        .trim_end_matches("italic")
+        .trim_end_matches("oblique")
+        .trim_end_matches("condensed")
+        .trim_end_matches("expanded");
+    matches!(
+        stripped,
+        "" | "regular"
+            | "normal"
+            | "roman"
+            | "book"
+            | "thin"
+            | "hairline"
+            | "extralight"
+            | "ultralight"
+            | "light"
+            | "medium"
+            | "semi"
+            | "semibold"
+            | "demibold"
+            | "bold"
+            | "extrabold"
+            | "ultrabold"
+            | "black"
+            | "heavy"
+    )
+}
+
+fn split_filename_family_style(stem: &str) -> (String, String, bool) {
+    for sep in ['-', '_'] {
+        if let Some((fam, sty)) = stem.rsplit_once(sep)
+            && !fam.is_empty()
+            && is_known_style_suffix(sty)
+        {
+            return (fam.to_string(), sty.to_string(), true);
+        }
+    }
+    (stem.to_string(), "Regular".to_string(), false)
 }
 
 fn parse_style(style: &str) -> (u16, bool) {
@@ -505,7 +645,9 @@ fn parse_style(style: &str) -> (u16, bool) {
         200
     } else if norm.contains("light") {
         300
-    } else if norm.contains("semibold") || norm.contains("demibold") {
+    } else if norm.contains("book") {
+        350
+    } else if norm.contains("semibold") || norm.contains("demibold") || norm == "semi" {
         600
     } else if norm.contains("extrabold") || norm.contains("ultrabold") {
         800
@@ -823,6 +965,22 @@ mod tests {
         assert!(glyph.width > 10 && glyph.height > 10);
 
         let _ = std::fs::remove_dir_all(&base);
+
+        // Distinct fonts sharing a hyphenated prefix (e.g. `IKS-Arimo400.ttf`, `IKS-Mont600.ttf`)
+        // must all load and resolve distinctly without collapsing onto the prefix.
+        let prefix_dir = std::env::temp_dir().join(format!("hyperrattle-prefix-fonts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&prefix_dir);
+        std::fs::create_dir_all(&prefix_dir).unwrap();
+        let src_inter = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/Inter-Regular.ttf");
+        let src_mono = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/JetBrainsMono-Regular.ttf");
+        std::fs::copy(&src_inter, prefix_dir.join("IKS-Arimo400.ttf")).unwrap();
+        std::fs::copy(&src_mono, prefix_dir.join("IKS-MonoTest.ttf")).unwrap();
+        let mut prefix_lib = FontLibrary::empty();
+        assert_eq!(prefix_lib.load_from_dir(&prefix_dir), 2);
+        let idx_a = prefix_lib.resolve_face_index("IKS-Arimo400", "Regular");
+        let idx_b = prefix_lib.resolve_face_index("IKS-MonoTest", "Regular");
+        assert!(idx_a.is_some() && idx_b.is_some() && idx_a != idx_b);
+        let _ = std::fs::remove_dir_all(&prefix_dir);
 
         #[cfg(feature = "embedded-fonts")]
         {

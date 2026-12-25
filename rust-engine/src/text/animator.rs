@@ -1187,9 +1187,14 @@ fn prepare_glyph(
         return None;
     }
 
-    // Supersample scaled-up glyphs so enlarged text remains razor-sharp.
+    // Supersample scaled-up or thin-stroked glyphs so outlines do not cancel at subpixel radii.
     let max_scale = g.scale[0].abs().max(g.scale[1].abs());
-    let ss = max_scale.clamp(1.0, 3.0);
+    let stroke_ss = if doc.apply_stroke && g.stroke_width > 0.0 {
+        (3.0 / g.stroke_width).clamp(2.0, 3.0)
+    } else {
+        1.0
+    };
+    let ss = max_scale.max(stroke_ss).clamp(1.0, 3.0);
     let inv_ss = 1.0 / ss;
     let raster_px = ((g.px_size as f64) * ss).clamp(1.0, 2048.0) as f32;
 

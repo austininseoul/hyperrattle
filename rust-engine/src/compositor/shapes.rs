@@ -184,6 +184,20 @@ pub fn render_shape_layer_tight(
     origin_offset: [f32; 2],
     scale: f32,
 ) -> (ImageF32, [f32; 2]) {
+    render_shape_layer_tight_padded(items, max_width, max_height, time, origin_offset, scale, 0.0)
+}
+
+/// Like [`render_shape_layer_tight`] with `extra_pad` transparent pixels around the shape bounds
+/// so subsequent spatial effects (such as Gaussian blur) expand without clipping.
+pub fn render_shape_layer_tight_padded(
+    items: &[ShapeItem],
+    max_width: u32,
+    max_height: u32,
+    time: f64,
+    origin_offset: [f32; 2],
+    scale: f32,
+    extra_pad: f32,
+) -> (ImageF32, [f32; 2]) {
     if max_width == 0 || max_height == 0 || items.is_empty() {
         return (ImageF32::new(0, 0), origin_offset);
     }
@@ -200,16 +214,17 @@ pub fn render_shape_layer_tight(
     if !bounds[0].is_finite() || !bounds[1].is_finite() {
         return (ImageF32::new(0, 0), origin_offset);
     }
-    let pad = max_pad + 2.0;
-    let bx0 = ((bounds[0] - pad).floor() as i32).clamp(0, max_width as i32) as u32;
-    let by0 = ((bounds[1] - pad).floor() as i32).clamp(0, max_height as i32) as u32;
-    let bx1 = ((bounds[2] + pad).ceil() as i32).clamp(0, max_width as i32) as u32;
-    let by1 = ((bounds[3] + pad).ceil() as i32).clamp(0, max_height as i32) as u32;
+    let pad = max_pad + extra_pad.max(0.0) + 2.0;
+    let bx0 = (bounds[0] - pad).floor() as i32;
+    let by0 = (bounds[1] - pad).floor() as i32;
+    let bx1 = (bounds[2] + pad).ceil() as i32;
+    let by1 = (bounds[3] + pad).ceil() as i32;
     if bx0 >= bx1 || by0 >= by1 {
         return (ImageF32::new(0, 0), origin_offset);
     }
-    let bw = bx1 - bx0;
-    let bh = by1 - by0;
+    let max_dim = max_width.max(max_height).saturating_mul(4).clamp(4096, 16384) as i32;
+    let bw = (bx1 - bx0).min(max_dim) as u32;
+    let bh = (by1 - by0).min(max_dim) as u32;
     let shifted_origin = [origin_offset[0] - bx0 as f32, origin_offset[1] - by0 as f32];
     let out = render_shape_layer_scaled(items, bw, bh, time, shifted_origin, scale);
     (out, shifted_origin)

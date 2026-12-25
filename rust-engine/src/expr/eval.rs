@@ -1069,6 +1069,14 @@ impl Evaluator {
         match expr {
             Expr::Number(n) => Ok(JsValue::Number(*n)),
             Expr::String(s) => Ok(JsValue::String(s.clone())),
+            Expr::Regex(pat, flags) => {
+                let mut obj = JsObject::new();
+                obj.set("__regex__", JsValue::String(pat.clone()));
+                obj.set("__flags__", JsValue::String(flags.clone()));
+                obj.set("source", JsValue::String(pat.clone()));
+                obj.set("flags", JsValue::String(flags.clone()));
+                Ok(JsValue::object(obj))
+            }
             Expr::Bool(b) => Ok(JsValue::Bool(*b)),
             Expr::Null => Ok(JsValue::Null),
             Expr::This => Ok(this_val.clone()),
@@ -2334,9 +2342,21 @@ impl Evaluator {
                 }
             }
             "replace" => {
-                let from = arg(0).to_js_string();
+                let first = arg(0);
                 let to = arg(1).to_js_string();
-                JsValue::String(s.replacen(&from, &to, 1))
+                if let JsValue::Object(ref o) = first
+                    && let Some(JsValue::String(pat)) = o.borrow().get("__regex__").cloned()
+                {
+                    let flags = o
+                        .borrow()
+                        .get("__flags__")
+                        .map(JsValue::to_js_string)
+                        .unwrap_or_default();
+                    JsValue::String(apply_js_regex_replace(s, &pat, &flags, &to))
+                } else {
+                    let from = first.to_js_string();
+                    JsValue::String(s.replacen(&from, &to, 1))
+                }
             }
             "replaceAll" => {
                 let from = arg(0).to_js_string();
@@ -2498,6 +2518,64 @@ fn eval_vector_math(op: BinaryOp, l: &JsValue, r: &JsValue) -> Option<JsValue> {
         }
         _ => None,
     }
+}
+
+fn apply_js_regex_replace(input: &str, pattern: &str, flags: &str, replacement: &str) -> String {
+    // Common After Effects counter thousands-separator pattern: /\B(?=(\d{3})+(?!\d))/g
+    if pattern == r"\B(?=(\d{3})+(?!\d))" || pattern == r"\B(?=(\d{3})+(?!\d))+" {
+        let mut out = String::with_capacity(input.len() + input.len() / 3);
+        let bytes = input.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_digit() {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let digits = &input[start..i];
+                let len = digits.len();
+                for (idx, ch) in digits.chars().enumerate() {
+                    if idx > 0 && (len - idx).is_multiple_of(3) {
+                        out.push_str(replacement);
+                    }
+                    out.push(ch);
+                }
+            } else {
+                let ch = input[i..].chars().next().unwrap_or(' ');
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        return out;
+    }
+    let global = flags.contains('g');
+    let ignore_case = flags.contains('i');
+    if !pattern.is_empty() && !pattern.contains(['\\', '(', ')', '[', ']', '^', '$', '*', '+', '?', '{', '}', '|', '.']) {
+        if ignore_case {
+            let low_in = input.to_ascii_lowercase();
+            let low_pat = pattern.to_ascii_lowercase();
+            if global {
+                let mut out = String::new();
+                let mut pos = 0;
+                while let Some(rel) = low_in[pos..].find(&low_pat) {
+                    out.push_str(&input[pos..pos + rel]);
+                    out.push_str(replacement);
+                    pos += rel + low_pat.len();
+                }
+                out.push_str(&input[pos..]);
+                return out;
+            } else if let Some(rel) = low_in.find(&low_pat) {
+                let mut out = String::with_capacity(input.len());
+                out.push_str(&input[..rel]);
+                out.push_str(replacement);
+                out.push_str(&input[rel + low_pat.len()..]);
+                return out;
+            }
+            return input.to_string();
+        }
+        return if global { input.replace(pattern, replacement) } else { input.replacen(pattern, replacement, 1) };
+    }
+    input.to_string()
 }
 
 fn make_error_object(name: &str, message: &str) -> JsValue {

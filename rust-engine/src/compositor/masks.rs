@@ -399,15 +399,25 @@ pub fn evaluate_layer_masks_scaled(
     time: f64,
     scale: f32,
 ) -> Option<Vec<f32>> {
+    evaluate_layer_masks_scaled_offset(masks, width, height, time, scale, [0.0, 0.0])
+}
+
+pub fn evaluate_layer_masks_scaled_offset(
+    masks: &[Mask],
+    width: u32,
+    height: u32,
+    time: f64,
+    scale: f32,
+    origin_offset: [f32; 2],
+) -> Option<Vec<f32>> {
     let active: Vec<&Mask> = masks.iter().filter(|m| m.mode != MaskMode::None).collect();
     if active.is_empty() || width == 0 || height == 0 {
         return None;
     }
     let is_scaled = (scale - 1.0).abs() > 1e-4;
+    let has_offset = origin_offset[0].abs() > 1e-4 || origin_offset[1].abs() > 1e-4;
 
     let n = (width as usize) * (height as usize);
-    // In AE, if the very first active mask is Subtract/Intersect/Darken, start with full 1.0 alpha;
-    // otherwise start with 0.0.
     let first_starts_full = matches!(
         active[0].mode,
         MaskMode::Subtract | MaskMode::Intersect | MaskMode::Darken
@@ -419,10 +429,10 @@ pub fn evaluate_layer_masks_scaled(
             continue;
         };
         let mut poly = flatten_bezier_path(&path, 0.35);
-        if is_scaled {
+        if is_scaled || has_offset {
             for pt in &mut poly {
-                pt[0] *= scale;
-                pt[1] *= scale;
+                pt[0] = pt[0] * scale + origin_offset[0];
+                pt[1] = pt[1] * scale + origin_offset[1];
             }
         }
         let mut alpha = rasterize_polygons_ssaa(&[poly], width, height, FillRule::NonZero);
@@ -482,6 +492,17 @@ pub fn try_single_add_mask_roi(
     time: f64,
     scale: f32,
 ) -> Option<(usize, usize, usize, usize, Vec<f32>, f32)> {
+    try_single_add_mask_roi_offset(masks, width, height, time, scale, [0.0, 0.0])
+}
+
+pub fn try_single_add_mask_roi_offset(
+    masks: &[Mask],
+    width: u32,
+    height: u32,
+    time: f64,
+    scale: f32,
+    origin_offset: [f32; 2],
+) -> Option<(usize, usize, usize, usize, Vec<f32>, f32)> {
     let mut active_iter = masks.iter().filter(|m| m.mode != MaskMode::None);
     let m = active_iter.next()?;
     if active_iter.next().is_some() || m.mode != MaskMode::Add || m.inverted {
@@ -499,10 +520,11 @@ pub fn try_single_add_mask_roi(
     }
     let path = m.path.eval_at(time).as_path().cloned()?;
     let mut poly = flatten_bezier_path(&path, 0.35);
-    if (scale - 1.0).abs() > 1e-4 {
+    let has_offset = origin_offset[0].abs() > 1e-4 || origin_offset[1].abs() > 1e-4;
+    if (scale - 1.0).abs() > 1e-4 || has_offset {
         for pt in &mut poly {
-            pt[0] *= scale;
-            pt[1] *= scale;
+            pt[0] = pt[0] * scale + origin_offset[0];
+            pt[1] = pt[1] * scale + origin_offset[1];
         }
     }
     let opacity = (m.opacity.eval_at(time).as_f64().unwrap_or(100.0) * 0.01).clamp(0.0, 1.0) as f32;
@@ -550,8 +572,19 @@ pub fn crop_image_with_mask_roi(
 
 /// Multiplies `image`'s alpha channel by all masks on the layer, scaled by `scale`.
 pub fn apply_masks_to_image_scaled(image: &mut ImageF32, masks: &[Mask], time: f64, scale: f32) {
+    apply_masks_to_image_scaled_offset(image, masks, time, scale, [0.0, 0.0]);
+}
+
+/// Multiplies `image`'s alpha channel by all masks on the layer, scaled by `scale` and shifted by `origin_offset`.
+pub fn apply_masks_to_image_scaled_offset(
+    image: &mut ImageF32,
+    masks: &[Mask],
+    time: f64,
+    scale: f32,
+    origin_offset: [f32; 2],
+) {
     if let Some((rx0, ry0, rw, rh, cov, opacity)) =
-        try_single_add_mask_roi(masks, image.width, image.height, time, scale)
+        try_single_add_mask_roi_offset(masks, image.width, image.height, time, scale, origin_offset)
     {
         let w = image.width as usize;
         let h = image.height as usize;
@@ -586,7 +619,9 @@ pub fn apply_masks_to_image_scaled(image: &mut ImageF32, masks: &[Mask], time: f
         }
         return;
     }
-    let Some(mask_buf) = evaluate_layer_masks_scaled(masks, image.width, image.height, time, scale) else {
+    let Some(mask_buf) =
+        evaluate_layer_masks_scaled_offset(masks, image.width, image.height, time, scale, origin_offset)
+    else {
         return;
     };
     image

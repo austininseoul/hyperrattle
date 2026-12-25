@@ -404,7 +404,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     dst_buf[idx] = g.x * w_g + orig.x * params.blend;
     dst_buf[idx + 1u] = g.y * w_g + orig.y * params.blend;
     dst_buf[idx + 2u] = g.z * w_g + orig.z * params.blend;
-    dst_buf[idx + 3u] = max(orig.w, g.w * w_g);
+    dst_buf[idx + 3u] = orig.w;
 }
 "#;
 

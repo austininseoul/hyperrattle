@@ -2,11 +2,24 @@ use std::path::{Path, PathBuf};
 
 use hyperframes_bridge::{CompositionDocument, DiagnosticSeverity, parse_html};
 use hyperframes_server::{HfError, guard, inspect, lint};
+use rattlefx_engine::model::Project;
 use serde_json::{Value, json};
 
 use crate::cli::{CheckArgs, PathArg};
 use crate::commands::system;
 use crate::output::{CmdResult, Report};
+
+fn is_ecproj(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ecproj"))
+}
+
+fn load_ecproj(path: &Path, comp: Option<&str>) -> Result<(PathBuf, Project), HfError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| HfError::new("io-error", format!("Cannot read {}: {e}", path.display())))?;
+    let project = Project::load_ecproj_str_with_base_for_comp(&text, None, comp)
+        .map_err(|e| HfError::new("invalid-ecproj", e))?;
+    Ok((path.to_path_buf(), project))
+}
 
 /// The HTML file, its text and the directory its assets are relative to.
 fn read(path: &Path) -> Result<(PathBuf, String, PathBuf), HfError> {
@@ -59,6 +72,51 @@ pub fn check(a: &CheckArgs) -> CmdResult {
 }
 
 pub fn info(a: &PathArg) -> CmdResult {
+    if is_ecproj(&a.path) {
+        let (file, project) = load_ecproj(&a.path, a.comp.as_deref())?;
+        let comp = project
+            .active_comp()
+            .ok_or_else(|| HfError::new("no-comp", "The project has no active composition"))?;
+        let (verification, summary) = system::verification_status();
+        let comps: Vec<Value> = project
+            .comps()
+            .map(|c| json!({ "id": c.id, "name": c.name, "width": c.width, "height": c.height, "fps": c.frame_rate.as_f64(), "duration": c.duration, "layers": c.layers.len() }))
+            .collect();
+        let body = json!({
+            "name": comp.name,
+            "id": comp.id,
+            "path": file.display().to_string(),
+            "resolution": format!("{}x{}", comp.width, comp.height),
+            "width": comp.width,
+            "height": comp.height,
+            "fps": comp.frame_rate.as_f64(),
+            "duration": comp.duration,
+            "layers": comp.layers.len(),
+            "comps": comps,
+            "verification": verification,
+        });
+        let text = format!(
+            "name         {}
+id           {}
+path         {}
+resolution   {}x{}
+fps          {}
+duration     {:.3}s
+layers       {}
+comps        {}
+verification {summary}",
+            comp.name,
+            comp.id,
+            file.display(),
+            comp.width,
+            comp.height,
+            comp.frame_rate.as_f64(),
+            comp.duration,
+            comp.layers.len(),
+            comps.len(),
+        );
+        return Ok(Report::new(body, text));
+    }
     let (file, doc) = parse(&a.path)?;
     let mut body = inspect::info_json(&doc, Some(&file));
     let (verification, summary) = system::verification_status();
@@ -78,6 +136,61 @@ pub fn info(a: &PathArg) -> CmdResult {
 }
 
 pub fn timeline(a: &PathArg) -> CmdResult {
+    if is_ecproj(&a.path) {
+        let (_, project) = load_ecproj(&a.path, a.comp.as_deref())?;
+        let comp = project
+            .active_comp()
+            .ok_or_else(|| HfError::new("no-comp", "The project has no active composition"))?;
+        let layers: Vec<Value> = comp
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                json!({
+                    "index": i,
+                    "id": l.uid,
+                    "name": l.name,
+                    "kind": l.kind.name(),
+                    "start": l.start_time,
+                    "inPoint": l.in_point,
+                    "outPoint": l.out_point,
+                    "enabled": l.enabled,
+                    "audioEnabled": l.audio_enabled,
+                    "effects": l.effects.len(),
+                })
+            })
+            .collect();
+        let mut text = format!(
+            "{} (id={})  {}x{}  {} fps  {:.3} s",
+            comp.name,
+            comp.id,
+            comp.width,
+            comp.height,
+            comp.frame_rate.as_f64(),
+            comp.duration
+        );
+        for (i, l) in comp.layers.iter().enumerate() {
+            text.push_str(&format!(
+                "
+  [{i:>2}] {:>6.2} - {:<6.2} {:<32} {:<8} {} effect(s)",
+                l.in_point,
+                l.out_point,
+                l.name,
+                l.kind.name(),
+                l.effects.len(),
+            ));
+        }
+        let body = json!({
+            "comp": comp.name,
+            "id": comp.id,
+            "width": comp.width,
+            "height": comp.height,
+            "fps": comp.frame_rate.as_f64(),
+            "duration": comp.duration,
+            "layers": layers,
+        });
+        return Ok(Report::new(body, text));
+    }
     let (_, doc) = parse(&a.path)?;
     let body = inspect::timeline_json(&doc);
     let mut text = format!(
