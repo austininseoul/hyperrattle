@@ -7,11 +7,9 @@
 
 use std::collections::HashMap;
 
-use rattlefx_engine::compositor::{
-    RenderBackend, RenderOptions, RenderQuality, composite_image_blend,
-};
+use rattlefx_engine::compositor::{RenderBackend, RenderOptions, RenderQuality, composite_image_blend};
 use rattlefx_engine::effects::{EffectContext, apply_effect};
-use rattlefx_engine::gpu::{adapter_info, with_backend};
+use rattlefx_engine::gpu::{adapter_info, gpu_dispatches, gpu_fallbacks, try_warp_2d, with_backend};
 use rattlefx_engine::model::kernels::{Edge, convolve_separable, gaussian_weights};
 use rattlefx_engine::model::{BlendMode, ImageF32, PropValue, RenderFrame};
 use rattlefx_engine::session::StudioSession;
@@ -55,26 +53,26 @@ fn gpu_separable_convolution_matches_cpu_exact() {
     let kx = gaussian_weights(3.2, 8);
     let ky = gaussian_weights(2.1, 6);
 
+    let dispatches_before = gpu_dispatches();
     for edge in [Edge::Clamp, Edge::Zero] {
-        let cpu = with_backend(RenderBackend::Cpu, || {
-            convolve_separable(&img.data, 96, 64, 4, Some(&kx), Some(&ky), edge)
-        });
-        let gpu = with_backend(RenderBackend::Gpu, || {
-            convolve_separable(&img.data, 96, 64, 4, Some(&kx), Some(&ky), edge)
-        });
+        let cpu = with_backend(RenderBackend::Cpu, || convolve_separable(&img.data, 96, 64, 4, Some(&kx), Some(&ky), edge));
+        let gpu = with_backend(RenderBackend::Gpu, || convolve_separable(&img.data, 96, 64, 4, Some(&kx), Some(&ky), edge));
         let diff = max_abs_diff(&cpu, &gpu);
         assert!(diff < 1e-4, "convolve_separable 4ch {edge:?} GPU vs CPU diff={diff}");
 
         // Single-channel mask convolution too.
         let mask: Vec<f32> = img.data.chunks_exact(4).map(|p| p[3]).collect();
-        let cpu1 = with_backend(RenderBackend::Cpu, || {
-            convolve_separable(&mask, 96, 64, 1, Some(&kx), Some(&ky), edge)
-        });
-        let gpu1 = with_backend(RenderBackend::Gpu, || {
-            convolve_separable(&mask, 96, 64, 1, Some(&kx), Some(&ky), edge)
-        });
+        let cpu1 = with_backend(RenderBackend::Cpu, || convolve_separable(&mask, 96, 64, 1, Some(&kx), Some(&ky), edge));
+        let gpu1 = with_backend(RenderBackend::Gpu, || convolve_separable(&mask, 96, 64, 1, Some(&kx), Some(&ky), edge));
         let diff1 = max_abs_diff(&cpu1, &gpu1);
         assert!(diff1 < 1e-4, "convolve_separable 1ch {edge:?} GPU vs CPU diff={diff1}");
+    }
+    if adapter_info().is_some() {
+        assert!(
+            gpu_dispatches() >= dispatches_before + 4,
+            "expected at least 4 GPU convolve dispatches, got delta {}",
+            gpu_dispatches() - dispatches_before
+        );
     }
 }
 
@@ -94,6 +92,8 @@ fn gpu_fused_glow_light_burst_and_ramp_match_cpu() {
         prev_frames: &[],
         seed: 7,
     };
+
+    let dispatches_before = gpu_dispatches();
 
     // 1. Fused 6-pass GPU Glow across all 3 bright-pass modes & blend ops
     for &(based_on, color_mode, op) in &[(0, 0, 0), (0, 1, 1), (1, 0, 2)] {
@@ -135,6 +135,13 @@ fn gpu_fused_glow_light_burst_and_ramp_match_cpu() {
         let diff_r = max_abs_diff(&cpu_r.data, &gpu_r.data);
         assert!(diff_r < 1e-4, "Gradient Ramp shape={shape} GPU vs CPU diff={diff_r}");
     }
+    if adapter_info().is_some() {
+        assert!(
+            gpu_dispatches() >= dispatches_before + 6,
+            "expected at least 6 GPU effect dispatches, got delta {}",
+            gpu_dispatches() - dispatches_before
+        );
+    }
 }
 
 #[test]
@@ -146,16 +153,12 @@ fn gpu_all_38_blend_modes_match_cpu() {
             top.set_pixel(
                 x,
                 y,
-                [
-                    (x as f32) / 47.0 * 1.2,
-                    (y as f32) / 31.0,
-                    ((x + y) % 17) as f32 / 16.0,
-                    if (x + y) % 5 == 0 { 0.0 } else { 0.65 },
-                ],
+                [(x as f32) / 47.0 * 1.2, (y as f32) / 31.0, ((x + y) % 17) as f32 / 16.0, if (x + y) % 5 == 0 { 0.0 } else { 0.65 }],
             );
         }
     }
 
+    let dispatches_before = gpu_dispatches();
     for &mode in BlendMode::all() {
         let mut cpu_dst = base.clone();
         let mut gpu_dst = base.clone();
@@ -168,6 +171,14 @@ fn gpu_all_38_blend_modes_match_cpu() {
         let diff = max_abs_diff(&cpu_dst.data, &gpu_dst.data);
         assert!(diff < 1e-4, "BlendMode::{mode:?} GPU vs CPU diff={diff}");
     }
+    if adapter_info().is_some() {
+        assert!(
+            gpu_dispatches() >= dispatches_before + BlendMode::all().len() as u64,
+            "expected at least {} GPU blend dispatches, got delta {}",
+            BlendMode::all().len(),
+            gpu_dispatches() - dispatches_before
+        );
+    }
 }
 
 #[test]
@@ -176,20 +187,26 @@ fn gpu_full_showcase_render_matches_cpu() {
     let comp_id = sess.active_comp().unwrap().id;
     let t = ShowcaseKind::AnimatedTitle.default_preview_time();
 
-    let cpu_opts = RenderOptions {
-        resolution_scale: 0.25,
-        quality: RenderQuality::Full,
-        backend: RenderBackend::Cpu,
-        ..RenderOptions::default()
-    };
-    let gpu_opts = RenderOptions {
-        backend: RenderBackend::Gpu,
-        ..cpu_opts.clone()
-    };
+    let cpu_opts = RenderOptions { resolution_scale: 0.25, quality: RenderQuality::Full, backend: RenderBackend::Cpu, ..RenderOptions::default() };
+    let gpu_opts = RenderOptions { backend: RenderBackend::Gpu, ..cpu_opts.clone() };
 
     let cpu_frame = sess.render_frame_at(comp_id, t, &cpu_opts).unwrap();
+    let dispatches_before = gpu_dispatches();
     let gpu_frame = sess.render_frame_at(comp_id, t, &gpu_opts).unwrap();
 
     let diff = max_abs_diff(&cpu_frame.color.data, &gpu_frame.color.data);
     assert!(diff < 2e-3, "Full AnimatedTitle GPU vs CPU render diff={diff}");
+    if adapter_info().is_some() {
+        assert!(gpu_dispatches() > dispatches_before, "expected full AnimatedTitle GPU render to dispatch on GPU");
+    }
+}
+
+#[test]
+fn explicit_gpu_backend_records_fallback_when_exceeding_binding_limit() {
+    let src = synthetic_hdr_image(4, 4);
+    let fallbacks_before = gpu_fallbacks();
+    let out =
+        with_backend(RenderBackend::Gpu, || try_warp_2d(&src, 100_000, 100_000, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 0, 100_000, 100_000], true));
+    assert!(out.is_none(), "oversized GPU output must fall back instead of panicking");
+    assert!(gpu_fallbacks() > fallbacks_before, "explicit RenderBackend::Gpu fallback must increment gpu_fallbacks()");
 }
