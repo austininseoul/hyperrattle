@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
 use std::sync::atomic::AtomicU64;
-use crate::compositor::{RenderOptions, build_batch_render_plan, render_comp_frame, render_comp_frame_with_plan, render_comp_frames_batch};
+use crate::compositor::{RenderOptions, build_batch_render_plan, frame_state_fingerprint, render_comp_frame, render_comp_frame_to_yuv_with_plan, render_comp_frame_with_plan, render_comp_frames_batch};
 use crate::effects::{EffectContext, apply_effect, builtin_presets, effect_catalog};
 use crate::expr::evaluate_expression;
 use crate::io_policy::IoPolicy;
@@ -1219,13 +1219,72 @@ pub fn render_video_streaming_project(
     {
         use crate::export::craft_codecs::{
             CraftH264Stream, EncodedAv1Gop, EncodedGop, EncodedHevcGop, Yuv420Planes, encode_av1_gop,
-            encode_h264_gop, encode_hevc_gop, encode_prores_frame_craft, encode_vp9_gop, f32_rgba_to_yuv420,
+            encode_h264_gop, encode_hevc_gop, encode_prores_frame_craft, encode_vp9_gop,
             mux_av1_gops, mux_h264_gops, mux_hevc_gops, mux_prores_packets_craft,
         };
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
         let yuv_bytes = ((out_w as usize) * (out_h as usize) * 3 / 2).max(1);
         let max_wave_frames = (256 * 1024 * 1024 / yuv_bytes).clamp(cores.max(16), 144);
+
+        let render_wave_yuvs = |wave_times: &[f64]| -> Result<Vec<Yuv420Planes>, String> {
+            // Deduplicate identical hold frames (100% bit-exact) inside the wave.
+            let mut unique_indices: Vec<usize> = Vec::with_capacity(wave_times.len());
+            let mut map_to_unique: Vec<usize> = Vec::with_capacity(wave_times.len());
+            if let Some(ref p) = plan {
+                let mut seen: HashMap<(u64, u64), usize> = HashMap::with_capacity(wave_times.len());
+                for (i, &t) in wave_times.iter().enumerate() {
+                    if let Some(fp) = frame_state_fingerprint(project, comp_id, t, opts, p) {
+                        if let Some(&uidx) = seen.get(&fp) {
+                            map_to_unique.push(uidx);
+                        } else {
+                            let uidx = unique_indices.len();
+                            seen.insert(fp, uidx);
+                            unique_indices.push(i);
+                            map_to_unique.push(uidx);
+                        }
+                    } else {
+                        let uidx = unique_indices.len();
+                        unique_indices.push(i);
+                        map_to_unique.push(uidx);
+                    }
+                }
+            } else {
+                for i in 0..wave_times.len() {
+                    unique_indices.push(i);
+                    map_to_unique.push(i);
+                }
+            }
+
+            let unique_yuvs: Result<Vec<Yuv420Planes>, String> = unique_indices
+                .par_iter()
+                .map_init(
+                    || Some(ImageF32::new(out_w, out_h)),
+                    |scratch, &orig_i| {
+                        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                            return Err("cancelled".to_string());
+                        }
+                        let (yuv, buf) = render_comp_frame_to_yuv_with_plan(
+                            project,
+                            comp_id,
+                            wave_times[orig_i],
+                            opts,
+                            &effect_runner,
+                            Some(&expr_eval),
+                            plan.as_ref(),
+                            scratch.take(),
+                        );
+                        *scratch = Some(buf);
+                        Ok(yuv)
+                    },
+                )
+                .collect();
+            let unique_yuvs = unique_yuvs?;
+            if unique_yuvs.len() == wave_times.len() {
+                return Ok(unique_yuvs);
+            }
+            Ok(map_to_unique.into_iter().map(|u| unique_yuvs[u].clone()).collect())
+        };
 
         match format {
             StreamingVideoFormat::ProRes | StreamingVideoFormat::ProRes4444 => {
@@ -1294,32 +1353,7 @@ pub fn render_video_streaming_project(
                     }
                     let wave_times: Vec<f64> = wave.iter().flat_map(|s| s.iter().copied()).collect();
                     let r0 = Instant::now();
-                    let wave_yuvs: Result<Vec<Yuv420Planes>, String> = wave_times
-                        .par_iter()
-                        .map_init(
-                            || Some(ImageF32::new(out_w, out_h)),
-                            |scratch, &t| {
-                                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                                    return Err("cancelled".to_string());
-                                }
-                                let frame = render_comp_frame_with_plan(
-                                    project,
-                                    comp_id,
-                                    t,
-                                    opts,
-                                    &effect_runner,
-                                    Some(&expr_eval),
-                                    plan.as_ref(),
-                                    false,
-                                    scratch.take(),
-                                );
-                                let yuv = f32_rgba_to_yuv420(&frame.color.data, frame.color.width as usize, frame.color.height as usize);
-                                *scratch = Some(frame.color);
-                                Ok(yuv)
-                            },
-                        )
-                        .collect();
-                    let wave_yuvs = wave_yuvs?;
+                    let wave_yuvs = render_wave_yuvs(&wave_times)?;
                     render_total_ms += r0.elapsed().as_secs_f64() * 1000.0;
 
                     let mut slices: Vec<&[Yuv420Planes]> = Vec::with_capacity(wave.len());
@@ -1395,36 +1429,7 @@ pub fn render_video_streaming_project(
                         }
                         let wave_times: Vec<f64> = wave.iter().flat_map(|s| s.iter().copied()).collect();
                         let r0 = Instant::now();
-                        let wave_yuvs: Result<Vec<Yuv420Planes>, String> = wave_times
-                            .par_iter()
-                            .map_init(
-                                || Some(ImageF32::new(out_w, out_h)),
-                                |scratch, &t| {
-                                    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                                        return Err("cancelled".to_string());
-                                    }
-                                    let frame = render_comp_frame_with_plan(
-                                        project,
-                                        comp_id,
-                                        t,
-                                        opts,
-                                        &effect_runner,
-                                        Some(&expr_eval),
-                                        plan.as_ref(),
-                                        false,
-                                        scratch.take(),
-                                    );
-                                    let yuv = f32_rgba_to_yuv420(
-                                        &frame.color.data,
-                                        frame.color.width as usize,
-                                        frame.color.height as usize,
-                                    );
-                                    *scratch = Some(frame.color);
-                                    Ok(yuv)
-                                },
-                            )
-                            .collect();
-                        let wave_yuvs = wave_yuvs?;
+                        let wave_yuvs = render_wave_yuvs(&wave_times)?;
                         render_total_ms += r0.elapsed().as_secs_f64() * 1000.0;
 
                         let mut slices: Vec<&[Yuv420Planes]> = Vec::with_capacity(wave.len());
@@ -1464,32 +1469,7 @@ pub fn render_video_streaming_project(
                         return Err("cancelled".to_string());
                     }
                     let r0 = Instant::now();
-                    let yuv_batch: Result<Vec<Yuv420Planes>, String> = chunk
-                        .par_iter()
-                        .map_init(
-                            || Some(ImageF32::new(out_w, out_h)),
-                            |scratch, &t| {
-                                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                                    return Err("cancelled".to_string());
-                                }
-                                let frame = render_comp_frame_with_plan(
-                                    project,
-                                    comp_id,
-                                    t,
-                                    opts,
-                                    &effect_runner,
-                                    Some(&expr_eval),
-                                    plan.as_ref(),
-                                    false,
-                                    scratch.take(),
-                                );
-                                let yuv = f32_rgba_to_yuv420(&frame.color.data, frame.color.width as usize, frame.color.height as usize);
-                                *scratch = Some(frame.color);
-                                Ok(yuv)
-                            },
-                        )
-                        .collect();
-                    let yuv_batch = yuv_batch?;
+                    let yuv_batch = render_wave_yuvs(chunk)?;
                     render_total_ms += r0.elapsed().as_secs_f64() * 1000.0;
 
                     let e0 = Instant::now();

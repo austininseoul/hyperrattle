@@ -67,81 +67,142 @@ pub struct Yuv420Planes {
     pub v: Vec<u8>,
 }
 
+/// Updates only the dirty rectangle `[x0, y0, x1, y1)` of `yuv` from `rgba` (`w x h x 4`),
+/// using branchless division-free BT.709 limited-range RGB->YCbCr matrix multiply-add.
+pub fn patch_yuv420_rect(yuv: &mut Yuv420Planes, rgba: &[f32], w: usize, h: usize, roi: [usize; 4]) {
+    let cw = w.div_ceil(2);
+    let ch = h.div_ceil(2);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 || yuv.y.len() < w * h || yuv.u.len() < cw * ch {
+        return;
+    }
+    let rx0 = (roi[0] & !1).min(w);
+    let ry0 = (roi[1] & !1).min(h);
+    let rx1 = ((roi[2] + 1) & !1).min(w);
+    let ry1 = ((roi[3] + 1) & !1).min(h);
+    if rx0 >= rx1 || ry0 >= ry1 {
+        return;
+    }
+
+    // Exact BT.709 limited-range constants:
+    // Y  = 16 + 219 * (0.2126 R + 0.7152 G + 0.0722 B)
+    // Cb = 128 + (224 / 1.8556) * (-0.2126 R - 0.7152 G + 0.9278 B)
+    // Cr = 128 + (224 / 1.5748) * ( 0.7874 R - 0.7152 G - 0.0722 B)
+    const YR: f32 = 46.5594;
+    const YG: f32 = 156.6288;
+    const YB: f32 = 15.8118;
+    const UR4: f32 = -6.416_038;
+    const UG4: f32 = -21.583_962;
+    const UB4: f32 = 28.0;
+    const VR4: f32 = 28.0;
+    const VG4: f32 = -25.432_563;
+    const VB4: f32 = -2.567_437;
+
+    let cy0 = ry0 >> 1;
+    let cy1 = ry1.div_ceil(2).min(ch);
+    let cx0 = rx0 >> 1;
+    let cx1 = rx1.div_ceil(2).min(cw);
+    let full_cx1 = (rx1 >> 1).min(w >> 1);
+    let has_odd_x = cx1 > full_cx1;
+    let row_stride = w * 4;
+
+    for cy in cy0..cy1 {
+        let y0 = cy * 2;
+        let y1 = y0 + 1;
+        let row0 = &rgba[y0 * row_stride..(y0 + 1) * row_stride];
+        let u_row = &mut yuv.u[cy * cw..(cy + 1) * cw];
+        let v_row = &mut yuv.v[cy * cw..(cy + 1) * cw];
+
+        if y1 < h {
+            let row1 = &rgba[y1 * row_stride..(y1 + 1) * row_stride];
+            let (y_top, y_bot) = yuv.y[y0 * w..(y1 + 1) * w].split_at_mut(w);
+            for cx in cx0..full_cx1 {
+                let x0 = cx * 2;
+                let p0 = x0 * 4;
+                let r00 = row0[p0].clamp(0.0, 1.0);
+                let g00 = row0[p0 + 1].clamp(0.0, 1.0);
+                let b00 = row0[p0 + 2].clamp(0.0, 1.0);
+                let r01 = row0[p0 + 4].clamp(0.0, 1.0);
+                let g01 = row0[p0 + 5].clamp(0.0, 1.0);
+                let b01 = row0[p0 + 6].clamp(0.0, 1.0);
+                let r10 = row1[p0].clamp(0.0, 1.0);
+                let g10 = row1[p0 + 1].clamp(0.0, 1.0);
+                let b10 = row1[p0 + 2].clamp(0.0, 1.0);
+                let r11 = row1[p0 + 4].clamp(0.0, 1.0);
+                let g11 = row1[p0 + 5].clamp(0.0, 1.0);
+                let b11 = row1[p0 + 6].clamp(0.0, 1.0);
+
+                y_top[x0] = (16.5 + YR * r00 + YG * g00 + YB * b00) as u8;
+                y_top[x0 + 1] = (16.5 + YR * r01 + YG * g01 + YB * b01) as u8;
+                y_bot[x0] = (16.5 + YR * r10 + YG * g10 + YB * b10) as u8;
+                y_bot[x0 + 1] = (16.5 + YR * r11 + YG * g11 + YB * b11) as u8;
+
+                let rs = r00 + r01 + r10 + r11;
+                let gs = g00 + g01 + g10 + g11;
+                let bs = b00 + b01 + b10 + b11;
+                u_row[cx] = (128.5 + UR4 * rs + UG4 * gs + UB4 * bs).clamp(16.0, 240.0) as u8;
+                v_row[cx] = (128.5 + VR4 * rs + VG4 * gs + VB4 * bs).clamp(16.0, 240.0) as u8;
+            }
+            if has_odd_x {
+                let cx = full_cx1;
+                let x0 = cx * 2;
+                let p0 = x0 * 4;
+                let r00 = row0[p0].clamp(0.0, 1.0);
+                let g00 = row0[p0 + 1].clamp(0.0, 1.0);
+                let b00 = row0[p0 + 2].clamp(0.0, 1.0);
+                let r10 = row1[p0].clamp(0.0, 1.0);
+                let g10 = row1[p0 + 1].clamp(0.0, 1.0);
+                let b10 = row1[p0 + 2].clamp(0.0, 1.0);
+                y_top[x0] = (16.5 + YR * r00 + YG * g00 + YB * b00) as u8;
+                y_bot[x0] = (16.5 + YR * r10 + YG * g10 + YB * b10) as u8;
+                let rs = (r00 + r10) * 2.0;
+                let gs = (g00 + g10) * 2.0;
+                let bs = (b00 + b10) * 2.0;
+                u_row[cx] = (128.5 + UR4 * rs + UG4 * gs + UB4 * bs).clamp(16.0, 240.0) as u8;
+                v_row[cx] = (128.5 + VR4 * rs + VG4 * gs + VB4 * bs).clamp(16.0, 240.0) as u8;
+            }
+        } else {
+            let y_top = &mut yuv.y[y0 * w..(y0 + 1) * w];
+            for cx in cx0..cx1 {
+                let x0 = cx * 2;
+                let x1 = (x0 + 1).min(w - 1);
+                let p0 = x0 * 4;
+                let r0 = row0[p0].clamp(0.0, 1.0);
+                let g0 = row0[p0 + 1].clamp(0.0, 1.0);
+                let b0 = row0[p0 + 2].clamp(0.0, 1.0);
+                y_top[x0] = (16.5 + YR * r0 + YG * g0 + YB * b0) as u8;
+                let (rs, gs, bs) = if x1 != x0 {
+                    let p1 = x1 * 4;
+                    let r1 = row0[p1].clamp(0.0, 1.0);
+                    let g1 = row0[p1 + 1].clamp(0.0, 1.0);
+                    let b1 = row0[p1 + 2].clamp(0.0, 1.0);
+                    y_top[x1] = (16.5 + YR * r1 + YG * g1 + YB * b1) as u8;
+                    ((r0 + r1) * 2.0, (g0 + g1) * 2.0, (b0 + b1) * 2.0)
+                } else {
+                    (r0 * 4.0, g0 * 4.0, b0 * 4.0)
+                };
+                u_row[cx] = (128.5 + UR4 * rs + UG4 * gs + UB4 * bs).clamp(16.0, 240.0) as u8;
+                v_row[cx] = (128.5 + VR4 * rs + VG4 * gs + VB4 * bs).clamp(16.0, 240.0) as u8;
+            }
+        }
+    }
+}
+
 /// Converts linear/sRGB `[0.0..1.0]` RGBA `f32` pixels directly into BT.709 limited-range 4:2:0 planes.
 pub fn f32_rgba_to_yuv420(rgba: &[f32], w: usize, h: usize) -> Yuv420Planes {
     let cw = w.div_ceil(2);
     let ch = h.div_ceil(2);
-    let mut y = vec![16u8; w * h];
-    let mut u = vec![128u8; cw * ch];
-    let mut v = vec![128u8; cw * ch];
-    let expected = w * h * 4;
-    if rgba.len() < expected || w == 0 || h == 0 {
-        return Yuv420Planes { width: w as u32, height: h as u32, y, u, v };
+    let mut planes = Yuv420Planes {
+        width: w as u32,
+        height: h as u32,
+        y: vec![16u8; w * h],
+        u: vec![128u8; cw * ch],
+        v: vec![128u8; cw * ch],
+    };
+    if rgba.len() < w * h * 4 || w == 0 || h == 0 {
+        return planes;
     }
-
-    for cy in 0..ch {
-        let y0 = cy * 2;
-        let y1 = (y0 + 1).min(h - 1);
-        let row0 = &rgba[y0 * w * 4..(y0 + 1) * w * 4];
-        let row1 = &rgba[y1 * w * 4..(y1 + 1) * w * 4];
-        let out_y0 = y0 * w;
-        let out_y1 = y1 * w;
-        let same_row = y0 == y1;
-        for cx in 0..cw {
-            let x0 = cx * 2;
-            let x1 = (x0 + 1).min(w - 1);
-
-            let p00 = x0 * 4;
-            let r00 = row0[p00].clamp(0.0, 1.0);
-            let g00 = row0[p00 + 1].clamp(0.0, 1.0);
-            let b00 = row0[p00 + 2].clamp(0.0, 1.0);
-            let l00 = 0.2126 * r00 + 0.7152 * g00 + 0.0722 * b00;
-            y[out_y0 + x0] = (16.0 + 219.0 * l00).round().clamp(16.0, 235.0) as u8;
-
-            let mut u_sum = (b00 - l00) / 1.8556;
-            let mut v_sum = (r00 - l00) / 1.5748;
-            let mut cnt = 1.0_f32;
-
-            if x1 != x0 {
-                let p01 = x1 * 4;
-                let r01 = row0[p01].clamp(0.0, 1.0);
-                let g01 = row0[p01 + 1].clamp(0.0, 1.0);
-                let b01 = row0[p01 + 2].clamp(0.0, 1.0);
-                let l01 = 0.2126 * r01 + 0.7152 * g01 + 0.0722 * b01;
-                y[out_y0 + x1] = (16.0 + 219.0 * l01).round().clamp(16.0, 235.0) as u8;
-                u_sum += (b01 - l01) / 1.8556;
-                v_sum += (r01 - l01) / 1.5748;
-                cnt += 1.0;
-            }
-            if !same_row {
-                let p10 = x0 * 4;
-                let r10 = row1[p10].clamp(0.0, 1.0);
-                let g10 = row1[p10 + 1].clamp(0.0, 1.0);
-                let b10 = row1[p10 + 2].clamp(0.0, 1.0);
-                let l10 = 0.2126 * r10 + 0.7152 * g10 + 0.0722 * b10;
-                y[out_y1 + x0] = (16.0 + 219.0 * l10).round().clamp(16.0, 235.0) as u8;
-                u_sum += (b10 - l10) / 1.8556;
-                v_sum += (r10 - l10) / 1.5748;
-                cnt += 1.0;
-
-                if x1 != x0 {
-                    let p11 = x1 * 4;
-                    let r11 = row1[p11].clamp(0.0, 1.0);
-                    let g11 = row1[p11 + 1].clamp(0.0, 1.0);
-                    let b11 = row1[p11 + 2].clamp(0.0, 1.0);
-                    let l11 = 0.2126 * r11 + 0.7152 * g11 + 0.0722 * b11;
-                    y[out_y1 + x1] = (16.0 + 219.0 * l11).round().clamp(16.0, 235.0) as u8;
-                    u_sum += (b11 - l11) / 1.8556;
-                    v_sum += (r11 - l11) / 1.5748;
-                    cnt += 1.0;
-                }
-            }
-            let inv = 1.0 / cnt;
-            u[cy * cw + cx] = (128.0 + 224.0 * u_sum * inv).round().clamp(16.0, 240.0) as u8;
-            v[cy * cw + cx] = (128.0 + 224.0 * v_sum * inv).round().clamp(16.0, 240.0) as u8;
-        }
-    }
-    Yuv420Planes { width: w as u32, height: h as u32, y, u, v }
+    patch_yuv420_rect(&mut planes, rgba, w, h, [0, 0, w, h]);
+    planes
 }
 
 /// Converts RGBA `f32` pixels into BT.709 limited-range 8-bit `u16` 4:2:0 planes (for HEVC/AV1).

@@ -669,37 +669,93 @@ impl Yuv420Frame {
         if w == 0 || h == 0 || self.y.len() < w * h || self.u.len() < cw * ch || self.v.len() < cw * ch {
             return out;
         }
-        // BT.709 vs BT.601 limited-range coefficients (16..235 luma, 16..240 chroma).
-        let (kr_v, kg_u, kg_v, kb_u) = if self.bt601 {
-            (1.402_f32, -0.344_136_f32, -0.714_136_f32, 1.772_f32)
-        } else {
-            (1.5748_f32, -0.187_324_f32, -0.468_124_f32, 1.8556_f32)
-        };
-        let inv_y = 1.0_f32 / 219.0_f32;
-        let inv_c = 1.0_f32 / 224.0_f32;
+        let lut = yuv_rgb_lut(self.bt601);
         let dst = &mut out.data;
+        let pairs = w / 2;
+        let has_odd = (w & 1) != 0;
         for row in 0..h {
-            let cy = (row / 2).min(ch - 1);
+            let cy = (row >> 1).min(ch - 1);
             let y_row = &self.y[row * w..(row + 1) * w];
             let u_row = &self.u[cy * cw..(cy + 1) * cw];
             let v_row = &self.v[cy * cw..(cy + 1) * cw];
             let d_row = &mut dst[row * w * 4..(row + 1) * w * 4];
-            for x in 0..w {
-                let cx = (x / 2).min(cw - 1);
-                let l = (f32::from(y_row[x]) - 16.0) * inv_y;
-                let cb = (f32::from(u_row[cx]) - 128.0) * inv_c;
-                let cr = (f32::from(v_row[cx]) - 128.0) * inv_c;
-                let r = (l + kr_v * cr).clamp(0.0, 1.0);
-                let g = (l + kg_u * cb + kg_v * cr).clamp(0.0, 1.0);
-                let b = (l + kb_u * cb).clamp(0.0, 1.0);
+            for cx in 0..pairs {
+                let u = u_row[cx] as usize;
+                let v = v_row[cx] as usize;
+                let dr = lut.cr_r[v];
+                let dg = lut.cb_g[u] + lut.cr_g[v];
+                let db = lut.cb_b[u];
+                let x0 = cx * 2;
+                let l0 = lut.y[y_row[x0] as usize];
+                let o0 = x0 * 4;
+                d_row[o0] = (l0 + dr).clamp(0.0, 1.0);
+                d_row[o0 + 1] = (l0 + dg).clamp(0.0, 1.0);
+                d_row[o0 + 2] = (l0 + db).clamp(0.0, 1.0);
+                d_row[o0 + 3] = 1.0;
+
+                let l1 = lut.y[y_row[x0 + 1] as usize];
+                let o1 = o0 + 4;
+                d_row[o1] = (l1 + dr).clamp(0.0, 1.0);
+                d_row[o1 + 1] = (l1 + dg).clamp(0.0, 1.0);
+                d_row[o1 + 2] = (l1 + db).clamp(0.0, 1.0);
+                d_row[o1 + 3] = 1.0;
+            }
+            if has_odd {
+                let x = w - 1;
+                let cx = (x >> 1).min(cw - 1);
+                let u = u_row[cx] as usize;
+                let v = v_row[cx] as usize;
+                let l = lut.y[y_row[x] as usize];
                 let o = x * 4;
-                d_row[o] = r;
-                d_row[o + 1] = g;
-                d_row[o + 2] = b;
+                d_row[o] = (l + lut.cr_r[v]).clamp(0.0, 1.0);
+                d_row[o + 1] = (l + lut.cb_g[u] + lut.cr_g[v]).clamp(0.0, 1.0);
+                d_row[o + 2] = (l + lut.cb_b[u]).clamp(0.0, 1.0);
                 d_row[o + 3] = 1.0;
             }
         }
         out
+    }
+}
+
+/// Precomputed 256-entry L1-resident YUV420 -> linear/sRGB f32 lookup tables.
+pub struct YuvRgbLut {
+    pub y: [f32; 256],
+    pub cr_r: [f32; 256],
+    pub cb_g: [f32; 256],
+    pub cr_g: [f32; 256],
+    pub cb_b: [f32; 256],
+}
+
+/// Returns the static BT.601 or BT.709 limited-range YUV->RGB lookup table.
+#[inline]
+pub fn yuv_rgb_lut(bt601: bool) -> &'static YuvRgbLut {
+    use std::sync::OnceLock;
+    fn build(kr_v: f32, kg_u: f32, kg_v: f32, kb_u: f32) -> YuvRgbLut {
+        let inv_y = 1.0_f32 / 219.0_f32;
+        let inv_c = 1.0_f32 / 224.0_f32;
+        let mut lut = YuvRgbLut {
+            y: [0.0; 256],
+            cr_r: [0.0; 256],
+            cb_g: [0.0; 256],
+            cr_g: [0.0; 256],
+            cb_b: [0.0; 256],
+        };
+        for i in 0..256 {
+            lut.y[i] = (i as f32 - 16.0) * inv_y;
+            let c = (i as f32 - 128.0) * inv_c;
+            lut.cr_r[i] = kr_v * c;
+            lut.cb_g[i] = kg_u * c;
+            lut.cr_g[i] = kg_v * c;
+            lut.cb_b[i] = kb_u * c;
+        }
+        lut
+    }
+    static LUT_709: OnceLock<YuvRgbLut> = OnceLock::new();
+    static LUT_601: OnceLock<YuvRgbLut> = OnceLock::new();
+    if bt601 {
+        LUT_601.get_or_init(|| build(1.402, -0.344_136, -0.714_136, 1.772))
+    } else {
+        LUT_709.get_or_init(|| build(1.5748, -0.187_324, -0.468_124, 1.8556))
     }
 }
 
@@ -714,8 +770,8 @@ pub struct DecodedVideo {
 }
 
 impl DecodedVideo {
-    /// Samples the nearest decoded frame at source time `t` (seconds) and converts it to [`ImageF32`].
-    pub fn sample_at(&self, t: f64) -> Option<ImageF32> {
+    /// Borrows the nearest decoded [`Yuv420Frame`] at source time `t` (zero allocation).
+    pub fn frame_at(&self, t: f64) -> Option<&Yuv420Frame> {
         if self.frames.is_empty() {
             return None;
         }
@@ -733,6 +789,11 @@ impl DecodedVideo {
                 idx
             }
         };
-        Some(self.frames[chosen].to_image_f32())
+        Some(&self.frames[chosen])
+    }
+
+    /// Samples the nearest decoded frame at source time `t` (seconds) and converts it to [`ImageF32`].
+    pub fn sample_at(&self, t: f64) -> Option<ImageF32> {
+        self.frame_at(t).map(Yuv420Frame::to_image_f32)
     }
 }

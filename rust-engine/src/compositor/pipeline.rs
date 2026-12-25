@@ -68,6 +68,335 @@ pub type EffectRunner<'a> = &'a (dyn Fn(&str, &HashMap<String, PropValue>, &Imag
 /// Optional callback evaluating a property's JS expression, cleanly decoupling `compositor` from `expr`.
 pub type ExprEvalFn<'a> = &'a (dyn Fn(&Project, &Comp, &Layer, &Property, f64) -> Option<PropValue> + Sync);
 
+/// Computes a collision-resistant 128-bit state fingerprint for `time` when all active dynamic
+/// top layers are pure cached 2D layers (allowing identical hold frames to skip rendering & YUV conversion).
+pub fn frame_state_fingerprint(
+    project: &Project,
+    comp_id: u64,
+    time: f64,
+    opts: &RenderOptions,
+    plan: &BatchRenderPlan,
+) -> Option<(u64, u64)> {
+    let comp = project.comp_by_id(comp_id)?;
+    if comp.has_solo_layers() || opts.show_wireframes || plan.base_image.is_none() {
+        return None;
+    }
+    let layer_count = plan.dynamic_top_count.min(comp.layers.len());
+    let (aux_ids, aux_all) = collect_needed_aux_layers(comp);
+    if aux_all || !aux_ids.is_empty() {
+        return None;
+    }
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut mix = |v: u64| {
+        h1 ^= v;
+        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+        h2 = h2.wrapping_add(v.rotate_left(17)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    };
+    let scale = opts.resolution_scale.clamp(0.05, 4.0);
+    mix(u64::from(scale.to_bits()));
+
+    for idx in (0..layer_count).rev() {
+        let layer = &comp.layers[idx];
+        if !layer.enabled || matches!(layer.kind, LayerKind::Camera | LayerKind::Light | LayerKind::Null) {
+            continue;
+        }
+        if time < layer.in_point - 1e-9 || time >= layer.out_point - 1e-9 {
+            continue;
+        }
+        if layer.is_3d
+            || layer.adjustment_layer
+            || layer.kind == LayerKind::Adjustment
+            || layer.track_matte != TrackMatteType::None
+            || (opts.motion_blur && comp.motion_blur_enabled && layer.motion_blur)
+        {
+            return None;
+        }
+        if layer.transform.opacity.expression.is_some()
+            || layer.transform.position.expression.is_some() || layer.transform.position_x.as_ref().is_some_and(|p| p.expression.is_some()) || layer.transform.position_y.as_ref().is_some_and(|p| p.expression.is_some())
+            || layer.transform.scale.expression.is_some()
+            || layer.transform.z_rotation.expression.is_some()
+            || layer.transform.anchor_point.expression.is_some()
+        {
+            return None;
+        }
+        // Check parent expressions too.
+        let mut cur_parent = layer.parent_id;
+        let mut hops = 0usize;
+        while let Some(pid) = cur_parent {
+            hops += 1;
+            if hops > 16 {
+                break;
+            }
+            let Some(pl) = comp.layers.iter().find(|l| l.uid == pid) else { break };
+            if pl.transform.position.expression.is_some()
+                || pl.transform.scale.expression.is_some()
+                || pl.transform.z_rotation.expression.is_some()
+                || pl.transform.anchor_point.expression.is_some()
+            {
+                return None;
+            }
+            cur_parent = pl.parent_id;
+        }
+        let opacity = (eval_prop_f64(project, comp, layer, &layer.transform.opacity, time, opts, None, 100.0) * 0.01)
+            .clamp(0.0, 1.0) as f32;
+        if opacity <= 1e-6 {
+            continue;
+        }
+        let has_styles = layer.layer_styles.iter().any(|s| s.enabled());
+        let is_plain_solid = !has_styles
+            && matches!(layer.kind, LayerKind::Solid | LayerKind::Guide)
+            && layer.masks.is_empty()
+            && !(layer.effects_active && layer.effects.iter().any(|e| e.enabled))
+            && layer.puppet.as_ref().is_none_or(|pm| !pm.enabled || pm.pins.is_empty());
+        let is_cached_styled = has_styles && plan.get_styled_source(comp_id, layer, time).is_some();
+        let is_cached_plain = !has_styles && plan.get_source(comp_id, layer, time).is_some();
+        if !is_plain_solid && !is_cached_styled && !is_cached_plain {
+            return None;
+        }
+
+        mix(layer.uid);
+        mix(u64::from(opacity.to_bits()));
+        let w2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, None);
+        mix(u64::from(w2d.a.to_bits()));
+        mix(u64::from(w2d.b.to_bits()));
+        mix(u64::from(w2d.c.to_bits()));
+        mix(u64::from(w2d.d.to_bits()));
+        mix(u64::from(w2d.tx.to_bits()));
+        mix(u64::from(w2d.ty.to_bits()));
+        if layer.kind == LayerKind::Text && plan.dynamic_text_layers.contains(&(comp_id, layer.uid)) {
+            if let Some(ref doc) = layer.text {
+                let s = doc.text_at(time);
+                for &b in s.as_bytes() {
+                    mix(u64::from(b));
+                }
+                mix(s.len() as u64);
+            }
+        }
+    }
+    Some((h1, h2))
+}
+
+/// Renders a single frame directly into BT.709 `Yuv420Planes`, reusing `plan.base_yuv` + dirty-rect
+/// patching whenever all active dynamic top layers are cached 2D layers covering `< 70%` of the frame.
+#[allow(clippy::too_many_arguments)]
+pub fn render_comp_frame_to_yuv_with_plan(
+    project: &Project,
+    comp_id: u64,
+    time: f64,
+    opts: &RenderOptions,
+    effect_runner: EffectRunner<'_>,
+    expr_eval: Option<ExprEvalFn<'_>>,
+    plan: Option<&BatchRenderPlan>,
+    mut reuse_buf: Option<ImageF32>,
+) -> (crate::export::craft_codecs::Yuv420Planes, ImageF32) {
+    if let Some(p) = plan
+        && let Some(ref base_img) = p.base_image
+        && let Some(ref base_yuv) = p.base_yuv
+        && let Some(comp) = project.comp_by_id(comp_id)
+        && !comp.has_solo_layers()
+        && !opts.show_wireframes
+    {
+        let scale = opts.resolution_scale.clamp(0.05, 4.0);
+        let out_w = ((comp.width as f32) * scale).round().max(1.0) as u32;
+        let out_h = ((comp.height as f32) * scale).round().max(1.0) as u32;
+        if base_img.width == out_w && base_img.height == out_h {
+            let (aux_ids, aux_all) = collect_needed_aux_layers(comp);
+            if !aux_all && aux_ids.is_empty() {
+                let layer_count = p.dynamic_top_count.min(comp.layers.len());
+                enum DirtyOp<'a> {
+                    Solid(u32, f32, f32, [f32; 4], Mat2D, BlendMode, f32, u32),
+                    Cached(u32, &'a ImageF32, Mat2D, bool, BlendMode, f32, u32),
+                }
+                let mut ops: Vec<DirtyOp<'_>> = Vec::with_capacity(layer_count);
+                let mut can_dirty = true;
+                let mut min_x = out_w as usize;
+                let mut min_y = out_h as usize;
+                let mut max_x = 0usize;
+                let mut max_y = 0usize;
+                let frame_seed = (time * comp.frame_rate.as_f64()).round() as i64;
+
+                for idx in (0..layer_count).rev() {
+                    let layer = &comp.layers[idx];
+                    if !layer.enabled || matches!(layer.kind, LayerKind::Camera | LayerKind::Light | LayerKind::Null) {
+                        continue;
+                    }
+                    if time < layer.in_point - 1e-9 || time >= layer.out_point - 1e-9 {
+                        continue;
+                    }
+                    if layer.is_3d
+                        || layer.adjustment_layer
+                        || layer.kind == LayerKind::Adjustment
+                        || layer.track_matte != TrackMatteType::None
+                        || (opts.motion_blur && comp.motion_blur_enabled && layer.motion_blur)
+                    {
+                        can_dirty = false;
+                        break;
+                    }
+                    let opacity = (eval_prop_f64(project, comp, layer, &layer.transform.opacity, time, opts, expr_eval, 100.0)
+                        * 0.01)
+                        .clamp(0.0, 1.0) as f32;
+                    if opacity <= 1e-6 {
+                        continue;
+                    }
+                    let seed = (frame_seed as u32).wrapping_add(layer.uid as u32);
+                    let has_styles = layer.layer_styles.iter().any(|s| s.enabled());
+                    let is_plain_solid = !has_styles
+                        && matches!(layer.kind, LayerKind::Solid | LayerKind::Guide)
+                        && layer.masks.is_empty()
+                        && !(layer.effects_active && layer.effects.iter().any(|e| e.enabled))
+                        && layer.puppet.as_ref().is_none_or(|pm| !pm.enabled || pm.pins.is_empty());
+
+                    let (to_out, sw, sh, op) = if is_plain_solid {
+                        let (sw_u, sh_u, col) = resolve_solid_source(project, comp, layer);
+                        let w2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+                        let m = Mat2D::scale(scale, scale).mul(w2d);
+                        (
+                            m,
+                            sw_u as f32,
+                            sh_u as f32,
+                            DirtyOp::Solid(layer.uid as u32, sw_u as f32, sh_u as f32, col, m, layer.blend_mode, opacity, seed),
+                        )
+                    } else if has_styles {
+                        let Some((simg, sorg, es)) = p.get_styled_source(comp_id, layer, time) else {
+                            can_dirty = false;
+                            break;
+                        };
+                        if simg.is_empty() {
+                            continue;
+                        }
+                        let w2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+                        let m = if (*es - 1.0).abs() <= 1e-4 {
+                            Mat2D::scale(scale, scale).mul(w2d).mul(Mat2D::translate(-sorg[0], -sorg[1]))
+                        } else {
+                            let inv_e = 1.0 / *es;
+                            Mat2D::scale(scale, scale)
+                                .mul(w2d)
+                                .mul(Mat2D::scale(inv_e, inv_e))
+                                .mul(Mat2D::translate(-sorg[0], -sorg[1]))
+                        };
+                        (
+                            m,
+                            simg.width as f32,
+                            simg.height as f32,
+                            DirtyOp::Cached(layer.uid as u32, simg, m, layer.quality_best, layer.blend_mode, opacity, seed),
+                        )
+                    } else {
+                        let Some((img, org, es)) = p.get_source(comp_id, layer, time) else {
+                            can_dirty = false;
+                            break;
+                        };
+                        if img.is_empty() {
+                            continue;
+                        }
+                        let w2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+                        let m = if (*es - 1.0).abs() <= 1e-4 {
+                            Mat2D::scale(scale, scale).mul(w2d).mul(Mat2D::translate(-org[0], -org[1]))
+                        } else {
+                            let inv_e = 1.0 / *es;
+                            Mat2D::scale(scale, scale)
+                                .mul(w2d)
+                                .mul(Mat2D::scale(inv_e, inv_e))
+                                .mul(Mat2D::translate(-org[0], -org[1]))
+                        };
+                        (
+                            m,
+                            img.width as f32,
+                            img.height as f32,
+                            DirtyOp::Cached(layer.uid as u32, img, m, layer.quality_best, layer.blend_mode, opacity, seed),
+                        )
+                    };
+
+                    let corners = [
+                        to_out.transform_point([0.0, 0.0]),
+                        to_out.transform_point([sw, 0.0]),
+                        to_out.transform_point([sw, sh]),
+                        to_out.transform_point([0.0, sh]),
+                    ];
+                    let lx0 = (corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min).floor() - 2.0)
+                        .clamp(0.0, out_w as f32) as usize;
+                    let ly0 = (corners.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min).floor() - 2.0)
+                        .clamp(0.0, out_h as f32) as usize;
+                    let lx1 = (corners.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max).ceil() + 2.0)
+                        .clamp(0.0, out_w as f32) as usize;
+                    let ly1 = (corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).ceil() + 2.0)
+                        .clamp(0.0, out_h as f32) as usize;
+                    if lx0 < lx1 && ly0 < ly1 {
+                        min_x = min_x.min(lx0);
+                        min_y = min_y.min(ly0);
+                        max_x = max_x.max(lx1);
+                        max_y = max_y.max(ly1);
+                        ops.push(op);
+                    }
+                }
+
+                if can_dirty {
+                    let mut buf = match reuse_buf.take() {
+                        Some(b) if b.width == out_w && b.height == out_h => b,
+                        _ => ImageF32::new(out_w, out_h),
+                    };
+                    if ops.is_empty() || min_x >= max_x || min_y >= max_y {
+                        return (base_yuv.clone(), buf);
+                    }
+                    let rx0 = min_x & !1;
+                    let ry0 = min_y & !1;
+                    let rx1 = ((max_x + 1) & !1).min(out_w as usize);
+                    let ry1 = ((max_y + 1) & !1).min(out_h as usize);
+                    let dirty_area = (rx1 - rx0) * (ry1 - ry0);
+                    let full_area = (out_w as usize) * (out_h as usize);
+                    if dirty_area * 100 < full_area * 75 {
+                        let row_stride = out_w as usize * 4;
+                        let x_off0 = rx0 * 4;
+                        let x_off1 = rx1 * 4;
+                        for y in ry0..ry1 {
+                            let r = y * row_stride;
+                            buf.data[r + x_off0..r + x_off1].copy_from_slice(&base_img.data[r + x_off0..r + x_off1]);
+                        }
+                        for op in ops {
+                            match op {
+                                DirtyOp::Solid(uid, sw, sh, col, m, mode, opacity, seed) => {
+                                    composite_solid_direct(&mut buf, None, uid, sw, sh, col, m, mode, opacity, seed, false);
+                                }
+                                DirtyOp::Cached(uid, img, m, qb, mode, opacity, seed) => {
+                                    composite_warped_direct(&mut buf, None, uid, img, m, qb, mode, opacity, seed, false);
+                                }
+                            }
+                        }
+                        let mut yuv = base_yuv.clone();
+                        crate::export::craft_codecs::patch_yuv420_rect(
+                            &mut yuv,
+                            &buf.data,
+                            out_w as usize,
+                            out_h as usize,
+                            [rx0, ry0, rx1, ry1],
+                        );
+                        return (yuv, buf);
+                    }
+                    reuse_buf = Some(buf);
+                }
+            }
+        }
+    }
+
+    let frame = render_comp_frame_with_plan(
+        project,
+        comp_id,
+        time,
+        opts,
+        effect_runner,
+        expr_eval,
+        plan,
+        false,
+        reuse_buf,
+    );
+    let yuv = crate::export::craft_codecs::f32_rgba_to_yuv420(
+        &frame.color.data,
+        frame.color.width as usize,
+        frame.color.height as usize,
+    );
+    (yuv, frame.color)
+}
+
 /// Renders a single frame of composition `comp_id` at `time` seconds into a multi-channel `RenderFrame`.
 /// Pre-rasterized local source buffers for time-invariant layers across multi-frame renders,
 /// keyed by `(comp_id, layer_uid)`.
@@ -94,6 +423,8 @@ pub struct BatchRenderPlan {
     pub dynamic_text_layers: HashSet<(u64, u64)>,
     pub masks: StaticMaskCache,
     pub base_image: Option<ImageF32>,
+    /// Precomputed BT.709 YUV 4:2:0 planes of `base_image` for dirty-rect YUV patching.
+    pub base_yuv: Option<crate::export::craft_codecs::Yuv420Planes>,
     /// Number of top layers (`0..dynamic_top_count`) in the root comp that still need per-frame rendering.
     pub dynamic_top_count: usize,
 }
@@ -614,6 +945,7 @@ pub fn build_batch_render_plan(
             dynamic_text_layers: HashSet::new(),
             masks: HashMap::new(),
             base_image: None,
+            base_yuv: None,
             dynamic_top_count: 0,
         };
     };
@@ -903,6 +1235,7 @@ pub fn build_batch_render_plan(
         dynamic_text_layers,
         masks,
         base_image: None,
+        base_yuv: None,
         dynamic_top_count: comp.layers.len(),
     };
 
@@ -1003,7 +1336,13 @@ pub fn build_batch_render_plan(
         for idx in (comp.layers.len() - consumed)..comp.layers.len() {
             plan.sources.remove(&(comp_id, comp.layers[idx].uid));
         }
+        let base_yuv = crate::export::craft_codecs::f32_rgba_to_yuv420(
+            &base.data,
+            base.width as usize,
+            base.height as usize,
+        );
         plan.base_image = Some(base);
+        plan.base_yuv = Some(base_yuv);
         plan.dynamic_top_count = comp.layers.len() - consumed;
     }
 
@@ -1172,14 +1511,56 @@ fn render_comp_recursive(
                 comp.bg_color[2] as f32,
                 comp.bg_color[3] as f32,
             ];
+            let bottom_covers_all = !comp.has_solo_layers()
+                && comp.layers.iter().rev().find(|l| {
+                    l.enabled && !matches!(l.kind, LayerKind::Camera | LayerKind::Light | LayerKind::Null)
+                }).is_some_and(|l| {
+                    l.kind == LayerKind::Footage
+                        && !l.is_3d
+                        && l.parent_id.is_none()
+                        && l.masks.is_empty()
+                        && !(l.effects_active && l.effects.iter().any(|e| e.enabled))
+                        && l.layer_styles.is_empty()
+                        && l.track_matte == TrackMatteType::None
+                        && l.blend_mode == BlendMode::Normal
+                        && time >= l.in_point - 1e-9
+                        && time < l.out_point - 1e-9
+                        && l.source_id
+                            .and_then(|sid| project.footage_by_id(sid))
+                            .and_then(|f| f.cached_video.as_ref())
+                            .is_some_and(|v| {
+                                let op = eval_prop_f64(project, comp, l, &l.transform.opacity, time, opts, expr_eval, 100.0);
+                                if op < 99.99 {
+                                    return false;
+                                }
+                                let w2d = layer_world_matrix_2d_with_expr(project, comp, l.uid, time, opts, expr_eval);
+                                let m = Mat2D::scale(scale, scale).mul(w2d);
+                                m.b.abs() < 1e-5
+                                    && m.c.abs() < 1e-5
+                                    && m.a > 0.0
+                                    && m.d > 0.0
+                                    && m.tx <= 1e-4
+                                    && m.ty <= 1e-4
+                                    && m.tx + m.a * v.width as f32 >= out_w as f32 - 1e-4
+                                    && m.ty + m.d * v.height as f32 >= out_h as f32 - 1e-4
+                            })
+                });
             let img = match reuse_buf {
                 Some(mut buf) if buf.width == out_w && buf.height == out_h => {
-                    for px in buf.data.chunks_exact_mut(4) {
-                        px.copy_from_slice(&bg);
+                    if !bottom_covers_all {
+                        for px in buf.data.chunks_exact_mut(4) {
+                            px.copy_from_slice(&bg);
+                        }
                     }
                     buf
                 }
-                _ => ImageF32::filled(out_w, out_h, bg),
+                _ => {
+                    if bottom_covers_all {
+                        ImageF32::new(out_w, out_h)
+                    } else {
+                        ImageF32::filled(out_w, out_h, bg)
+                    }
+                }
             };
             (RenderFrame::from_image(img), comp.layers.len())
         }
@@ -1349,6 +1730,33 @@ fn render_comp_recursive(
                         plan.is_none(),
                     );
                     continue;
+                }
+
+                // Zero-alloc direct YUV420 video compositing (avoids 33 MB f32 temp buffer + double warp).
+                if layer.kind == LayerKind::Footage
+                    && layer.masks.is_empty()
+                    && !(layer.effects_active && layer.effects.iter().any(|e| e.enabled))
+                    && layer.puppet.as_ref().is_none_or(|pm| !pm.enabled || pm.pins.is_empty())
+                    && layer.blend_mode == BlendMode::Normal
+                    && let Some(sid) = layer.source_id
+                    && let Some(footage) = project.footage_by_id(sid)
+                    && let Some(ref video) = footage.cached_video
+                    && let Some(yuv_frame) = video.frame_at(layer.source_time_at(time))
+                {
+                    let world_2d = layer_world_matrix_2d_with_expr(project, comp, layer.uid, time, opts, expr_eval);
+                    let to_out = Mat2D::scale(scale, scale).mul(world_2d);
+                    if composite_yuv420_warped_direct(
+                        &mut frame.color,
+                        frame.object_ids.as_mut(),
+                        layer.uid as u32,
+                        yuv_frame,
+                        to_out,
+                        layer.quality_best,
+                        opacity,
+                        plan.is_none(),
+                    ) {
+                        continue;
+                    }
                 }
 
                 let cached = plan.and_then(|p| p.get_source(comp_id, layer, time));
@@ -2425,22 +2833,271 @@ fn blend_normal_dst(row: &mut [f32], i: usize, sr: f32, sg: f32, sb: f32, sa: f3
     if sa <= 1e-7 {
         return;
     }
-    let da = row[i + 3].clamp(0.0, 1.0);
+    let da = row[i + 3];
     if sa >= 1.0 - 1e-6 || da <= 1e-7 {
         row[i] = sr;
         row[i + 1] = sg;
         row[i + 2] = sb;
         row[i + 3] = sa;
-    } else {
+    } else if da >= 1.0 - 1e-6 {
         let inv_sa = 1.0 - sa;
-        let out_a = sa + da * inv_sa;
+        row[i] = sr * sa + row[i] * inv_sa;
+        row[i + 1] = sg * sa + row[i + 1] * inv_sa;
+        row[i + 2] = sb * sa + row[i + 2] * inv_sa;
+        row[i + 3] = 1.0;
+    } else {
+        let da_c = da.clamp(0.0, 1.0);
+        let inv_sa = 1.0 - sa;
+        let out_a = sa + da_c * inv_sa;
         let inv_oa = 1.0 / out_a;
-        let da_w = da * inv_sa;
+        let da_w = da_c * inv_sa;
         row[i] = (sr * sa + row[i] * da_w) * inv_oa;
         row[i + 1] = (sg * sa + row[i + 1] * da_w) * inv_oa;
         row[i + 2] = (sb * sa + row[i + 2] * da_w) * inv_oa;
         row[i + 3] = out_a;
     }
+}
+
+/// Composites a planar `Yuv420Frame` directly into `dst` for axis-aligned 2D transforms
+/// (identity or scale+translate), eliminating 33 MB intermediate `ImageF32` allocation and conversion.
+#[allow(clippy::too_many_arguments)]
+fn composite_yuv420_warped_direct(
+    dst: &mut ImageF32,
+    mut object_ids: Option<&mut Vec<u32>>,
+    layer_uid: u32,
+    yuv: &crate::model::Yuv420Frame,
+    forward: Mat2D,
+    quality_best: bool,
+    opacity: f32,
+    allow_inner_par: bool,
+) -> bool {
+    if forward.b.abs() >= 1e-5 || forward.c.abs() >= 1e-5 || forward.a <= 0.0 || forward.d <= 0.0 {
+        return false;
+    }
+    let sw_u = yuv.width as usize;
+    let sh_u = yuv.height as usize;
+    let cw = sw_u.div_ceil(2);
+    let ch = sh_u.div_ceil(2);
+    if sw_u == 0 || sh_u == 0 || yuv.y.len() < sw_u * sh_u || yuv.u.len() < cw * ch || yuv.v.len() < cw * ch {
+        return false;
+    }
+    let out_w = dst.width as usize;
+    let out_h = dst.height as usize;
+    if out_w == 0 || out_h == 0 || opacity <= 1e-6 {
+        return true;
+    }
+    let lut = crate::model::image::yuv_rgb_lut(yuv.bt601);
+    let opaque = opacity >= 1.0 - 1e-6;
+
+    // Fast path 1: pure integer translation with identity scale.
+    if (forward.a - 1.0).abs() < 1e-5
+        && (forward.d - 1.0).abs() < 1e-5
+        && (forward.tx - forward.tx.round()).abs() < 1e-4
+        && (forward.ty - forward.ty.round()).abs() < 1e-4
+    {
+        let tx = forward.tx.round() as i32;
+        let ty = forward.ty.round() as i32;
+        let x0 = tx.max(0) as usize;
+        let y0 = ty.max(0) as usize;
+        let x1 = (tx + yuv.width as i32).min(out_w as i32).max(0) as usize;
+        let y1 = (ty + yuv.height as i32).min(out_h as i32).max(0) as usize;
+        if x0 >= x1 || y0 >= y1 {
+            return true;
+        }
+        let sx0 = (x0 as i32 - tx) as usize;
+        let sy0 = (y0 as i32 - ty) as usize;
+        let span_w = x1 - x0;
+        let span_h = y1 - y0;
+        let dst_slice = &mut dst.data[y0 * out_w * 4..y1 * out_w * 4];
+        let copy_row = |(ry, dst_row): (usize, &mut [f32])| {
+            let sy = sy0 + ry;
+            let cy = (sy >> 1).min(ch - 1);
+            let y_row = &yuv.y[sy * sw_u..(sy + 1) * sw_u];
+            let u_row = &yuv.u[cy * cw..(cy + 1) * cw];
+            let v_row = &yuv.v[cy * cw..(cy + 1) * cw];
+            if opaque && (sx0 & 1) == 0 {
+                let pairs = span_w / 2;
+                for p in 0..pairs {
+                    let sx = sx0 + p * 2;
+                    let cx = sx >> 1;
+                    let u = u_row[cx] as usize;
+                    let v = v_row[cx] as usize;
+                    let dr = lut.cr_r[v];
+                    let dg = lut.cb_g[u] + lut.cr_g[v];
+                    let db = lut.cb_b[u];
+                    let l0 = lut.y[y_row[sx] as usize];
+                    let d0 = (x0 + p * 2) * 4;
+                    dst_row[d0] = (l0 + dr).clamp(0.0, 1.0);
+                    dst_row[d0 + 1] = (l0 + dg).clamp(0.0, 1.0);
+                    dst_row[d0 + 2] = (l0 + db).clamp(0.0, 1.0);
+                    dst_row[d0 + 3] = 1.0;
+
+                    let l1 = lut.y[y_row[sx + 1] as usize];
+                    let d1 = d0 + 4;
+                    dst_row[d1] = (l1 + dr).clamp(0.0, 1.0);
+                    dst_row[d1 + 1] = (l1 + dg).clamp(0.0, 1.0);
+                    dst_row[d1 + 2] = (l1 + db).clamp(0.0, 1.0);
+                    dst_row[d1 + 3] = 1.0;
+                }
+                if (span_w & 1) != 0 {
+                    let lx = span_w - 1;
+                    let sx = sx0 + lx;
+                    let cx = (sx >> 1).min(cw - 1);
+                    let u = u_row[cx] as usize;
+                    let v = v_row[cx] as usize;
+                    let l = lut.y[y_row[sx] as usize];
+                    let di = (x0 + lx) * 4;
+                    dst_row[di] = (l + lut.cr_r[v]).clamp(0.0, 1.0);
+                    dst_row[di + 1] = (l + lut.cb_g[u] + lut.cr_g[v]).clamp(0.0, 1.0);
+                    dst_row[di + 2] = (l + lut.cb_b[u]).clamp(0.0, 1.0);
+                    dst_row[di + 3] = 1.0;
+                }
+            } else {
+                for lx in 0..span_w {
+                    let sx = sx0 + lx;
+                    let cx = (sx >> 1).min(cw - 1);
+                    let u = u_row[cx] as usize;
+                    let v = v_row[cx] as usize;
+                    let l = lut.y[y_row[sx] as usize];
+                    let r = (l + lut.cr_r[v]).clamp(0.0, 1.0);
+                    let g = (l + lut.cb_g[u] + lut.cr_g[v]).clamp(0.0, 1.0);
+                    let b = (l + lut.cb_b[u]).clamp(0.0, 1.0);
+                    let di = (x0 + lx) * 4;
+                    if opaque {
+                        dst_row[di] = r;
+                        dst_row[di + 1] = g;
+                        dst_row[di + 2] = b;
+                        dst_row[di + 3] = 1.0;
+                    } else {
+                        blend_normal_dst(dst_row, di, r, g, b, opacity);
+                    }
+                }
+            }
+        };
+        if allow_inner_par && span_w * span_h >= 262_144 {
+            dst_slice.par_chunks_exact_mut(out_w * 4).enumerate().for_each(copy_row);
+        } else {
+            dst_slice.chunks_exact_mut(out_w * 4).enumerate().for_each(copy_row);
+        }
+        if let Some(ids) = object_ids.as_deref_mut()
+            && opacity > 0.25
+        {
+            for ry in 0..span_h {
+                ids[(y0 + ry) * out_w + x0..(y0 + ry) * out_w + x1].fill(layer_uid);
+            }
+        }
+        return true;
+    }
+
+    // Fast path 2: axis-aligned scale + translate directly on 3 MB YUV420 planes.
+    let inv_a = 1.0 / forward.a;
+    let inv_d = 1.0 / forward.d;
+    let sw = sw_u as f32;
+    let sh = sh_u as f32;
+    let min_x = forward.tx.floor().max(0.0) as usize;
+    let max_x = (forward.tx + forward.a * sw).ceil().min(out_w as f32) as usize;
+    let min_y = forward.ty.floor().max(0.0) as usize;
+    let max_y = (forward.ty + forward.d * sh).ceil().min(out_h as f32) as usize;
+    if min_x >= max_x || min_y >= max_y {
+        return true;
+    }
+    // Check that all covered pixels lie cleanly inside the video frame (no transparent 1px outside border fade).
+    let sx_first = (min_x as f32 + 0.5 - forward.tx) * inv_a - 0.5;
+    let sx_last = ((max_x - 1) as f32 + 0.5 - forward.tx) * inv_a - 0.5;
+    let sy_first = (min_y as f32 + 0.5 - forward.ty) * inv_d - 0.5;
+    let sy_last = ((max_y - 1) as f32 + 0.5 - forward.ty) * inv_d - 0.5;
+    let covers_interior = sx_first >= 0.0 && sx_last <= sw - 1.0 && sy_first >= 0.0 && sy_last <= sh - 1.0;
+    if !covers_interior && !opaque {
+        return false;
+    }
+
+    let (kr_v, kg_u, kg_v, kb_u) = if yuv.bt601 {
+        (1.402_f32 / 224.0, -0.344_136_f32 / 224.0, -0.714_136_f32 / 224.0, 1.772_f32 / 224.0)
+    } else {
+        (1.5748_f32 / 224.0, -0.187_324_f32 / 224.0, -0.468_124_f32 / 224.0, 1.8556_f32 / 224.0)
+    };
+    let inv_y = 1.0_f32 / 219.0;
+
+    let span_w = max_x - min_x;
+    let span_h = max_y - min_y;
+    let sw_max = sw_u - 1;
+    let sh_max = sh_u - 1;
+    let cw_max = cw - 1;
+    let ch_max = ch - 1;
+
+    // Precompute horizontal Y + chroma coordinates and weights once per frame.
+    let x_lut: Vec<(usize, usize, f32, f32, usize, usize, f32, f32)> = (min_x..max_x)
+        .map(|x| {
+            let sx = ((x as f32 + 0.5 - forward.tx) * inv_a - 0.5).clamp(0.0, sw_max as f32);
+            let ix0 = sx as usize;
+            let ix1 = (ix0 + 1).min(sw_max);
+            let fx = if quality_best { sx - ix0 as f32 } else { 0.0 };
+            let cx = (sx * 0.5).clamp(0.0, cw_max as f32);
+            let cx0 = cx as usize;
+            let cx1 = (cx0 + 1).min(cw_max);
+            let cfx = if quality_best { cx - cx0 as f32 } else { 0.0 };
+            (ix0, ix1, 1.0 - fx, fx, cx0, cx1, 1.0 - cfx, cfx)
+        })
+        .collect();
+
+    let dst_slice = &mut dst.data[min_y * out_w * 4..max_y * out_w * 4];
+    let warp_row = |(ry, dst_row): (usize, &mut [f32])| {
+        let y = min_y + ry;
+        let sy = ((y as f32 + 0.5 - forward.ty) * inv_d - 0.5).clamp(0.0, sh_max as f32);
+        let iy0 = sy as usize;
+        let iy1 = (iy0 + 1).min(sh_max);
+        let fy = if quality_best { sy - iy0 as f32 } else { 0.0 };
+        let wy0 = 1.0 - fy;
+        let cy = (sy * 0.5).clamp(0.0, ch_max as f32);
+        let cy0 = cy as usize;
+        let cy1 = (cy0 + 1).min(ch_max);
+        let cfy = if quality_best { cy - cy0 as f32 } else { 0.0 };
+        let cwy0 = 1.0 - cfy;
+
+        let yr0 = &yuv.y[iy0 * sw_u..(iy0 + 1) * sw_u];
+        let yr1 = &yuv.y[iy1 * sw_u..(iy1 + 1) * sw_u];
+        let ur0 = &yuv.u[cy0 * cw..(cy0 + 1) * cw];
+        let ur1 = &yuv.u[cy1 * cw..(cy1 + 1) * cw];
+        let vr0 = &yuv.v[cy0 * cw..(cy0 + 1) * cw];
+        let vr1 = &yuv.v[cy1 * cw..(cy1 + 1) * cw];
+
+        for (lx, &(ix0, ix1, wx0, wx1, cx0, cx1, cwx0, cwx1)) in x_lut.iter().enumerate() {
+            let y_val = (f32::from(yr0[ix0]) * wx0 + f32::from(yr0[ix1]) * wx1) * wy0
+                + (f32::from(yr1[ix0]) * wx0 + f32::from(yr1[ix1]) * wx1) * fy;
+            let u_val = (f32::from(ur0[cx0]) * cwx0 + f32::from(ur0[cx1]) * cwx1) * cwy0
+                + (f32::from(ur1[cx0]) * cwx0 + f32::from(ur1[cx1]) * cwx1) * cfy;
+            let v_val = (f32::from(vr0[cx0]) * cwx0 + f32::from(vr0[cx1]) * cwx1) * cwy0
+                + (f32::from(vr1[cx0]) * cwx0 + f32::from(vr1[cx1]) * cwx1) * cfy;
+            let l = (y_val - 16.0) * inv_y;
+            let cb = u_val - 128.0;
+            let cr = v_val - 128.0;
+            let r = (l + kr_v * cr).clamp(0.0, 1.0);
+            let g = (l + kg_u * cb + kg_v * cr).clamp(0.0, 1.0);
+            let b = (l + kb_u * cb).clamp(0.0, 1.0);
+            let di = (min_x + lx) * 4;
+            if opaque {
+                dst_row[di] = r;
+                dst_row[di + 1] = g;
+                dst_row[di + 2] = b;
+                dst_row[di + 3] = 1.0;
+            } else {
+                blend_normal_dst(dst_row, di, r, g, b, opacity);
+            }
+        }
+    };
+    if allow_inner_par && span_w * span_h >= 262_144 {
+        dst_slice.par_chunks_exact_mut(out_w * 4).enumerate().for_each(warp_row);
+    } else {
+        dst_slice.chunks_exact_mut(out_w * 4).enumerate().for_each(warp_row);
+    }
+    if let Some(ids) = object_ids.as_deref_mut()
+        && opacity > 0.25
+    {
+        for ry in 0..span_h {
+            ids[(min_y + ry) * out_w + min_x..(min_y + ry) * out_w + max_x].fill(layer_uid);
+        }
+    }
+    true
 }
 
 /// Composites a uniform solid rectangle `(sw x sh)` of color `col` directly onto `dst` under affine
@@ -2700,6 +3357,118 @@ fn composite_warped_direct(
 
     let span_w = max_x - min_x;
     let span_h = max_y - min_y;
+
+    // Fast path: axis-aligned scale + subpixel translate with Normal blend (hoists row pointers & x LUT).
+    if forward.b.abs() < 1e-5
+        && forward.c.abs() < 1e-5
+        && forward.a > 0.0
+        && forward.d > 0.0
+        && quality_best
+        && mode == BlendMode::Normal
+        && object_ids.is_none()
+        && src.width >= 2
+        && src.height >= 2
+    {
+        let sw_i = src.width as i32;
+        let sh_i = src.height as i32;
+        let srow_len = sw_u * 4;
+        // Partition min_x..max_x into interior x where 0 <= ix0 && ix0 + 1 < sw_i (zero per-pixel bounds checks).
+        let mut int_x0 = max_x;
+        let mut int_x1 = min_x;
+        for x in min_x..max_x {
+            let sx = ia * (x as f32 + 0.5) + itx - 0.5;
+            let ix0 = sx.floor() as i32;
+            if ix0 >= 0 && ix0 + 1 < sw_i {
+                if int_x0 == max_x {
+                    int_x0 = x;
+                }
+                int_x1 = x + 1;
+            }
+        }
+        let x_lut: Vec<(usize, f32, f32)> = if int_x0 < int_x1 {
+            (int_x0..int_x1)
+                .map(|x| {
+                    let sx = ia * (x as f32 + 0.5) + itx - 0.5;
+                    let ix0 = sx.floor() as usize;
+                    let fx = sx - ix0 as f32;
+                    (ix0 * 4, 1.0 - fx, fx)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let dst_slice = &mut dst.data[min_y * ow * 4..max_y * ow * 4];
+        let warp_aa_row = |(row_off, dst_row): (usize, &mut [f32])| {
+            let y = min_y + row_off;
+            let sy = id * (y as f32 + 0.5) + ity - 0.5;
+            if sy < -1.0 || sy > sh {
+                return;
+            }
+            let iy0 = sy.floor() as i32;
+            if iy0 >= 0 && iy0 + 1 < sh_i && !x_lut.is_empty() {
+                let fy = sy - iy0 as f32;
+                let wy0 = 1.0 - fy;
+                let r0 = &src.data[iy0 as usize * srow_len..(iy0 as usize + 1) * srow_len];
+                let r1 = &src.data[(iy0 as usize + 1) * srow_len..(iy0 as usize + 2) * srow_len];
+                // Left edge (0..2 px)
+                for x in min_x..int_x0 {
+                    let sx = ia * (x as f32 + 0.5) + itx - 0.5;
+                    if sx < -1.0 || sx > sw {
+                        continue;
+                    }
+                    let px = src.sample_bilinear(sx, sy);
+                    let sa = (px[3] * opacity).clamp(0.0, 1.0);
+                    if sa > 1e-7 {
+                        blend_normal_dst(dst_row, x * 4, px[0], px[1], px[2], sa);
+                    }
+                }
+                // Interior (branchless hoisted row pointers)
+                for (lx, &(i0, wx0, wx1)) in x_lut.iter().enumerate() {
+                    let i1 = i0 + 4;
+                    let a = (r0[i0 + 3] * wx0 + r0[i1 + 3] * wx1) * wy0 + (r1[i0 + 3] * wx0 + r1[i1 + 3] * wx1) * fy;
+                    let sa = (a * opacity).clamp(0.0, 1.0);
+                    if sa <= 1e-7 {
+                        continue;
+                    }
+                    let r = (r0[i0] * wx0 + r0[i1] * wx1) * wy0 + (r1[i0] * wx0 + r1[i1] * wx1) * fy;
+                    let g = (r0[i0 + 1] * wx0 + r0[i1 + 1] * wx1) * wy0 + (r1[i0 + 1] * wx0 + r1[i1 + 1] * wx1) * fy;
+                    let b = (r0[i0 + 2] * wx0 + r0[i1 + 2] * wx1) * wy0 + (r1[i0 + 2] * wx0 + r1[i1 + 2] * wx1) * fy;
+                    blend_normal_dst(dst_row, (int_x0 + lx) * 4, r, g, b, sa);
+                }
+                // Right edge (0..2 px)
+                for x in int_x1..max_x {
+                    let sx = ia * (x as f32 + 0.5) + itx - 0.5;
+                    if sx < -1.0 || sx > sw {
+                        continue;
+                    }
+                    let px = src.sample_bilinear(sx, sy);
+                    let sa = (px[3] * opacity).clamp(0.0, 1.0);
+                    if sa > 1e-7 {
+                        blend_normal_dst(dst_row, x * 4, px[0], px[1], px[2], sa);
+                    }
+                }
+            } else {
+                for x in min_x..max_x {
+                    let sx = ia * (x as f32 + 0.5) + itx - 0.5;
+                    if sx < -1.0 || sx > sw {
+                        continue;
+                    }
+                    let px = src.sample_bilinear(sx, sy);
+                    let sa = (px[3] * opacity).clamp(0.0, 1.0);
+                    if sa > 1e-7 {
+                        blend_normal_dst(dst_row, x * 4, px[0], px[1], px[2], sa);
+                    }
+                }
+            }
+        };
+        if allow_inner_par && span_w * span_h >= 262_144 {
+            dst_slice.par_chunks_exact_mut(ow * 4).enumerate().for_each(warp_aa_row);
+        } else {
+            dst_slice.chunks_exact_mut(ow * 4).enumerate().for_each(warp_aa_row);
+        }
+        return;
+    }
+
     let dst_slice = &mut dst.data[min_y * ow * 4..max_y * ow * 4];
     let warp_row = |row_off: usize, dst_row: &mut [f32]| {
         let y = min_y + row_off;
