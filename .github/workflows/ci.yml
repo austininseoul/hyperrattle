@@ -1,4 +1,4 @@
-name: RattleFX CI
+name: HyperRattle CI
 
 on:
   push:
@@ -17,7 +17,7 @@ env:
 
 jobs:
   verify:
-    name: Rattle Crates, Transpiler & AnTT Proofs
+    name: Rattle Crates, Transpiler & AnTT Pre-check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,13 +25,13 @@ jobs:
         run: python3 tools/check_crates.py
       - name: Verify 1:1 Rattle -> Rust transpilation (rt_core)
         run: python3 tools/rattle_to_rust.py --check
-      - name: Verify 383 AnTT theorems, numerical vectors & engine links
+      - name: Pre-check AnTT proof syntax & numerical vectors (non-authoritative; antt required for full check)
         run: python3 tools/check_proofs.py --strict-engine
       - name: Check shell scripts syntax
-        run: for f in tools/*.sh; do bash -n "$f"; done
+        run: for f in tools/*.sh scripts/*.sh; do bash -n "$f"; done
 
-  engine:
-    name: Rust Engine, CLI & MCP (${{ matrix.os }})
+  workspace:
+    name: Rust Workspace (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -43,38 +43,84 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            rust-engine/target
-          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-engine/Cargo.lock') }}
-      - name: Run engine, CLI & MCP test suite
-        run: cargo test --manifest-path rust-engine/Cargo.toml
-      - name: Build release CLI binary
-        run: cargo build --release --manifest-path rust-engine/Cargo.toml
+            target
+          key: workspace-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - name: Install Vulkan software ICD (lavapipe) for Linux GPU compute tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+      - name: Run workspace tests (rust-engine, hyperframes-bridge, hyperframes-cli, hyperframes-server)
+        run: cargo test --workspace
+      - name: Run strict clippy on HyperFrames crates
+        if: runner.os == 'Linux'
+        run: cargo clippy --no-deps -p hyperframes-bridge -p hyperframes-server -p hyperframes-cli --all-targets -- -D warnings
+      - name: Build release CLI binaries
+        run: cargo build --release -p rattlefx-engine -p hyperframes-cli
       - uses: actions/upload-artifact@v4
         with:
-          name: rattlefx-cli-${{ runner.os }}-${{ runner.arch }}
+          name: hyperrattle-cli-${{ runner.os }}-${{ runner.arch }}
           path: |
-            rust-engine/target/release/rattlefx-cli
-            rust-engine/target/release/rattlefx-cli.exe
+            target/release/rattlefx-cli
+            target/release/rattlefx-cli.exe
+            target/release/hyperframes
+            target/release/hyperframes.exe
+            target/release/hyperrattle
+            target/release/hyperrattle.exe
           if-no-files-found: error
 
-  ui-harness:
-    name: Rune Desktop UI Headless Harness
+  wasm-web-studio:
+    name: WASM Engine & Web Studio
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust toolchain
+      - name: Install Rust wasm32 toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pinned wasm-bindgen-cli
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.100
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            tools/ui-harness/target
-          key: ui-harness-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/ui-harness/Cargo.lock', 'rust-engine/Cargo.lock') }}
-      - name: Run headless Rune UI workspace tests
-        run: cargo test --workspace --manifest-path tools/ui-harness/Cargo.toml
+            hyperframes-wasm/target
+          key: wasm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hyperframes-wasm/Cargo.lock') }}
+      - name: Run hyperframes-wasm host tests
+        run: cargo test --manifest-path hyperframes-wasm/Cargo.toml
+      - name: Build hyperframes-wasm and web-studio
+        run: |
+          cd web-studio
+          npm ci
+          npm run wasm
+          npm run build
+
+  hyperframes-sdk:
+    name: TypeScript SDK (@hyperrattle/hyperframes-sdk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+      - name: Test hyperframes-sdk via ci-verify
+        run: bash scripts/ci-verify.sh --only 10
+      - name: Typecheck and build hyperframes-sdk
+        working-directory: packages/hyperframes-sdk
+        run: |
+          bun run typecheck
+          bun run build

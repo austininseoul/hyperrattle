@@ -181,7 +181,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.addgrain".to_string(),
             name: "Add Grain".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.addgrain"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -198,7 +199,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.curlnoise".to_string(),
             name: "Curl Noise".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.curlnoise"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -215,7 +217,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.dustscratches".to_string(),
             name: "Dust & Scratches".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.dustscratches"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -228,7 +231,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.fractal".to_string(),
             name: "Fractal Noise".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.fractal"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -250,7 +254,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.matchgrain".to_string(),
             name: "Match Grain".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: false,
+            ae_supports_gpu: false,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.matchgrain"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -264,7 +269,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.median".to_string(),
             name: "Median".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.median"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -276,7 +282,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.medianlegacy".to_string(),
             name: "Median (Legacy)".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.medianlegacy"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -288,7 +295,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.noise".to_string(),
             name: "Noise".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.noise"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -301,7 +309,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.noisealpha".to_string(),
             name: "Noise Alpha".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.noisealpha"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -315,7 +324,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.noisehls".to_string(),
             name: "Noise HLS".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.noisehls"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -331,7 +341,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.noisehlsauto".to_string(),
             name: "Noise HLS Auto".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.noisehlsauto"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -347,7 +358,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.removegrain".to_string(),
             name: "Remove Grain".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.removegrain"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -361,7 +373,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.noise.turbulent".to_string(),
             name: "Turbulent Noise".to_string(),
             category: "Noise & Grain".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.noise.turbulent"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![

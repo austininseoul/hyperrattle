@@ -175,7 +175,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccballaction".to_string(),
             name: "Ball Grid".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccballaction"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -193,7 +194,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccbubbles".to_string(),
             name: "Bubbles".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccbubbles"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -210,7 +212,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.carddance".to_string(),
             name: "Card Dance".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.carddance"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -226,7 +229,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.caustics".to_string(),
             name: "Caustics".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.caustics"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -244,7 +248,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.foam".to_string(),
             name: "Foam".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.foam"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -260,7 +265,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccmrmercury".to_string(),
             name: "Liquid Particles".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccmrmercury"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -278,7 +284,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccparticlesystems2".to_string(),
             name: "Particle Emitter 2D".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccparticlesystems2"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -301,7 +308,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccparticleworld".to_string(),
             name: "Particle Emitter 3D".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccparticleworld"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -333,7 +341,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.particleplayground".to_string(),
             name: "Particle Playground".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.particleplayground"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -352,7 +361,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccscatterize".to_string(),
             name: "Pixel Scatter".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccscatterize"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -366,7 +376,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccpixelpolly".to_string(),
             name: "Pixel Shatter".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccpixelpolly"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -383,7 +394,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccrainfall".to_string(),
             name: "Rainfall".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccrainfall"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -401,7 +413,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.shatter".to_string(),
             name: "Shatter".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.shatter"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -419,7 +432,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccsnowfall".to_string(),
             name: "Snowfall".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccsnowfall"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -437,7 +451,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccstarburst".to_string(),
             name: "Starfield".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccstarburst"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -454,7 +469,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.cchair".to_string(),
             name: "Surface Fibers".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.cchair"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -470,7 +486,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.ccdrizzle".to_string(),
             name: "Water Ripples".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.ccdrizzle"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -486,7 +503,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.sim.waveworld".to_string(),
             name: "Wave World".to_string(),
             category: "Simulation".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.sim.waveworld"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![

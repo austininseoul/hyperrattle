@@ -423,13 +423,20 @@ fn an_unreadable_project_says_what_to_do() -> Test {
 fn paths_are_confined() -> Test {
     let mut s = Mcp::start("confined", &[])?;
     let outside = s.dir.join("secret.html").display().to_string();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&s.dir, s.dir.join("work/link"))?;
-    for path in ["../secret.html", outside.as_str(), "link/secret.html"] {
+    let mut open_paths = vec!["../secret.html", outside.as_str()];
+    #[cfg(unix)]
+    open_paths.push("link/secret.html");
+    for path in open_paths {
         assert_eq!(s.fails("hf_open_html", json!({ "path": path }))?, "access-denied", "{path}");
     }
     s.ok("hf_open_html", json!({ "html": HTML }))?;
     let absolute = s.dir.join("x.png").display().to_string();
-    for path in ["../x.png", absolute.as_str(), "link/x.png"] {
+    let mut out_paths = vec!["../x.png", absolute.as_str()];
+    #[cfg(unix)]
+    out_paths.push("link/x.png");
+    for path in out_paths {
         for tool in ["hf_snapshot", "hf_render_video", "render_preview", "render_frame"] {
             assert_eq!(s.fails(tool, json!({ "output_path": path }))?, "access-denied", "{tool} {path}");
         }

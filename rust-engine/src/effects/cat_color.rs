@@ -18,7 +18,8 @@ fn make_spec(id: &str, name: &str, params: Vec<EffectParamSpec>) -> EffectSpec {
         id: id.to_string(),
         name: name.to_string(),
         category: CAT.to_string(),
-        supports_gpu: true,
+        ae_supports_gpu: true,
+        gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated(id),
         supports_32bpc: true,
         is_audio: false,
         params,
@@ -4233,7 +4234,8 @@ mod tests {
             assert_eq!(spec.id, *exp_id);
             assert_eq!(spec.name, *exp_name);
             assert_eq!(spec.category, "Color Correction");
-            assert!(spec.supports_gpu);
+            assert!(spec.ae_supports_gpu);
+            assert!(!spec.gpu_accelerated);
             assert!(spec.supports_32bpc);
             assert!(!spec.is_audio);
             assert!(!spec.params.is_empty());

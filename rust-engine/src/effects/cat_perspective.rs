@@ -83,7 +83,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.cameratracker".to_string(),
             name: "3D Camera Tracker".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: false,
+            ae_supports_gpu: false,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.cameratracker"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -97,7 +98,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.3dglasses".to_string(),
             name: "3D Glasses".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.3dglasses"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -113,7 +115,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.bevelalpha".to_string(),
             name: "Bevel Alpha".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.bevelalpha"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -127,7 +130,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.beveledges".to_string(),
             name: "Bevel Edges".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.beveledges"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -141,7 +145,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.cccylinder".to_string(),
             name: "Cylinder Wrap".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.cccylinder"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -163,7 +168,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.dropshadow".to_string(),
             name: "Drop Shadow".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.dropshadow"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -179,7 +185,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.ccenvironment".to_string(),
             name: "Environment Map".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.ccenvironment"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -194,7 +201,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.radialshadow".to_string(),
             name: "Radial Shadow".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.radialshadow"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -210,7 +218,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.ccsphere".to_string(),
             name: "Sphere Wrap".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.ccsphere"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![
@@ -234,7 +243,8 @@ pub fn specs() -> Vec<EffectSpec> {
             id: "ec.perspective.ccspotlight".to_string(),
             name: "Surface Spotlight".to_string(),
             category: "Perspective".to_string(),
-            supports_gpu: true,
+            ae_supports_gpu: true,
+            gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.perspective.ccspotlight"),
             supports_32bpc: true,
             is_audio: false,
             params: vec![

@@ -152,7 +152,9 @@ fn effect_spec_to_json(s: &EffectSpec) -> Value {
         "id": s.id,
         "name": s.name,
         "category": s.category,
-        "supportsGpu": s.supports_gpu,
+        "supportsGpu": s.gpu_accelerated,
+        "gpuAccelerated": s.gpu_accelerated,
+        "aeSupportsGpu": s.ae_supports_gpu,
         "supports32bpc": s.supports_32bpc,
         "isAudio": s.is_audio,
         "params": s.params.iter().map(|p| json!({
@@ -447,6 +449,9 @@ fn cmd_effect_catalog(p: &Map<String, Value>) -> Result<Value, String> {
             "name": spec.name,
             "category": spec.category,
             "isAudio": spec.is_audio,
+            "supportsGpu": spec.gpu_accelerated,
+            "gpuAccelerated": spec.gpu_accelerated,
+            "aeSupportsGpu": spec.ae_supports_gpu,
             "supports32bpc": spec.supports_32bpc,
             "paramCount": spec.params.len(),
         }));

@@ -527,7 +527,8 @@ pub fn specs() -> Vec<EffectSpec> {
         id: id.to_string(),
         name: name.to_string(),
         category: "Distort".to_string(),
-        supports_gpu: gpu,
+        ae_supports_gpu: gpu,
+        gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated(id),
         supports_32bpc: true,
         is_audio: false,
         params,
@@ -3528,8 +3529,9 @@ mod tests {
     fn specs_match_exact_39_distort_effects() {
         let all = specs();
         assert_eq!(all.len(), 39);
-        let gpu_count = all.iter().filter(|s| s.supports_gpu).count();
-        let cpu_count = all.iter().filter(|s| !s.supports_gpu).count();
+        let gpu_count = all.iter().filter(|s| s.ae_supports_gpu).count();
+        let cpu_count = all.iter().filter(|s| !s.ae_supports_gpu).count();
+        assert_eq!(all.iter().filter(|s| s.gpu_accelerated).count(), 0);
         assert_eq!(gpu_count, 35);
         assert_eq!(cpu_count, 4);
         for s in &all {
@@ -3539,7 +3541,7 @@ mod tests {
             assert!(s.id.starts_with("ec.distort."));
             assert!(!s.params.is_empty());
         }
-        let cpu_ids: Vec<&str> = all.iter().filter(|s| !s.supports_gpu).map(|s| s.id.as_str()).collect();
+        let cpu_ids: Vec<&str> = all.iter().filter(|s| !s.ae_supports_gpu).map(|s| s.id.as_str()).collect();
         assert_eq!(
             cpu_ids,
             vec![

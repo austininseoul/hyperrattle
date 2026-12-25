@@ -285,7 +285,10 @@ fn export_stays_in_the_project() -> Res {
 
     #[cfg(unix)]
     std::os::unix::fs::symlink(&studio.dir.0, studio.dir.0.join("project/link"))?;
-    for output in ["../escaped.png".to_string(), studio.dir.0.join("escaped.png").display().to_string(), "link/escaped.png".into()] {
+    let mut bad_outputs = vec!["../escaped.png".to_string(), studio.dir.0.join("escaped.png").display().to_string()];
+    #[cfg(unix)]
+    bad_outputs.push("link/escaped.png".into());
+    for output in bad_outputs {
         studio.post("/api/export", &json!({ "format": "png", "output": output }))?.refused(403, "access-denied")?;
     }
     assert!(!studio.dir.0.join("escaped.png").exists());

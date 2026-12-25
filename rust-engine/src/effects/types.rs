@@ -172,13 +172,58 @@ impl EffectParamSpec {
     }
 }
 
+/// Canonical IDs of built-in effects whose execution path dispatches compute work to
+/// `crate::gpu` (either directly via a dedicated WGSL pipeline or via
+/// `crate::model::kernels::convolve_separable`). Kept strictly sorted for binary search.
+pub const GPU_ACCELERATED_EFFECT_IDS: &[&str] = &[
+    "ec.3d.cryptomatte",
+    "ec.3d.idmatte",
+    "ec.blur.cccross",
+    "ec.blur.ccvector",
+    "ec.blur.channel",
+    "ec.blur.compound",
+    "ec.blur.gaussian",
+    "ec.blur.reduceflicker",
+    "ec.blur.unsharp",
+    "ec.generate.cclightburst",
+    "ec.generate.cclightrays",
+    "ec.generate.gradientramp",
+    "ec.key.differencematte",
+    "ec.key.innerouter",
+    "ec.key.keycleaner",
+    "ec.key.screen",
+    "ec.keying.keylight",
+    "ec.matte.mattechoker",
+    "ec.matte.objectmatte",
+    "ec.matte.refinehard",
+    "ec.matte.refinesoft",
+    "ec.matte.rotobrush",
+    "ec.obsolete.gaussianlegacy",
+    "ec.perspective.bevelalpha",
+    "ec.perspective.dropshadow",
+    "ec.perspective.radialshadow",
+    "ec.stylize.cartoon",
+    "ec.stylize.ccglass",
+    "ec.stylize.ccplastic",
+    "ec.stylize.glow",
+    "ec.stylize.roughenedges",
+];
+
+/// Returns `true` iff HyperRattle's `GpuEngine` dispatches compute work for `effect_id`.
+pub fn effect_is_gpu_accelerated(effect_id: &str) -> bool {
+    GPU_ACCELERATED_EFFECT_IDS.binary_search(&effect_id).is_ok()
+}
+
 /// Complete specification for one built-in effect.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EffectSpec {
     pub id: String,
     pub name: String,
     pub category: String,
-    pub supports_gpu: bool,
+    /// Adobe After Effects compatibility flag (whether AE marks this effect GPU-accelerated).
+    pub ae_supports_gpu: bool,
+    /// Whether HyperRattle's `GpuEngine` actually dispatches compute work for this effect.
+    pub gpu_accelerated: bool,
     pub supports_32bpc: bool,
     pub is_audio: bool,
     pub params: Vec<EffectParamSpec>,

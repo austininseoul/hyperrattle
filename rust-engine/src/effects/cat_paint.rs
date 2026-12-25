@@ -62,7 +62,8 @@ pub fn specs() -> Vec<EffectSpec> {
         id: "ec.paint.paint".to_string(),
         name: "Paint".to_string(),
         category: "Paint".to_string(),
-        supports_gpu: false,
+        ae_supports_gpu: false,
+        gpu_accelerated: crate::effects::types::effect_is_gpu_accelerated("ec.paint.paint"),
         supports_32bpc: true,
         is_audio: false,
         params: vec![
