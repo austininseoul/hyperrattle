@@ -156,6 +156,19 @@ fn refuse_conflicts(dir: &Path, files: &[(&str, Vec<u8>)], force: bool) -> Resul
         )
         .with_hint("Move them away or choose another directory"));
     }
+    // Always refuse symlinks (even with --force) so fs::write never overwrites outside the target directory.
+    let symlinks: Vec<&str> = files
+        .iter()
+        .map(|f| f.0)
+        .filter(|f| fs::symlink_metadata(dir.join(f)).is_ok_and(|m| m.file_type().is_symlink()))
+        .collect();
+    if !symlinks.is_empty() {
+        return Err(HfError::new(
+            "symlink-refused",
+            format!("Refusing to overwrite symlink(s) in {}: {}", dir.display(), symlinks.join(", ")),
+        )
+        .with_hint("Remove the symlink(s) first or choose another directory"));
+    }
     if force {
         return Ok(());
     }

@@ -47,6 +47,21 @@ pub fn parse_document_with_cache(
     base_dir: Option<&Path>,
     media_cache: Option<&crate::frame_stream::MediaCache>,
 ) -> Result<CompositionDocument, BridgeError> {
+    parse_document_with_cache_and_io(
+        html,
+        base_dir,
+        media_cache,
+        &rattlefx_engine::io_policy::IoPolicy::unrestricted(),
+    )
+}
+
+/// Parses and lays out HTML while enforcing `io` confinement on sub-compositions and media probes.
+pub fn parse_document_with_cache_and_io(
+    html: &str,
+    base_dir: Option<&Path>,
+    media_cache: Option<&crate::frame_stream::MediaCache>,
+    io: &rattlefx_engine::io_policy::IoPolicy,
+) -> Result<CompositionDocument, BridgeError> {
     if html.trim().is_empty() {
         return Err(BridgeError::new("empty-html", "the document is empty"));
     }
@@ -54,9 +69,12 @@ pub fn parse_document_with_cache(
     unwrap_root_template(&mut dom);
     let root = stage_root(&dom).ok_or_else(|| BridgeError::new("empty-html", "the document has no elements"))?;
     let mut diagnostics = Vec::new();
-    expand_sub_compositions(&mut dom, root, base_dir, &mut diagnostics);
+    expand_sub_compositions(&mut dom, root, base_dir, io, &mut diagnostics)?;
 
-    let frame_tokens = base_dir.map(frame_md::load_tokens).unwrap_or_default();
+    let frame_tokens = base_dir
+        .filter(|d| !io.is_confined() || io.check_read(d.join("frame.md")).is_ok() || io.check_read(d.join("DESIGN.md")).is_ok())
+        .map(frame_md::load_tokens)
+        .unwrap_or_default();
     let (vars, var_diags) = variables::collect_variables(&dom, root);
     diagnostics.extend(var_diags);
     variables::apply_variables(&mut dom, root, &vars);
@@ -69,6 +87,7 @@ pub fn parse_document_with_cache(
         root_vars,
         viewport: (f64::from(width), f64::from(height)),
         base_dir: base_dir.map(Path::to_path_buf),
+        io: io.clone(),
         media_cache: media_cache.cloned(),
         naturals: RefCell::default(),
         cache: RefCell::default(),
@@ -89,6 +108,12 @@ pub fn parse_document_with_cache(
         if matches!(dom.tag(n), "video" | "audio")
             && !dom.has_attr(n, "data-duration")
             && let Some(d) = media_src(&dom, n).and_then(|s| {
+                if io.is_confined()
+                    && !s.trim().split_once(':').is_some_and(|(sc, _)| sc.eq_ignore_ascii_case("data"))
+                {
+                    let resolved = assets::resolve_src(&s, base_dir).ok()?;
+                    io.check_read(&resolved).ok()?;
+                }
                 media_cache
                     .and_then(|c| c.natural_duration(&s, base_dir))
                     .or_else(|| assets::natural_duration(&s, base_dir))
@@ -280,12 +305,16 @@ fn load_sub(
     dom: &Dom,
     host: NodeId,
     base: Option<&Path>,
+    io: &rattlefx_engine::io_policy::IoPolicy,
     used: &HashMap<NodeId, String>,
-) -> Option<Result<SubSource, String>> {
+) -> Option<Result<SubSource, (bool, String)>> {
     if let Some(src) = composition_src(dom, host) {
-        let read = || -> Result<SubSource, String> {
-            let path = assets::resolve_src(&src, base)?;
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let read = || -> Result<SubSource, (bool, String)> {
+            let path = assets::resolve_src(&src, base).map_err(|e| (false, e))?;
+            if io.is_confined() {
+                io.check_read(&path).map_err(|e| (true, e))?;
+            }
+            let text = std::fs::read_to_string(&path).map_err(|e| (false, format!("{}: {e}", path.display())))?;
             let sub = Dom::parse(&text);
             let mut html = String::new();
             let body = sub.body();
@@ -337,7 +366,13 @@ fn has_scheme(s: &str) -> bool {
 }
 
 /// Inlines external files and `<template>`s into their hosts, breadth first.
-fn expand_sub_compositions(dom: &mut Dom, root: NodeId, base: Option<&Path>, diags: &mut Vec<HfDiagnostic>) {
+fn expand_sub_compositions(
+    dom: &mut Dom,
+    root: NodeId,
+    base: Option<&Path>,
+    io: &rattlefx_engine::io_policy::IoPolicy,
+    diags: &mut Vec<HfDiagnostic>,
+) -> Result<(), BridgeError> {
     let hosts = |dom: &Dom, under: NodeId| -> Vec<NodeId> {
         let is_host = |n: &NodeId| dom.has_attr(*n, "data-composition-id") || composition_src(dom, *n).is_some();
         dom.descendants(under).into_iter().filter(is_host).filter(|&n| !in_template(dom, n)).collect()
@@ -347,9 +382,12 @@ fn expand_sub_compositions(dom: &mut Dom, root: NodeId, base: Option<&Path>, dia
     let mut mounted = 0usize;
     let mut used = HashMap::new();
     while let Some((host, chain)) = queue.pop_front() {
-        let source = match load_sub(dom, host, base, &used) {
+        let source = match load_sub(dom, host, base, io, &used) {
             None => continue,
-            Some(Err(e)) => {
+            Some(Err((true, e))) => {
+                return Err(BridgeError::new("access-denied", format!("Sub-composition blocked by I/O policy: {e}")));
+            }
+            Some(Err((false, e))) => {
                 let message = format!("cannot load sub-composition: {e}");
                 let sev = DiagnosticSeverity::Error;
                 diags.push(diag(dom, host, sev, "composition-load-failed", "data-composition-src", message));
@@ -372,6 +410,7 @@ fn expand_sub_compositions(dom: &mut Dom, root: NodeId, base: Option<&Path>, dia
         }
         queue.extend(hosts(dom, host).into_iter().map(|n| (n, chain.clone())));
     }
+    Ok(())
 }
 
 fn mount(dom: &mut Dom, host: NodeId, source: &SubSource, index: usize, base: Option<&Path>) {
@@ -526,6 +565,7 @@ struct Styler {
     root_vars: BTreeMap<String, String>,
     viewport: (f64, f64),
     base_dir: Option<PathBuf>,
+    io: rattlefx_engine::io_policy::IoPolicy,
     media_cache: Option<crate::frame_stream::MediaCache>,
     naturals: RefCell<HashMap<String, Option<(f64, f64)>>>,
     cache: RefCell<Option<(u64, Rc<Solved>)>>,
@@ -622,11 +662,19 @@ impl Styler {
                     if let Some(hit) = self.naturals.borrow().get(&src) {
                         return *hit;
                     }
-                    let size = self
-                        .media_cache
-                        .as_ref()
-                        .and_then(|c| c.natural_size(&src, self.base_dir.as_deref()))
-                        .or_else(|| assets::natural_size(&src, self.base_dir.as_deref()));
+                    let allowed = !self.io.is_confined()
+                        || src.trim().split_once(':').is_some_and(|(sc, _)| sc.eq_ignore_ascii_case("data"))
+                        || assets::resolve_src(&src, self.base_dir.as_deref())
+                            .ok()
+                            .is_some_and(|p| self.io.check_read(&p).is_ok());
+                    let size = if allowed {
+                        self.media_cache
+                            .as_ref()
+                            .and_then(|c| c.natural_size(&src, self.base_dir.as_deref()))
+                            .or_else(|| assets::natural_size(&src, self.base_dir.as_deref()))
+                    } else {
+                        None
+                    };
                     self.naturals.borrow_mut().insert(src, size);
                     size
                 });

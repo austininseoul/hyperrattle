@@ -1568,10 +1568,42 @@ pub fn mux_webm_packets(
     }
     let tracks = ebml_elem(&[0x16, 0x54, 0xae, 0x6b], &tracks_body);
 
+    let mut clusters_bytes = Vec::new();
+    let mut cluster_base_ms: u64 = 0;
     let mut cluster_body = Vec::new();
     cluster_body.extend_from_slice(&ebml_uint(&[0xe7], 0));
+    let mut next_audio_p: usize = 0;
+    let total_audio_p = if let Some(clip) = audio && has_audio {
+        ((clip.duration_secs() * 50.0).ceil() as usize).max(1)
+    } else {
+        0
+    };
+    let flush_audio_up_to = |limit_ms: u64, next_p: &mut usize, base_ms: u64, body: &mut Vec<u8>| {
+        while *next_p < total_audio_p {
+            let abs_ms = (*next_p as u64).saturating_mul(20);
+            if abs_ms > limit_ms || abs_ms.saturating_sub(base_ms) > 30_000 {
+                break;
+            }
+            let rel = (abs_ms.saturating_sub(base_ms)) as i16;
+            let mut block = Vec::with_capacity(7);
+            block.push(0x82);
+            block.extend_from_slice(&rel.to_be_bytes());
+            block.push(0x80);
+            block.extend_from_slice(&[0xf8, 0xff, 0xfe]);
+            body.extend_from_slice(&ebml_elem(&[0xa3], &block));
+            *next_p += 1;
+        }
+    };
     for (idx, (payload, is_key)) in packets.iter().enumerate() {
-        let tc = (idx as u64 * frame_ms).min(i16::MAX as u64) as i16;
+        let abs_ms = (idx as u64).saturating_mul(frame_ms);
+        if abs_ms.saturating_sub(cluster_base_ms) > 30_000 {
+            flush_audio_up_to(cluster_base_ms + 30_000, &mut next_audio_p, cluster_base_ms, &mut cluster_body);
+            clusters_bytes.extend_from_slice(&ebml_elem(&[0x1f, 0x43, 0xb6, 0x75], &cluster_body));
+            cluster_base_ms = abs_ms;
+            cluster_body.clear();
+            cluster_body.extend_from_slice(&ebml_uint(&[0xe7], cluster_base_ms));
+        }
+        let tc = (abs_ms.saturating_sub(cluster_base_ms)) as i16;
         let mut block = Vec::with_capacity(4 + payload.len());
         block.push(0x81);
         block.extend_from_slice(&tc.to_be_bytes());
@@ -1579,26 +1611,22 @@ pub fn mux_webm_packets(
         block.extend_from_slice(payload);
         cluster_body.extend_from_slice(&ebml_elem(&[0xa3], &block));
     }
-    if let Some(clip) = audio
-        && has_audio
-    {
-        let num_packets = ((clip.duration_secs() * 50.0).ceil() as usize).max(1);
-        for p in 0..num_packets {
-            let tc = ((p * 20) as u64).min(i16::MAX as u64) as i16;
-            let mut block = Vec::with_capacity(7);
-            block.push(0x82);
-            block.extend_from_slice(&tc.to_be_bytes());
-            block.push(0x80);
-            block.extend_from_slice(&[0xf8, 0xff, 0xfe]);
-            cluster_body.extend_from_slice(&ebml_elem(&[0xa3], &block));
+    while next_audio_p < total_audio_p {
+        let abs_ms = (next_audio_p as u64).saturating_mul(20);
+        if abs_ms.saturating_sub(cluster_base_ms) > 30_000 {
+            clusters_bytes.extend_from_slice(&ebml_elem(&[0x1f, 0x43, 0xb6, 0x75], &cluster_body));
+            cluster_base_ms = abs_ms;
+            cluster_body.clear();
+            cluster_body.extend_from_slice(&ebml_uint(&[0xe7], cluster_base_ms));
         }
+        flush_audio_up_to(cluster_base_ms + 30_000, &mut next_audio_p, cluster_base_ms, &mut cluster_body);
     }
-    let cluster = ebml_elem(&[0x1f, 0x43, 0xb6, 0x75], &cluster_body);
+    clusters_bytes.extend_from_slice(&ebml_elem(&[0x1f, 0x43, 0xb6, 0x75], &cluster_body));
 
-    let mut seg_body = Vec::with_capacity(info.len() + tracks.len() + cluster.len());
+    let mut seg_body = Vec::with_capacity(info.len() + tracks.len() + clusters_bytes.len());
     seg_body.extend_from_slice(&info);
     seg_body.extend_from_slice(&tracks);
-    seg_body.extend_from_slice(&cluster);
+    seg_body.extend_from_slice(&clusters_bytes);
     let segment = ebml_elem(&[0x18, 0x53, 0x80, 0x67], &seg_body);
 
     let mut out = Vec::with_capacity(ebml_hdr.len() + segment.len());

@@ -903,6 +903,25 @@ impl Project {
         }
         migrate_ecproj_value(&mut val, version)?;
         let mut project: Project = serde_json::from_value(val).map_err(|e| format!("Failed to decode .ecproj project: {e}"))?;
+        for item in &mut project.items {
+            match item {
+                ProjectItem::Comp(c) => {
+                    c.width = c.width.clamp(1, 16_384);
+                    c.height = c.height.clamp(1, 16_384);
+                }
+                ProjectItem::Footage(f) if io.is_confined() && !f.path.as_os_str().is_empty() => {
+                    let candidate = if f.path.is_absolute() {
+                        f.path.clone()
+                    } else if let Some(b) = base_dir {
+                        b.join(&f.path)
+                    } else {
+                        f.path.clone()
+                    };
+                    io.check_read(&candidate)?;
+                }
+                _ => {}
+            }
+        }
         if !matches!(project.bits_per_channel, 8 | 16 | 32) {
             project.bits_per_channel = 8;
         }
@@ -936,7 +955,7 @@ impl Project {
         for rq in &self.render_queue {
             max_id = max_id.max(rq.id);
         }
-        self.next_uid = max_id + 1;
+        self.next_uid = max_id.saturating_add(1);
     }
 }
 

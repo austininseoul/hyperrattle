@@ -80,21 +80,61 @@ impl Pending {
 }
 
 /// One line of input. `cancel` is set for requests, which are also in [`Pending`].
+const MAX_MCP_LINE_BYTES: usize = 4 * 1024 * 1024;
+
 struct Incoming {
-    message: Result<Value, serde_json::Error>,
+    message: Result<Value, String>,
+    oversized: bool,
     cancel: Option<Arc<AtomicBool>>,
+}
+
+/// Reads one newline-terminated line up to `limit` bytes, draining excess bytes without OOM.
+fn read_line_bounded(reader: &mut impl BufRead, limit: usize) -> std::io::Result<Option<(Vec<u8>, bool)>> {
+    let mut out = Vec::new();
+    let mut oversized = false;
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            return if out.is_empty() && !oversized { Ok(None) } else { Ok(Some((out, oversized))) };
+        }
+        if let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+            if !oversized {
+                if out.len() + nl + 1 > limit {
+                    oversized = true;
+                    out.clear();
+                } else {
+                    out.extend_from_slice(&buf[..=nl]);
+                }
+            }
+            reader.consume(nl + 1);
+            return Ok(Some((out, oversized)));
+        }
+        let n = buf.len();
+        if !oversized {
+            if out.len() + n > limit {
+                oversized = true;
+                out.clear();
+            } else {
+                out.extend_from_slice(buf);
+            }
+        }
+        reader.consume(n);
+    }
 }
 
 /// Runs on its own thread, so that a cancellation is seen while a request runs or waits.
 fn read_messages(mut reader: impl BufRead, sender: &Sender<std::io::Result<Incoming>>, pending: &Pending) {
     loop {
-        let mut line = Vec::new();
-        // Bytes, not `read_line`: that fails on invalid UTF-8, which must not stop the server.
-        let incoming = match reader.read_until(b'\n', &mut line) {
-            Ok(0) => return,
-            Ok(_) if line.trim_ascii().is_empty() => continue,
-            Ok(_) => {
-                let message = serde_json::from_slice::<Value>(&line);
+        let incoming = match read_line_bounded(&mut reader, MAX_MCP_LINE_BYTES) {
+            Ok(None) => return,
+            Ok(Some((_, true))) => Ok(Incoming {
+                message: Err(format!("Request line exceeds {MAX_MCP_LINE_BYTES}-byte limit")),
+                oversized: true,
+                cancel: None,
+            }),
+            Ok(Some((line, false))) if line.trim_ascii().is_empty() => continue,
+            Ok(Some((line, false))) => {
+                let message = serde_json::from_slice::<Value>(&line).map_err(|e| e.to_string());
                 let id = message.as_ref().ok().and_then(|m| m.get("id"));
                 if let Ok(m) = &message
                     && id.is_none()
@@ -106,7 +146,7 @@ fn read_messages(mut reader: impl BufRead, sender: &Sender<std::io::Result<Incom
                     continue;
                 }
                 let cancel = id.map(|id| pending.add(id.clone()));
-                Ok(Incoming { message, cancel })
+                Ok(Incoming { message, oversized: false, cancel })
             }
             Err(e) => Err(e),
         };
@@ -148,12 +188,13 @@ impl Server {
         mut writer: impl Write,
     ) -> std::io::Result<()> {
         for next in incoming {
-            let Incoming { message, cancel } = next?;
+            let Incoming { message, oversized, cancel } = next?;
             let is_request = cancel.is_some();
             self.cancel = cancel.unwrap_or_default();
             let response = match message {
                 _ if self.is_cancelled() => None,
                 Ok(request) => self.handle(request),
+                Err(e) if oversized => Some(error_response(Value::Null, -32600, &e)),
                 Err(e) => Some(error_response(Value::Null, ERR_PARSE, &format!("Parse error: {e}"))),
             };
             if is_request {
@@ -184,13 +225,14 @@ impl Server {
         if !ours || request.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
             return self.engine.handle_request(request);
         }
+        // Notifications (missing `id`) must never invoke mutating tool calls.
+        let id = request.get("id")?.clone();
         let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
         let result = match method.as_str() {
             "tools/call" => self.call_tool(params),
             "resources/read" => self.read_resource(params),
             _ => engine_call(&mut self.engine, &method, params).map(|r| extend(&method, r)),
         };
-        let id = request.get("id")?.clone();
         Some(match result {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err((code, message)) => error_response(id, code, &message),

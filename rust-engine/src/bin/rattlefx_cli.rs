@@ -47,6 +47,18 @@ use rattlefx_engine::model::{FrameRate, OutputFormat, Project, RenderQueueItem};
 use rattlefx_engine::session::{StudioSession, scale_image_max_side};
 use rattlefx_engine::showcase::ShowcaseKind;
 
+
+macro_rules! outln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        if let Err(e) = writeln!(std::io::stdout(), $($arg)*) {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                std::process::exit(0);
+            }
+        }
+    }};
+}
+
 fn main() -> ExitCode {
     match run_cli(env::args().skip(1).collect()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -105,7 +117,7 @@ fn run_cli(raw_args: Vec<String>) -> Result<(), String> {
         return Ok(());
     }
     if matches!(sub, "-V" | "--version") {
-        println!("rattlefx-cli {}", env!("CARGO_PKG_VERSION"));
+        outln!("rattlefx-cli {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
 
@@ -133,7 +145,7 @@ fn run_cli(raw_args: Vec<String>) -> Result<(), String> {
 }
 
 fn print_usage() {
-    println!(
+    outln!(
         "RattleFX Engine CLI v{}\n\n\
          USAGE:\n  rattlefx-cli [GLOBAL FLAGS] <SUBCOMMAND> [ARGS]\n\n\
          GLOBAL FLAGS:\n  \
@@ -232,6 +244,15 @@ fn cmd_new(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String>
     let height: u32 = flag_val(args, &["--height"]).map(|s| s.parse().map_err(|_| "Invalid --height")).transpose()?.unwrap_or(1080);
     let fps: f64 = flag_val(args, &["--fps"]).map(|s| s.parse().map_err(|_| "Invalid --fps")).transpose()?.unwrap_or(30.0);
     let duration: f64 = flag_val(args, &["--duration"]).map(|s| s.parse().map_err(|_| "Invalid --duration")).transpose()?.unwrap_or(10.0);
+    if !(1..=16_384).contains(&width) || !(1..=16_384).contains(&height) {
+        return Err(format!("Invalid dimensions {width}x{height} (expected 1..=16384)"));
+    }
+    if !fps.is_finite() || !(1.0..=240.0).contains(&fps) {
+        return Err(format!("Invalid --fps {fps} (expected finite 1..=240)"));
+    }
+    if !duration.is_finite() || duration <= 0.0 || duration > 86_400.0 {
+        return Err(format!("Invalid --duration {duration} (expected finite 0 < d <= 86400)"));
+    }
 
     let mut sess = StudioSession::with_io(io.clone());
     sess.project = Project::new(name);
@@ -240,9 +261,9 @@ fn cmd_new(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String>
     let written = save_session(&sess, &out_path)?;
 
     if json_out {
-        println!("{}", json!({ "path": written.display().to_string(), "summary": sess.summary_json() }));
+        outln!("{}", json!({ "path": written.display().to_string(), "summary": sess.summary_json() }));
     } else {
-        println!("Created {} ({}x{} @ {}fps, {}s)", written.display(), width, height, fps, duration);
+        outln!("Created {} ({}x{} @ {}fps, {}s)", written.display(), width, height, fps, duration);
     }
     Ok(())
 }
@@ -274,17 +295,17 @@ fn cmd_gpu(json_out: bool) -> Result<(), String> {
     let info = rattlefx_engine::gpu::adapter_info();
     let active = rattlefx_engine::gpu::active_backend();
     if json_out {
-        println!("{}", json!({
+        outln!("{}", json!({
             "activeBackend": active.as_str(),
             "adapter": info,
         }));
     } else if let Some(a) = info {
-        println!(
+        outln!(
             "GPU adapter: {} ({}, {}, hardware={})\nActive backend preference: {}",
             a.name, a.backend, a.device_type, a.is_hardware, active.as_str()
         );
     } else {
-        println!("GPU adapter: none detected (using CPU backend)\nActive backend preference: {}", active.as_str());
+        outln!("GPU adapter: none detected (using CPU backend)\nActive backend preference: {}", active.as_str());
     }
     Ok(())
 }
@@ -334,16 +355,16 @@ fn cmd_showcase(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), St
     }
 
     if json_out {
-        println!("{}", json!({
+        outln!("{}", json!({
             "showcase": kind.slug(),
             "name": kind.display_name(),
             "projectPath": written.display().to_string(),
             "render": rendered_info,
         }));
     } else {
-        println!("Built showcase '{}' -> {}", kind.display_name(), written.display());
+        outln!("Built showcase '{}' -> {}", kind.display_name(), written.display());
         if let Some(rp) = rendered_info.get("path").and_then(|v| v.as_str()) {
-            println!("Rendered frame at t={time:.2}s -> {rp}");
+            outln!("Rendered frame at t={time:.2}s -> {rp}");
         }
     }
     Ok(())
@@ -354,13 +375,13 @@ fn cmd_info(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String
     let sess = load_session(path, io)?;
     let summary = sess.summary_json();
     if json_out {
-        println!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
+        outln!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
     } else {
-        println!("Project: {} ({} bpc, {})", sess.project.name, sess.project.bits_per_channel, sess.project.color_space.name());
+        outln!("Project: {} ({} bpc, {})", sess.project.name, sess.project.bits_per_channel, sess.project.color_space.name());
         for c in sess.project.comps() {
-            println!("  Comp [{}] '{}': {}x{} @ {}fps, {:.2}s, {} layers", c.id, c.name, c.width, c.height, c.frame_rate.as_f64(), c.duration, c.layers.len());
+            outln!("  Comp [{}] '{}': {}x{} @ {}fps, {:.2}s, {} layers", c.id, c.name, c.width, c.height, c.frame_rate.as_f64(), c.duration, c.layers.len());
             for (i, l) in c.layers.iter().enumerate() {
-                println!("    #{} [uid={}] '{}' ({}, 3D={}, effects={}, masks={})", i + 1, l.uid, l.name, l.kind.name(), l.is_3d, l.effects.len(), l.masks.len());
+                outln!("    #{} [uid={}] '{}' ({}, 3D={}, effects={}, masks={})", i + 1, l.uid, l.name, l.kind.name(), l.is_3d, l.effects.len(), l.masks.len());
             }
         }
     }
@@ -471,9 +492,9 @@ fn cmd_set(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String>
     let res = sess.dispatch("prop.set", p)?;
     save_session(&sess, out_path)?;
     if json_out {
-        println!("{res}");
+        outln!("{res}");
     } else {
-        println!("Updated {prop} on '{layer}' -> {out_path}");
+        outln!("Updated {prop} on '{layer}' -> {out_path}");
     }
     Ok(())
 }
@@ -495,9 +516,9 @@ fn cmd_get(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String>
     }
     let res = sess.dispatch("prop.get", p)?;
     if json_out {
-        println!("{}", serde_json::to_string_pretty(&res).unwrap_or_default());
+        outln!("{}", serde_json::to_string_pretty(&res).unwrap_or_default());
     } else {
-        println!("{}", res["value"]);
+        outln!("{}", res["value"]);
     }
     Ok(())
 }
@@ -521,9 +542,9 @@ fn cmd_exec(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), String
         save_session(&sess, proj_path)?;
     }
     if json_out {
-        println!("{}", serde_json::to_string_pretty(&res).unwrap_or_default());
+        outln!("{}", serde_json::to_string_pretty(&res).unwrap_or_default());
     } else {
-        println!("{res}");
+        outln!("{res}");
     }
     Ok(())
 }
@@ -564,7 +585,7 @@ fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
         let bytes = encode_still(&frame, &ext)?;
         let written = sess.io.write_bytes(out_path, &bytes)?;
         if json_out {
-            println!("{}", json!({
+            outln!("{}", json!({
                 "path": written.display().to_string(),
                 "width": frame.color.width,
                 "height": frame.color.height,
@@ -572,7 +593,7 @@ fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
                 "time": t,
             }));
         } else {
-            println!("Rendered {}x{} still at t={t:.2}s -> {} ({} bytes)", frame.color.width, frame.color.height, written.display(), bytes.len());
+            outln!("Rendered {}x{} still at t={t:.2}s -> {} ({} bytes)", frame.color.width, frame.color.height, written.display(), bytes.len());
         }
         return Ok(());
     }
@@ -605,7 +626,7 @@ fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
         )?;
         let written = sess.io.write_bytes(out_path, &bytes)?;
         if json_out {
-            println!("{}", json!({
+            outln!("{}", json!({
                 "path": written.display().to_string(),
                 "width": w,
                 "height": h,
@@ -615,7 +636,7 @@ fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
                 "encodeMs": encode_ms,
             }));
         } else {
-            println!("Rendered {count} frames ({w}x{h}) -> {} ({} bytes, render {render_ms:.1}ms, encode {encode_ms:.1}ms)", written.display(), bytes.len());
+            outln!("Rendered {count} frames ({w}x{h}) -> {} ({} bytes, render {render_ms:.1}ms, encode {encode_ms:.1}ms)", written.display(), bytes.len());
         }
         return Ok(());
     }
@@ -625,9 +646,9 @@ fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
     sess.project.render_queue.push(RenderQueueItem::new(item_id, comp_id, resolved, fmt));
     let summary = sess.dispatch("renderQueue.render", json!({ "allowMissing": true }))?;
     if json_out {
-        println!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
+        outln!("{}", serde_json::to_string_pretty(&summary).unwrap_or_default());
     } else {
-        println!("Render queue finished: {summary}");
+        outln!("Render queue finished: {summary}");
     }
     Ok(())
 }
@@ -646,17 +667,17 @@ fn cmd_export_lottie(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(
         let (bytes, warnings) = export_comp_to_dotlottie(comp, Some(&sess.project))?;
         let written = sess.io.write_bytes(out_path, &bytes)?;
         if json_out {
-            println!("{}", json!({ "path": written.display().to_string(), "bytes": bytes.len(), "warnings": warnings }));
+            outln!("{}", json!({ "path": written.display().to_string(), "bytes": bytes.len(), "warnings": warnings }));
         } else {
-            println!("Exported dotLottie -> {} ({} bytes)", written.display(), bytes.len());
+            outln!("Exported dotLottie -> {} ({} bytes)", written.display(), bytes.len());
         }
     } else {
         let rep = export_comp_to_lottie(comp, Some(&sess.project));
         let written = sess.io.write_string(out_path, &rep.json)?;
         if json_out {
-            println!("{}", json!({ "path": written.display().to_string(), "bytes": rep.json.len(), "warnings": rep.warnings }));
+            outln!("{}", json!({ "path": written.display().to_string(), "bytes": rep.json.len(), "warnings": rep.warnings }));
         } else {
-            println!("Exported Lottie JSON -> {} ({} bytes)", written.display(), rep.json.len());
+            outln!("Exported Lottie JSON -> {} ({} bytes)", written.display(), rep.json.len());
         }
     }
     Ok(())
@@ -685,9 +706,9 @@ fn cmd_import_lottie(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(
     sess.project.active_comp_id = Some(cid);
     let written = save_session(&sess, out_path)?;
     if json_out {
-        println!("{}", json!({ "path": written.display().to_string(), "compName": comp_name, "layerCount": layer_count, "warnings": rep.warnings }));
+        outln!("{}", json!({ "path": written.display().to_string(), "compName": comp_name, "layerCount": layer_count, "warnings": rep.warnings }));
     } else {
-        println!("Imported Lottie '{}' ({} layers) -> {}", comp_name, layer_count, written.display());
+        outln!("Imported Lottie '{}' ({} layers) -> {}", comp_name, layer_count, written.display());
     }
     Ok(())
 }
@@ -710,9 +731,9 @@ fn cmd_script(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
         save_session(&sess, op)?;
     }
     if json_out {
-        println!("{}", serde_json::to_string_pretty(&res).unwrap_or_default());
+        outln!("{}", serde_json::to_string_pretty(&res).unwrap_or_default());
     } else {
-        println!("{res}");
+        outln!("{res}");
     }
     Ok(())
 }
@@ -726,7 +747,7 @@ fn cmd_control(args: &[String], io: &IoPolicy) -> Result<(), String> {
         StudioSession::with_io(io.clone())
     };
     let handle = start_control_server(Arc::new(Mutex::new(sess)), port, token_file)?;
-    println!(
+    outln!(
         "{}",
         json!({
             "listening": handle.addr.to_string(),

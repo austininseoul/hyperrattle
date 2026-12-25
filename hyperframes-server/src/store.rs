@@ -530,8 +530,32 @@ pub fn guard_command(id: &str) -> Result<(), HfError> {
     Ok(())
 }
 
+fn percent_decode_path(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let h = |c: u8| match c {
+                b'0'..=b'9' => Some(c - b'0'),
+                b'a'..=b'f' => Some(c - b'a' + 10),
+                b'A'..=b'F' => Some(c - b'A' + 10),
+                _ => None,
+            };
+            if let (Some(hi), Some(lo)) = (h(b[i + 1]), h(b[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn compile(html: &str, base_dir: Option<&Path>, io: &IoPolicy) -> Result<(CompositionDocument, Project), HfError> {
-    let doc = parse_html(html, base_dir)?;
+    let doc = hyperframes_bridge::parse_html_with_io(html, base_dir, io)?;
     // First, because compiling reads the assets.
     check_assets(&doc, base_dir, io)?;
     let project = compile_to_rattlefx(&doc)?;
@@ -540,18 +564,36 @@ fn compile(html: &str, base_dir: Option<&Path>, io: &IoPolicy) -> Result<(Compos
 
 /// The bridge resolves asset paths without an [`IoPolicy`], so they are checked here.
 pub fn check_assets(doc: &CompositionDocument, base: Option<&Path>, io: &IoPolicy) -> Result<(), HfError> {
-    let Some(base) = base.filter(|_| io.is_confined()) else { return Ok(()) };
+    if !io.is_confined() {
+        return Ok(());
+    }
+    let base_ref = base.unwrap_or(Path::new("."));
     for e in &doc.elements {
         let styles = e.style.css_raw.values().chain(&e.style.background).flat_map(|css| css_urls(css));
-        for reference in e.src.clone().into_iter().chain(styles) {
+        let sub_refs = ["data-composition-src", "data-composition-file"]
+            .into_iter()
+            .filter_map(|k| e.style.css_raw.get(k).cloned());
+        for reference in e.src.clone().into_iter().chain(styles).chain(sub_refs) {
             let path = reference.trim();
             let lower = path.to_ascii_lowercase();
             if lower.is_empty() || ["http:", "https:", "data:", "blob:", "#"].iter().any(|s| lower.starts_with(s)) {
                 continue;
             }
-            let path = if lower.starts_with("file://") { &path["file://".len()..] } else { path };
-            let path = path.replace("%2e", ".").replace("%2E", ".").replace("%2f", "/").replace("%2F", "/");
-            io.check_read(base.join(path)).map_err(|message| {
+            let mut raw = path;
+            if lower.starts_with("file:") {
+                raw = path.get(5..).unwrap_or_default();
+                if let Some(authority) = raw.strip_prefix("//") {
+                    raw = authority.strip_prefix("localhost").unwrap_or(authority);
+                }
+            }
+            let raw = raw.split(['?', '#']).next().unwrap_or_default();
+            let decoded = percent_decode_path(raw);
+            let candidate = if Path::new(&decoded).is_absolute() {
+                PathBuf::from(&decoded)
+            } else {
+                base_ref.join(&decoded)
+            };
+            io.check_read(&candidate).map_err(|message| {
                 let cause = denied(message);
                 HfError::new(cause.code, format!("Asset of #{}: {}", e.id, cause.message))
                     .with_hint("Put the file in the project's assets/ directory and reference it as assets/<name>")

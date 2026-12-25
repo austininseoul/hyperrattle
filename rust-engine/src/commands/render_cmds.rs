@@ -845,6 +845,9 @@ fn cmd_render_export_aep(session: &StudioSession, p: &Map<String, Value>) -> Res
 // ---------------------------------------------------------------------------
 
 fn cmd_script_run(session: &mut StudioSession, p: &Map<String, Value>) -> Result<Value, String> {
+    if session.io.is_confined() {
+        return Err("ExtendScript execution is disabled when I/O is confined".to_string());
+    }
     let code = get_str(p, "code").ok_or("script.run requires 'code'")?;
     let res = run_script(code, &mut session.project, &session.io, None)?;
     for line in &res.output {
@@ -861,6 +864,9 @@ fn cmd_script_run(session: &mut StudioSession, p: &Map<String, Value>) -> Result
 }
 
 fn cmd_script_run_file(session: &mut StudioSession, p: &Map<String, Value>) -> Result<Value, String> {
+    if session.io.is_confined() {
+        return Err("ExtendScript execution is disabled when I/O is confined".to_string());
+    }
     let path_str = get_str(p, "path").ok_or("script.runFile requires 'path'")?;
     let resolved = session.io.check_read(path_str)?;
     let code = session.io.read_to_string(&resolved)?;

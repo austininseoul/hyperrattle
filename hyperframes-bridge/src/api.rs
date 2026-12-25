@@ -402,6 +402,15 @@ pub fn parse_html(html: &str, base_dir: Option<&Path>) -> Result<CompositionDocu
     crate::parser::document::parse_document(html, base_dir)
 }
 
+/// Parses HTML while enforcing `io` confinement on sub-compositions and media probes.
+pub fn parse_html_with_io(
+    html: &str,
+    base_dir: Option<&Path>,
+    io: &rattlefx_engine::io_policy::IoPolicy,
+) -> Result<CompositionDocument, BridgeError> {
+    crate::parser::document::parse_document_with_cache_and_io(html, base_dir, None, io)
+}
+
 /// Compiles a composition document into a native 32-bit RattleFX project.
 pub fn compile_to_rattlefx(doc: &CompositionDocument) -> Result<Project, BridgeError> {
     crate::compiler::compile(doc).map(|(project, _)| project)

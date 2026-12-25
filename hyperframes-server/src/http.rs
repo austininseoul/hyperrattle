@@ -315,7 +315,7 @@ async fn watch_file(app: &Arc<App>) {
             Ok(_) => reported = None,
             Err(e) => {
                 // Access can come back without a change of time or length.
-                if matches!(e.code.as_str(), "io-error" | "lock-failed" | "access-denied") {
+                if matches!(e.code.as_str(), "io-error" | "lock-failed" | "lock-timeout" | "access-denied") {
                     handled = None;
                 }
                 if reported.as_ref() != Some(&e) {

@@ -59,21 +59,62 @@ impl McpServer {
 
     /// Runs the MCP JSON-RPC loop over arbitrary `BufRead` / `Write` streams (used by stdio & tests).
     pub fn run_io<R: BufRead, W: Write>(&mut self, mut reader: R, mut writer: W) -> io::Result<()> {
-        let mut line = String::new();
+        const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
         loop {
-            line.clear();
-            let n = reader.read_line(&mut line)?;
-            if n == 0 {
+            let mut raw = Vec::new();
+            let mut oversized = false;
+            let mut eof = false;
+            loop {
+                let buf = reader.fill_buf()?;
+                if buf.is_empty() {
+                    eof = true;
+                    break;
+                }
+                if let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+                    if !oversized {
+                        if raw.len() + nl + 1 > MAX_LINE_BYTES {
+                            oversized = true;
+                            raw.clear();
+                        } else {
+                            raw.extend_from_slice(&buf[..=nl]);
+                        }
+                    }
+                    reader.consume(nl + 1);
+                    break;
+                }
+                let n = buf.len();
+                if !oversized {
+                    if raw.len() + n > MAX_LINE_BYTES {
+                        oversized = true;
+                        raw.clear();
+                    } else {
+                        raw.extend_from_slice(buf);
+                    }
+                }
+                reader.consume(n);
+            }
+            if eof && raw.is_empty() && !oversized {
                 break;
             }
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Some(resp) = self.handle_line(trimmed) {
+            let resp = if oversized {
+                Some(rpc_error(Value::Null, ERR_INVALID_REQUEST, "Request line exceeds 4 MiB limit").to_string())
+            } else {
+                let trimmed = raw.trim_ascii();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                match std::str::from_utf8(trimmed) {
+                    Ok(line) => self.handle_line(line),
+                    Err(e) => Some(rpc_error(Value::Null, ERR_PARSE, &format!("Parse error: invalid UTF-8: {e}")).to_string()),
+                }
+            };
+            if let Some(resp) = resp {
                 writer.write_all(resp.as_bytes())?;
                 writer.write_all(b"\n")?;
                 writer.flush()?;
+            }
+            if eof {
+                break;
             }
         }
         Ok(())
@@ -447,11 +488,15 @@ impl McpServer {
             Ok(id) => id,
             Err(e) => return Ok(tool_err_text(e)),
         };
-        let max_side = args
+        let max_side_u64 = args
             .get("max_side")
             .or_else(|| args.get("maxSide"))
             .and_then(|v| v.as_u64())
-            .unwrap_or(960) as u32;
+            .unwrap_or(960);
+        if !(16..=4096).contains(&max_side_u64) {
+            return Err((ERR_INVALID_PARAMS, format!("'max_side' must be between 16 and 4096, got {max_side_u64}")));
+        }
+        let max_side = max_side_u64 as u32;
         let out_path = args
             .get("output_path")
             .or_else(|| args.get("outputPath"))
@@ -466,6 +511,9 @@ impl McpServer {
                 .map(|c| c.duration)
                 .unwrap_or(10.0);
             let times: Vec<f64> = if let Some(arr) = args.get("times").and_then(|v| v.as_array()) {
+                if arr.len() > 36 {
+                    return Err((ERR_INVALID_PARAMS, format!("'times' exceeds maximum of 36 frames (got {})", arr.len())));
+                }
                 let mut ts = Vec::with_capacity(arr.len());
                 for v in arr {
                     let Some(t) = v.as_f64() else {
@@ -585,11 +633,15 @@ impl McpServer {
             Err(e) => return Ok(tool_err_text(e)),
         };
         let time = args.get("time").and_then(|v| v.as_f64()).unwrap_or(self.session.current_time);
-        let max_side = args
+        let max_side_u64 = args
             .get("max_side")
             .or_else(|| args.get("maxSide"))
             .and_then(|v| v.as_u64())
-            .unwrap_or(0) as u32;
+            .unwrap_or(0);
+        if max_side_u64 != 0 && !(16..=4096).contains(&max_side_u64) {
+            return Err((ERR_INVALID_PARAMS, format!("'max_side' must be 0 or between 16 and 4096, got {max_side_u64}")));
+        }
+        let max_side = max_side_u64 as u32;
         let out_path = args
             .get("output_path")
             .or_else(|| args.get("outputPath"))
