@@ -10,6 +10,7 @@ pub mod h264_cavlc;
 pub mod image_io;
 pub mod lut;
 pub mod video;
+pub mod webm_decode;
 
 pub use audio_io::{WavSampleFormat, read_aiff, read_wav, write_aiff, write_wav};
 pub use exr::{
@@ -24,6 +25,7 @@ pub use image_io::{
 };
 pub use lut::ColorLut;
 pub use craft_codecs::{EncodePreset, VideoEncodeConfig};
+pub use webm_decode::decode_webm_media_native;
 pub use video::{
     WebmVideoCodec, encode_mov_prores, encode_mov_uncompressed, encode_mp4_av1, encode_mp4_h264, mux_mp4_h264_samples, encode_mp4_hevc,
     encode_video, encode_webm, mux_webm_packets,

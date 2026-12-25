@@ -24,6 +24,8 @@ pub struct PaintCx<'a> {
     pub project: &'a mut Project,
     pub base_dir: Option<&'a Path>,
     pub diagnostics: &'a mut Vec<HfDiagnostic>,
+    pub svg_scale: f64,
+    pub media_cache: Option<&'a crate::frame_stream::MediaCache>,
 }
 
 /// Layers bottom-to-top. Contract:
@@ -37,6 +39,10 @@ pub struct PaintCx<'a> {
 ///   elements (`parent == el.id`, matched through `SvgNode::key`).
 /// - `in_point`/`out_point` are `el.start .. el.start + el.duration`; key times are absolute composition seconds.
 /// - Layer names start with `el.id` (`"card"`, `"card/text"`, ...). Uids come from `Project::alloc_uid`.
+pub(crate) fn paint_gradient_mask(cx: &mut PaintCx<'_>, el: &HfElement, style: &ComputedStyle, img: &crate::css::BgImage) -> Option<Layer> {
+    boxes::paint_gradient_mask_layer(cx, el, style, img)
+}
+
 pub fn paint_element(cx: &mut PaintCx<'_>, el: &HfElement, style: &ComputedStyle) -> Vec<Layer> {
     let mut out = Vec::new();
     if el.kind != HfElementKind::Audio {

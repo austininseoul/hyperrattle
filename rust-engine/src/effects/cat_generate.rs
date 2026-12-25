@@ -672,7 +672,7 @@ pub fn apply(
                         g[0] * (1.0 - blend) + orig[0] * blend,
                         g[1] * (1.0 - blend) + orig[1] * blend,
                         g[2] * (1.0 - blend) + orig[2] * blend,
-                        orig[3].max(g[3] * (1.0 - blend)),
+                        orig[3],
                     ]);
                 }
             });
@@ -772,19 +772,23 @@ pub fn apply(
             let gw = pf32(params, &["width", "Width"], 48.0).max(2.0);
             let gh = pf32(params, &["height", "Height"], 48.0).max(2.0);
             let border = pf32(params, &["border", "Border"], 2.0).max(0.5);
+            let feather = pf32(params, &["feather", "Feather"], 0.0).max(0.0);
             let inv = pbool(params, &["invert_grid", "Invert Grid"], false);
             let col = pcolor(params, &["color", "Color"], [1.0, 1.0, 1.0, 1.0]);
             let op = (pf32(params, &["opacity", "Opacity"], 100.0) / 100.0).clamp(0.0, 1.0);
             let mode = pi32(params, &["blending_mode", "Blending Mode"], 1);
             let half_b = border * 0.5;
+            let aa = (feather * 0.5).max(0.5);
             let mut out = ImageF32::new(input.width, input.height);
             for y in 0..input.height {
-                let dy = (y as f32 - anchor[1]).rem_euclid(gh);
+                let dy = (y as f32 + 0.5 - anchor[1]).rem_euclid(gh);
                 let dist_y = dy.min(gh - dy);
+                let my = ((half_b + aa - dist_y) / (2.0 * aa)).clamp(0.0, 1.0);
                 for x in 0..input.width {
-                    let dx = (x as f32 - anchor[0]).rem_euclid(gw);
+                    let dx = (x as f32 + 0.5 - anchor[0]).rem_euclid(gw);
                     let dist_x = dx.min(gw - dx);
-                    let mut m = if dist_x <= half_b || dist_y <= half_b { 1.0 } else { 0.0 };
+                    let mx = ((half_b + aa - dist_x) / (2.0 * aa)).clamp(0.0, 1.0);
+                    let mut m = mx.max(my);
                     if inv {
                         m = 1.0 - m;
                     }

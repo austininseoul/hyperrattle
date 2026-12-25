@@ -21,22 +21,25 @@ const FAUX_ADVANCE: f64 = 0.03;
 
 /// Text document with the CSS font mapped onto the engine's; tracking is in thousandths of an em.
 /// A weight no face covers is synthesised as an under-stroke, which `layer` turns into the only coat of paint.
-pub(super) fn document(text: &str, style: &ComputedStyle) -> TextDocument {
+pub(super) fn document(text: &str, style: &ComputedStyle) -> (TextDocument, bool) {
     let mut doc = TextDocument::new(text);
     doc.font_family = engine_font_family(&style.font_family);
     doc.font_style = engine_font_style(style.font_weight, style.italic);
     doc.faux_italic = style.italic;
+    doc.word_spacing = style.word_spacing;
     doc.font_size = style.font_size.max(0.01);
     doc.leading = Some(style.line_height.max(1.0));
     doc.fill_color = style.color;
+    let mut emboldened = false;
     if let Some(bold) = embolden(style) {
         doc.font_size *= bold.scale;
         doc.apply_stroke = true;
         doc.stroke_over_fill = false;
         doc.stroke_width = 2.0 * bold.grow * style.font_size + DILATION_LOSS;
+        emboldened = true;
     }
     set_tracking(&mut doc, text, style);
-    doc
+    (doc, emboldened)
 }
 
 /// Tracks the run to its CSS width; returns the offset of a left-aligned run.
@@ -47,17 +50,20 @@ fn set_tracking(doc: &mut TextDocument, text: &str, style: &ComputedStyle) -> f6
     fit.shift
 }
 
-fn is_emboldened(doc: &TextDocument) -> bool {
-    doc.apply_stroke && !doc.stroke_over_fill
-}
-
 /// Point-text layer whose first baseline starts at stage `at`. Baselines snap to whole pixels, as browsers do;
 /// a fractional origin would be resampled by the compositor.
-pub(super) fn layer(cx: &mut PaintCx<'_>, el: &HfElement, name: &str, mut doc: TextDocument, at: [f64; 2]) -> Layer {
+pub(super) fn layer(
+    cx: &mut PaintCx<'_>,
+    el: &HfElement,
+    name: &str,
+    mut doc: TextDocument,
+    at: [f64; 2],
+    emboldened: bool,
+) -> Layer {
     let uid = cx.project.alloc_uid();
     let mut l = Layer::new_text(uid, name, "", cx.doc.width, cx.doc.height, timeline(cx));
     let mut y = at[1];
-    if is_emboldened(&doc) {
+    if emboldened {
         // The dilated stroke already covers the glyph: a second coat would double translucent colours.
         doc.stroke_color = doc.fill_color;
         doc.fill_color[3] = 0.0;
@@ -118,22 +124,30 @@ fn paint_line(
     out: &mut Vec<Layer>,
 ) {
     let (text_keys, size_keys) = (keys(el, "text"), keys(el, "fontSize"));
-    let mut doc = document(&line.text, style);
+    let (mut doc, mut emboldened) = document(&line.text, style);
     if let Some(c) = style.raw.get("-webkit-text-fill-color").and_then(|c| parse_color(c)) {
         doc.fill_color = c;
     }
-    if let Some((width, color)) = style.text_stroke.filter(|s| s.0 > 0.0) {
-        if is_emboldened(&doc) {
+    let has_explicit_stroke = if let Some((width, color)) = style.text_stroke.filter(|s| s.0 > 0.0) {
+        if emboldened {
             // The document has a single stroke; the engine's fixed faux bold stands in for the synthesis.
             let grow = (doc.stroke_width - DILATION_LOSS) / 2.0;
             doc.faux_bold = grow > 0.5 * FAUX_GROW * doc.font_size;
+            emboldened = false;
             set_tracking(&mut doc, &line.text, style);
         }
         doc.apply_stroke = true;
         doc.stroke_width = width + DILATION_LOSS;
         doc.stroke_color = color;
-        doc.stroke_over_fill = true;
-    }
+        let stroke_first = style
+            .raw
+            .get("paint-order")
+            .is_some_and(|v| v.trim().to_ascii_lowercase().starts_with("stroke"));
+        doc.stroke_over_fill = !stroke_first;
+        true
+    } else {
+        false
+    };
     let width = if line.width > 0.0 { line.width } else { measure_text(&line.text, style) };
     // Content that changes size stays attached to the edge `text-align` pins.
     let mut at = [line.x, line.baseline];
@@ -191,12 +205,11 @@ fn paint_line(
     } else if style.background_clip_text && doc.fill_color[3] == 0.0 {
         doc.fill_color = style.background_color;
     }
-    let visible = doc.fill_color[3] > 0.0 || (doc.apply_stroke && doc.stroke_over_fill) || !keys(el, "color").is_empty();
+    let visible = doc.fill_color[3] > 0.0 || has_explicit_stroke || !keys(el, "color").is_empty();
     if !visible && style.text_shadow.is_empty() {
         return;
     }
-    let emboldened = is_emboldened(&doc);
-    let mut l = layer(cx, el, name, doc, at);
+    let mut l = layer(cx, el, name, doc, at, emboldened);
     l.layer_styles.extend(gradient);
     let color_keys = keys(el, "color");
     let spacing = keys(el, "letterSpacing");
@@ -434,5 +447,61 @@ mod tests {
         assert!(any(20, 130, &red) && any(20, 130, &white), "stroke keeps its fill");
         assert!(any(300, 130, &|p| near(p, [0, 255, 0, 255], 10)) && !any(300, 130, &white), "outline is hollow");
         assert!(any(20, 430, &red) && !any(20, 430, &white), "colour track reaches heavy text");
+    }
+
+    #[test]
+    fn paint_order_stroke_fill_keeps_distinct_stroke_and_fill() {
+        let html = r##"<div style="position:absolute;left:20px;top:40px;font:700 64px/1 Inter;color:#fff27a;-webkit-text-stroke:8px #17150f;paint-order:stroke fill">Hi</div>"##;
+        let img = render(240, "", html, 0.0);
+        let mut has_yellow = false;
+        let mut has_dark_stroke = false;
+        for y in 20..140 {
+            for x in 10..200 {
+                let p = px(&img, x, y);
+                if p[3] > 200 {
+                    if p[0] > 230 && p[1] > 220 && p[2] < 150 {
+                        has_yellow = true;
+                    }
+                    if p[0] < 50 && p[1] < 50 && p[2] < 50 {
+                        has_dark_stroke = true;
+                    }
+                }
+            }
+        }
+        assert!(has_yellow, "paint-order: stroke fill must keep fill colour");
+        assert!(has_dark_stroke, "paint-order: stroke fill must paint dark outline underneath");
+    }
+
+    #[test]
+    fn css_primitives_outline_mask_stacking_nowrap_and_fit() {
+        // 1. outline renders outside overflow:hidden box
+        let html_outline = r##"<div style="position:absolute;left:40px;top:40px;width:60px;height:60px;background:#00f;overflow:hidden;outline:8px solid #f00"></div>"##;
+        let img = render(160, "", html_outline, 0.0);
+        assert!(near(px(&img, 70, 70), [0, 0, 255, 255], 10), "box fill");
+        assert!(near(px(&img, 36, 70), [255, 0, 0, 255], 10), "outline outside left edge");
+
+        // 2. mask-image linear-gradient fades alpha top -> bottom
+        let html_mask = r##"<div style="position:absolute;left:0;top:0;width:120px;height:120px;background:#fff;mask-image:linear-gradient(to bottom, #000 0%, transparent 100%)"></div>"##;
+        let img = render(120, "", html_mask, 0.0);
+        assert!(px(&img, 60, 10)[0] > 200, "top of masked box stays bright: {:?}", px(&img, 60, 10));
+        assert!(px(&img, 60, 110)[0] < 40, "bottom of masked box fades out: {:?}", px(&img, 60, 110));
+
+        // 3. static transparent wrapper paints its positioned child above earlier absolute sibling
+        let html_stack = r##"<div style="position:absolute;left:0;top:0;width:120px;height:120px;background:#00f"></div><div style="opacity:1"><div style="position:absolute;left:20px;top:20px;width:80px;height:80px;background:#f00"></div></div>"##;
+        let img = render(120, "", html_stack, 0.0);
+        assert!(near(px(&img, 60, 60), [255, 0, 0, 255], 10), "later wrapper child must paint over earlier absolute box");
+
+        // 4. white-space: nowrap keeps inline-block spans on a single line
+        let html_nowrap = r##"<div style="position:absolute;left:10px;top:20px;white-space:nowrap;font:700 24px/28px Inter;color:#fff"><span style="display:inline-block">one</span> <span style="display:inline-block">two</span> <span style="display:inline-block">three</span></div>"##;
+        let doc = crate::parser::document::parse_document(html_nowrap, None).expect("parses");
+        let lines: Vec<_> = doc.elements.iter().flat_map(|e| e.lines.iter()).collect();
+        let ys: Vec<i32> = lines.iter().map(|l| l.baseline.round() as i32).collect();
+        assert!(!ys.is_empty() && ys.iter().all(|&y| (y - ys[0]).abs() <= 2), "inline-block nowrap lines must share baseline: {ys:?}");
+
+        // 5. data-fit scales wide text down to <= max width
+        let html_fit = r##"<div id="stage" style="position:relative;width:400px;height:200px"><div style="position:absolute;left:10px;top:20px;white-space:nowrap;font:700 60px/1 Inter;color:#fff"><div data-fit="120" data-align="left">SUPERWIDEHEADLINE</div></div></div>"##;
+        let doc = crate::parser::document::parse_document(html_fit, None).expect("parses");
+        let fit_el = doc.elements.iter().find(|e| e.lines.iter().any(|l| l.text.contains("SUPERWIDE"))).expect("fit el");
+        assert!(fit_el.rect.width <= 125.0, "data-fit must shrink box width <= 120px, got {}", fit_el.rect.width);
     }
 }

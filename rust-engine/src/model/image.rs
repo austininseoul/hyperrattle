@@ -654,6 +654,8 @@ pub struct Yuv420Frame {
     pub y: Vec<u8>,
     pub u: Vec<u8>,
     pub v: Vec<u8>,
+    /// Optional full-resolution 8-bit alpha plane (`width * height`), used by WebM VP9+alpha (`alpha_mode=1`).
+    pub a: Option<Vec<u8>>,
     pub pts_secs: f64,
     pub bt601: bool,
 }
@@ -670,6 +672,7 @@ impl Yuv420Frame {
             return out;
         }
         let lut = yuv_rgb_lut(self.bt601);
+        let alpha = self.a.as_deref().filter(|a| a.len() >= w * h);
         let dst = &mut out.data;
         let pairs = w / 2;
         let has_odd = (w & 1) != 0;
@@ -678,6 +681,7 @@ impl Yuv420Frame {
             let y_row = &self.y[row * w..(row + 1) * w];
             let u_row = &self.u[cy * cw..(cy + 1) * cw];
             let v_row = &self.v[cy * cw..(cy + 1) * cw];
+            let a_row = alpha.map(|a| &a[row * w..(row + 1) * w]);
             let d_row = &mut dst[row * w * 4..(row + 1) * w * 4];
             for cx in 0..pairs {
                 let u = u_row[cx] as usize;
@@ -691,14 +695,14 @@ impl Yuv420Frame {
                 d_row[o0] = (l0 + dr).clamp(0.0, 1.0);
                 d_row[o0 + 1] = (l0 + dg).clamp(0.0, 1.0);
                 d_row[o0 + 2] = (l0 + db).clamp(0.0, 1.0);
-                d_row[o0 + 3] = 1.0;
+                d_row[o0 + 3] = a_row.map_or(1.0, |ar| f32::from(ar[x0]) / 255.0);
 
                 let l1 = lut.y[y_row[x0 + 1] as usize];
                 let o1 = o0 + 4;
                 d_row[o1] = (l1 + dr).clamp(0.0, 1.0);
                 d_row[o1 + 1] = (l1 + dg).clamp(0.0, 1.0);
                 d_row[o1 + 2] = (l1 + db).clamp(0.0, 1.0);
-                d_row[o1 + 3] = 1.0;
+                d_row[o1 + 3] = a_row.map_or(1.0, |ar| f32::from(ar[x0 + 1]) / 255.0);
             }
             if has_odd {
                 let x = w - 1;
@@ -710,7 +714,7 @@ impl Yuv420Frame {
                 d_row[o] = (l + lut.cr_r[v]).clamp(0.0, 1.0);
                 d_row[o + 1] = (l + lut.cb_g[u] + lut.cr_g[v]).clamp(0.0, 1.0);
                 d_row[o + 2] = (l + lut.cb_b[u]).clamp(0.0, 1.0);
-                d_row[o + 3] = 1.0;
+                d_row[o + 3] = a_row.map_or(1.0, |ar| f32::from(ar[x]) / 255.0);
             }
         }
         out
@@ -794,7 +798,7 @@ pub struct DecodedVideo {
     pub fps: f64,
     pub duration: f64,
     pub frames: Vec<Yuv420Frame>,
-    lazy: Option<std::sync::Arc<dyn LazyVideoSource>>,
+    pub(crate) lazy: Option<std::sync::Arc<dyn LazyVideoSource>>,
 }
 
 impl std::fmt::Debug for DecodedVideo {

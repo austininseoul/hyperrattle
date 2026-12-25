@@ -175,6 +175,7 @@ enum Tok {
     Open(NodeId, f64),
     Close(f64),
     Atom { node: NodeId, w: f64, min: f64, max: f64 },
+    FloatRight(NodeId),
     OutOfFlow(NodeId),
 }
 
@@ -184,7 +185,7 @@ impl Tok {
             Tok::Word { .. } | Tok::Newline | Tok::Atom { .. } => true,
             Tok::Blank { preserved, .. } => *preserved,
             Tok::Open(_, w) | Tok::Close(w) => *w != 0.0,
-            Tok::OutOfFlow(_) => false,
+            Tok::OutOfFlow(_) | Tok::FloatRight(_) => false,
         }
     }
 }
@@ -1015,6 +1016,8 @@ impl<'a> Solver<'a> {
                 }
             } else if self.is_out_of_flow(c) {
                 out.push(Tok::OutOfFlow(c));
+            } else if self.style(c).is_some_and(|s| s.float_right) {
+                out.push(Tok::FloatRight(c));
             } else if self.tag(c) == "br" {
                 out.push(Tok::Newline);
             } else if self.style(c).is_some_and(|s| s.display == Display::Inline) && !self.is_replaced(c) {
@@ -1070,6 +1073,7 @@ impl<'a> Solver<'a> {
         let mut toks = Vec::new();
         self.toks(n, nodes, &mut toks, 0);
         let Some(s) = self.style(n) else { return Solved::default() };
+        let allow_wrap = !matches!(s.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre);
         let mut out = Solved::default();
         let mut start = 0;
         let mut spans: Vec<(NodeId, [f64; 4])> = Vec::new();
@@ -1089,10 +1093,10 @@ impl<'a> Solver<'a> {
                         }
                     }
                     Tok::Word { w: b, .. } | Tok::Atom { w: b, .. } => {
-                        if matches!(toks[end], Tok::Atom { .. }) && end > start {
+                        if allow_wrap && matches!(toks[end], Tok::Atom { .. }) && end > start {
                             stop = Some(end);
                         }
-                        if x + b > w + EPS && let Some(i) = stop.filter(|i| *i > start) {
+                        if allow_wrap && x + b > w + EPS && let Some(i) = stop.filter(|i| *i > start) {
                             end = i;
                             break;
                         }
@@ -1159,10 +1163,21 @@ impl<'a> Solver<'a> {
             };
             let baseline = at.1 + out.h + above;
             if fin {
+                let mut right_edge = at.0 + w;
                 for t in line {
                     match t {
                         Tok::Open(c, _) => open.push(*c),
                         Tok::OutOfFlow(c) => self.defer(*c, n, [at.0, at.1 + out.h], [0.0; 2]),
+                        Tok::FloatRight(c) => {
+                            let (m, _) = self.margins(*c, w);
+                            let (_, max_w) = self.content_widths(*c);
+                            let fw = self.used_width(*c, w, ch, false).min(max_w.max(1.0));
+                            let solved = self.sized(*c, fw, None, (w, ch), true);
+                            let fx = right_edge - m[1] - fw;
+                            let fy = at.1 + out.h + m[0];
+                            self.place(*c, n, (fx, fy), (fw, solved.h), (w, ch));
+                            right_edge = (fx - m[3]).max(at.0);
+                        }
                         _ => {}
                     }
                 }
@@ -1182,7 +1197,15 @@ impl<'a> Solver<'a> {
                         }
                         Piece::Atom { node, x, solved, size, margin } => {
                             let base = solved.last_baseline.unwrap_or(solved.h + margin[2]);
-                            self.place(node, n, (x + shift + margin[3], baseline - base), size, (w, ch));
+                            let va = self
+                                .style(node)
+                                .and_then(|st| {
+                                    let raw = st.raw.get("vertical-align")?.trim();
+                                    let ctx = super::values::UnitCtx { font_size: st.font_size, ..Default::default() };
+                                    super::values::parse_len(raw, &ctx).map(|l| l.resolve(st.line_height))
+                                })
+                                .unwrap_or(0.0);
+                            self.place(node, n, (x + shift + margin[3], baseline - base - va), size, (w, ch));
                         }
                     }
                 }

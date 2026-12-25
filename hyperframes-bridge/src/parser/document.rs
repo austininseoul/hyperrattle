@@ -37,6 +37,16 @@ const SCOPE_ATTR: &str = "data-hf-scope";
 /// Parses, lays out and animates a HyperFrames document. Only blank input (no element at all) is an error;
 /// everything else degrades to diagnostics.
 pub fn parse_document(html: &str, base_dir: Option<&Path>) -> Result<CompositionDocument, BridgeError> {
+    parse_document_with_cache(html, base_dir, None)
+}
+
+/// Parses and lays out HTML using an optional shared [`crate::frame_stream::MediaCache`] to avoid
+/// per-frame disk reads when probing video/image natural dimensions and durations.
+pub fn parse_document_with_cache(
+    html: &str,
+    base_dir: Option<&Path>,
+    media_cache: Option<&crate::frame_stream::MediaCache>,
+) -> Result<CompositionDocument, BridgeError> {
     if html.trim().is_empty() {
         return Err(BridgeError::new("empty-html", "the document is empty"));
     }
@@ -59,6 +69,7 @@ pub fn parse_document(html: &str, base_dir: Option<&Path>) -> Result<Composition
         root_vars,
         viewport: (f64::from(width), f64::from(height)),
         base_dir: base_dir.map(Path::to_path_buf),
+        media_cache: media_cache.cloned(),
         naturals: RefCell::default(),
         cache: RefCell::default(),
     });
@@ -77,7 +88,11 @@ pub fn parse_document(html: &str, base_dir: Option<&Path>) -> Result<Composition
     for n in dom.descendants(root) {
         if matches!(dom.tag(n), "video" | "audio")
             && !dom.has_attr(n, "data-duration")
-            && let Some(d) = media_src(&dom, n).and_then(|s| assets::natural_duration(&s, base_dir))
+            && let Some(d) = media_src(&dom, n).and_then(|s| {
+                media_cache
+                    .and_then(|c| c.natural_duration(&s, base_dir))
+                    .or_else(|| assets::natural_duration(&s, base_dir))
+            })
         {
             natural_durations.insert(n, d);
         }
@@ -87,7 +102,14 @@ pub fn parse_document(html: &str, base_dir: Option<&Path>) -> Result<Composition
     let duration = authored.unwrap_or_else(|| derived_duration(&dom, &clips, &script.timelines));
 
     let text_hints = animated_text_hints(&dom, &mut tracks);
-    let state = styler.solve_with_text_hints(&dom, &text_hints);
+    let state = {
+        let initial = styler.solve_with_text_hints(&dom, &text_hints);
+        if apply_data_fit_and_fill(&mut dom, root, &initial) {
+            styler.solve_with_text_hints(&dom, &text_hints)
+        } else {
+            initial
+        }
+    };
     let mut dom = state.dom.clone();
     let clips: HashMap<NodeId, ClipTiming> = clips.into_iter().map(|c| (c.node, c)).collect();
     let mut merged = compile_css_animations(
@@ -504,6 +526,7 @@ struct Styler {
     root_vars: BTreeMap<String, String>,
     viewport: (f64, f64),
     base_dir: Option<PathBuf>,
+    media_cache: Option<crate::frame_stream::MediaCache>,
     naturals: RefCell<HashMap<String, Option<(f64, f64)>>>,
     cache: RefCell<Option<(u64, Rc<Solved>)>>,
 }
@@ -538,6 +561,14 @@ impl Styler {
         }
         let mut dom = dom.clone();
         let sheets = collect_stylesheets(&dom, self.viewport);
+        for sheet in &sheets {
+            if !sheet.font_faces.is_empty() {
+                crate::media::resvg_render::register_stylesheet_font_faces(
+                    &sheet.font_faces,
+                    self.base_dir.as_deref(),
+                );
+            }
+        }
         materialize_pseudo_elements(&mut dom, &sheets);
         let styles = cascade(&dom, &sheets, &self.root_vars, self.viewport);
         let layout = layout(&dom, &styles, self.root, self.viewport, &|n| self.natural(&dom, n));
@@ -591,7 +622,11 @@ impl Styler {
                     if let Some(hit) = self.naturals.borrow().get(&src) {
                         return *hit;
                     }
-                    let size = assets::natural_size(&src, self.base_dir.as_deref());
+                    let size = self
+                        .media_cache
+                        .as_ref()
+                        .and_then(|c| c.natural_size(&src, self.base_dir.as_deref()))
+                        .or_else(|| assets::natural_size(&src, self.base_dir.as_deref()));
                     self.naturals.borrow_mut().insert(src, size);
                     size
                 });
@@ -810,6 +845,57 @@ fn animated_text_hints(dom: &Dom, tracks: &mut TrackMap) -> HashMap<NodeId, Stri
         hints.insert(*n, longest);
     }
     hints
+}
+
+
+/// Auto-scales text with `data-fit="<max>"` (shrinking parent/own `font-size` when measured width exceeds `max`)
+/// and horizontally stretches elements with `data-fill="<width>"` (`scaleX(fill / w)` from `left center`).
+fn apply_data_fit_and_fill(dom: &mut Dom, root: NodeId, solved: &Solved) -> bool {
+    let mut mutated = false;
+    let nodes: Vec<NodeId> = std::iter::once(root).chain(dom.descendants(root)).collect();
+    for n in nodes {
+        if !dom.is_element(n) {
+            continue;
+        }
+        if let Some(max_w) = num_attr(dom, n, "data-fit").filter(|v| *v > 0.0)
+            && let Some(boxed) = solved.layout.get(n)
+            && boxed.rect.width > max_w + 0.5
+        {
+            let ratio = max_w / boxed.rect.width;
+            let parent = dom.parent(n).filter(|&p| p != root && dom.is_element(p) && dom.tag(p) != "body");
+            let target = parent.unwrap_or(n);
+            if let Some(cur_fs) = solved.styles.get(target).map(|s| s.font_size).filter(|fs| *fs > 0.0) {
+                let new_fs = (cur_fs * ratio).max(1.0);
+                let prev = dom.attr(target, "style").unwrap_or("").trim_end_matches(';').to_string();
+                let next_style = if prev.is_empty() {
+                    format!("font-size:{new_fs:.3}px")
+                } else {
+                    format!("{prev};font-size:{new_fs:.3}px")
+                };
+                dom.set_attr(target, "style", &next_style);
+                if let Some(align) = dom.attr(n, "data-align").map(str::to_string) {
+                    let prev_n = dom.attr(n, "style").unwrap_or("").trim_end_matches(';').to_string();
+                    dom.set_attr(n, "style", &format!("{prev_n};transform-origin:{align} center"));
+                }
+                mutated = true;
+            }
+        }
+        if let Some(fill_w) = num_attr(dom, n, "data-fill").filter(|v| *v > 0.0)
+            && let Some(boxed) = solved.layout.get(n)
+            && boxed.rect.width > 1.0
+        {
+            let sx = fill_w / boxed.rect.width;
+            let prev = dom.attr(n, "style").unwrap_or("").trim_end_matches(';').to_string();
+            let next_style = if prev.is_empty() {
+                format!("transform-origin:left center;transform:scaleX({sx:.6})")
+            } else {
+                format!("{prev};transform-origin:left center;transform:scaleX({sx:.6})")
+            };
+            dom.set_attr(n, "style", &next_style);
+            mutated = true;
+        }
+    }
+    mutated
 }
 
 // ---- timing + tracks ----

@@ -347,6 +347,7 @@ const SHORTHANDS: &[(&str, &[&str])] = &[
     ("border-right", &["border-right-width", "border-right-style", "border-right-color"]),
     ("border-bottom", &["border-bottom-width", "border-bottom-style", "border-bottom-color"]),
     ("border-left", &["border-left-width", "border-left-style", "border-left-color"]),
+    ("outline", &["outline-width", "outline-style", "outline-color"]),
     (
         "border-inline",
         &[
@@ -725,7 +726,7 @@ fn expand(name: &str, value: &str) -> Option<Vec<String>> {
         "border-inline" | "border-block" => {
             border_parts(value).map(|p| p.iter().flat_map(|v| vec![v.clone(); 2]).collect())
         }
-        "border-top" | "border-right" | "border-bottom" | "border-left" => border_parts(value).map(Vec::from),
+        "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" => border_parts(value).map(Vec::from),
         "flex" => expand_flex(value),
         "flex-flow" => {
             let (wrap, direction): (Vec<_>, Vec<_>) =
@@ -1059,6 +1060,17 @@ impl Cascade<'_> {
                     let px = v.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| format!("{v}px"));
                     own.apply(name, px.as_deref().unwrap_or(v), false, parent_raw, &ua);
                 }
+            }
+        }
+        if matches!(dom.tag(n), "svg" | "g" | "text" | "tspan" | "textpath") {
+            for name in ["font-size", "letter-spacing"] {
+                if let Some(v) = dom.attr(n, name).map(str::trim).filter(|s| !s.is_empty()) {
+                    let px = v.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| format!("{v}px"));
+                    own.apply(name, px.as_deref().unwrap_or(v), false, parent_raw, &ua);
+                }
+            }
+            if let Some(v) = dom.attr(n, "font-family").map(str::trim).filter(|s| !s.is_empty()) {
+                own.apply("font-family", v, false, parent_raw, &ua);
             }
         }
         for d in decls.iter().filter(|d| !d.name.starts_with("--")) {
@@ -1647,6 +1659,22 @@ fn typed(raw: Raw, viewport: (f64, f64)) -> ComputedStyle {
             let radii = split_top_level(get(n).unwrap_or(""), ' ');
             radii.first().and_then(|v| parse_len(v, &ctx)).unwrap_or_default()
         }),
+        outline_width: {
+            let ostyle = word("outline-style");
+            if matches!(ostyle.as_str(), "" | "none" | "hidden") {
+                0.0
+            } else {
+                match word("outline-width").as_str() {
+                    "thin" => 1.0,
+                    "medium" | "" => 3.0,
+                    "thick" => 5.0,
+                    w => parse_len(w, &ctx).map_or(0.0, |l| l.px.max(0.0)),
+                }
+            }
+        },
+        outline_color: color("outline-color").unwrap_or(ctx.current_color),
+        outline_style: word("outline-style"),
+        outline_offset: len("outline-offset").map_or(0.0, |l| l.px),
         flex_direction: match word("flex-direction").as_str() {
             "row-reverse" => FlexDirection::RowReverse,
             "column" => FlexDirection::Column,
@@ -1700,6 +1728,8 @@ fn typed(raw: Raw, viewport: (f64, f64)) -> ComputedStyle {
             None => 1.2 * font_size,
         },
         letter_spacing: len("letter-spacing").map_or(0.0, |l| l.resolve(font_size)),
+        word_spacing: len("word-spacing").map_or(0.0, |l| l.resolve(font_size)),
+        float_right: matches!(word("float").as_str(), "right" | "inline-end"),
         text_align: match word("text-align").as_str() {
             "center" | "-webkit-center" => TextAlignCss::Center,
             "right" | "end" => TextAlignCss::Right,
@@ -1732,6 +1762,20 @@ fn typed(raw: Raw, viewport: (f64, f64)) -> ComputedStyle {
         filter: get("filter").map_or_else(Vec::new, |v| parse_filters(v, &ctx)),
         backdrop_filter: get("backdrop-filter").map_or_else(Vec::new, |v| parse_filters(v, &ctx)),
         clip_path: get("clip-path").filter(|v| *v != "none").map(str::to_string),
+        mask_image: ["mask-image", "-webkit-mask-image", "mask", "-webkit-mask"]
+            .into_iter()
+            .find_map(|k| {
+                let raw_val = get(k)?.trim();
+                if raw_val.is_empty() || raw_val.eq_ignore_ascii_case("none") {
+                    return None;
+                }
+                for tok in split_top_level(raw_val, ' ') {
+                    if let Some(img) = parse_bg_image(&tok, &ctx) {
+                        return Some(img);
+                    }
+                }
+                parse_bg_image(raw_val, &ctx)
+            }),
         transform: parse_transform(&transform_list(get), &ctx),
         transform_origin: origin("transform-origin"),
         mix_blend_mode: get("mix-blend-mode").unwrap_or("normal").to_ascii_lowercase(),
@@ -1889,5 +1933,15 @@ mod tests {
         }
         let t = map.styles.iter().flatten().find(|s| s.background_clip_text).unwrap();
         assert_eq!((t.color[3], t.italic, t.transform.rotation.round()), (0.0, true, 15.0));
+    }
+
+    #[test]
+    fn svg_font_size_attribute_resolves_em_letter_spacing() {
+        let s = style_of(
+            r#"<svg width="400" height="200"><text id="t" font-family="Helvetica" font-size="200" style="letter-spacing:-0.05em">Hi</text></svg>"#,
+            "t",
+        );
+        assert!((s.font_size - 200.0).abs() < 0.01, "font_size={}", s.font_size);
+        assert!((s.letter_spacing - (-10.0)).abs() < 0.01, "letter_spacing={}", s.letter_spacing);
     }
 }

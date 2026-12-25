@@ -80,7 +80,7 @@ fn short(src: &str) -> String {
     }
 }
 
-fn percent_decode(s: &str) -> Vec<u8> {
+pub(crate) fn percent_decode(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     let mut bytes = s.as_bytes();
     while let Some((&b, rest)) = bytes.split_first() {
@@ -153,6 +153,8 @@ fn sniff_extension(bytes: &[u8]) -> &'static str {
         "png"
     } else if bytes.starts_with(&[0xff, 0xd8]) {
         "jpg"
+    } else if bytes.starts_with(b"\x1a\x45\xdf\xa3") {
+        "webm"
     } else if bytes.starts_with(b"GIF8") {
         "gif"
     } else if bytes.starts_with(b"PK\x03\x04") {
@@ -481,10 +483,19 @@ fn still_item(id: u64, path: PathBuf, image: ImageF32) -> FootageItem {
 fn rasterise_svg(p: &mut Project, markup: &str, warnings: &mut Vec<String>) -> Result<ImageF32, String> {
     let (w, h) = svg_size(markup).unwrap_or((300.0, 150.0));
     let scale = 2.0_f64.min(MAX_SVG_RASTER / w.max(h));
+    if let Ok((img, _)) = crate::media::resvg_render::rasterize_svg_resvg(
+        markup,
+        w,
+        h,
+        scale,
+        false,
+        [0.0, 0.0, 0.0, 1.0],
+    ) {
+        return Ok(img);
+    }
     let (rw, rh) = ((w * scale).round().max(1.0), (h * scale).round().max(1.0));
     let mut uid = p.next_uid.max(1);
     let black = Default::default();
-    // Parsed at natural size and scaled at raster time: without a viewBox, user units are CSS pixels.
     let scene = parse_svg(markup, w, h, black, &mut uid)?;
     let items = flatten_scene(&scene, &mut uid);
     warnings.extend(scene.warnings.iter().cloned());
@@ -606,8 +617,18 @@ pub fn import_video(p: &mut Project, src: &str, base: Option<&Path>) -> Result<I
     if let Some(found) = existing_footage(p, &path) {
         return Ok(found);
     }
-    let (video, has_audio) = rattlefx_engine::export::craft_codecs::open_mp4_media_lazy_native(Arc::new(bytes))
-        .map_err(|e| format!("video-codec-unavailable: {e}: {}", short(src)))?;
+    let is_webm = matches!(extension(&path).as_str(), "webm" | "mkv")
+        || bytes.starts_with(b"\x1a\x45\xdf\xa3");
+    let (video, has_audio, cached_audio) = if is_webm {
+        let (v, a) = rattlefx_engine::export::decode_webm_media_native(&bytes)
+            .map_err(|e| format!("video-codec-unavailable: {e}: {}", short(src)))?;
+        let ha = a.is_some();
+        (v, ha, a)
+    } else {
+        let (v, ha) = rattlefx_engine::export::craft_codecs::open_mp4_media_lazy_native(Arc::new(bytes))
+            .map_err(|e| format!("video-codec-unavailable: {e}: {}", short(src)))?;
+        (v, ha, None)
+    };
     let width = video.width;
     let height = video.height;
     let duration = video.duration;
@@ -619,7 +640,7 @@ pub fn import_video(p: &mut Project, src: &str, base: Option<&Path>) -> Result<I
     item.duration = duration;
     item.frame_rate = FrameRate::from_f64(fps);
     item.has_audio = has_audio;
-    item.cached_audio = None;
+    item.cached_audio = cached_audio;
     item.cached_video = Some(Arc::new(video));
     p.add_item(ProjectItem::Footage(item));
     Ok(Imported {

@@ -15,6 +15,7 @@ pub mod aep;
 pub mod commands;
 pub mod compositor;
 pub mod control;
+pub mod ecproj_v2;
 pub mod effects;
 pub mod export;
 pub mod expr;

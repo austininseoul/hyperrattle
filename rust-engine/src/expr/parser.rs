@@ -119,6 +119,7 @@ pub struct SwitchCase {
 pub enum Expr {
     Number(f64),
     String(String),
+    Regex(String, String),
     Bool(bool),
     Null,
     This,
@@ -952,6 +953,10 @@ impl Parser {
             TokenKind::String(s) => {
                 self.bump();
                 Ok(Expr::String(s))
+            }
+            TokenKind::Regex(pat, flags) => {
+                self.bump();
+                Ok(Expr::Regex(pat, flags))
             }
             TokenKind::TemplateNoSub(s) => {
                 self.bump();

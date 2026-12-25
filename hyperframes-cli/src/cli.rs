@@ -135,9 +135,12 @@ pub struct BrowserArgs {
 
 #[derive(Debug, Args)]
 pub struct PathArg {
-    /// Project directory or .html file
+    /// Project directory, .html or .ecproj file
     #[arg(default_value = ".")]
     pub path: PathBuf,
+    /// Composition name or numeric ID to select inside a multi-comp .ecproj
+    #[arg(long)]
+    pub comp: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -263,6 +266,9 @@ pub struct RenderArgs {
     /// Composition HTML file to render (resolved against path if relative)
     #[arg(long, short = 'c')]
     pub composition: Option<PathBuf>,
+    /// Composition name or numeric ID to select inside a multi-comp .ecproj
+    #[arg(long)]
+    pub comp: Option<String>,
     #[arg(long, short)]
     pub output: Option<PathBuf>,
     /// h264 (or mp4), hevc, av1, prores (or mov), webm, gif, exr, png, jpeg or lottie; default: from the output extension, else h264
@@ -316,9 +322,12 @@ pub struct SnapshotArgs {
     /// Project directory, .html or .ecproj file
     #[arg(default_value = ".")]
     pub path: PathBuf,
+    /// Composition name or numeric ID to select inside a multi-comp .ecproj
+    #[arg(long)]
+    pub comp: Option<String>,
     /// Comma-separated seconds
     // `allow_negative_numbers` does not know lists such as `-1,0`.
-    #[arg(long, value_delimiter = ',', value_parser = seconds, allow_hyphen_values = true, conflicts_with = "count")]
+    #[arg(long, visible_alias = "time", value_delimiter = ',', value_parser = seconds, allow_hyphen_values = true, conflicts_with = "count")]
     pub at: Vec<f64>,
     /// Number of evenly spread frames (default 5)
     #[arg(long, visible_alias = "frames", value_parser = clap::value_parser!(u32).range(1..=100))]

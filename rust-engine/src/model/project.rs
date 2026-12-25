@@ -2,7 +2,7 @@
 //! formats, versioned `.ecproj` JSON serialization with schema migrations, and snapshot undo/redo
 //! history with nested undo grouping.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -835,9 +835,68 @@ impl Project {
         serde_json::to_string_pretty(&snapshot).map_err(|e| format!("Failed to serialize .ecproj JSON: {e}"))
     }
 
+    /// Selects the active composition by exact name, case-insensitive name, or numeric ID.
+    pub fn select_comp(&mut self, selector: &str) -> Result<u64, String> {
+        let trimmed = selector.trim();
+        let found = self
+            .comps()
+            .find(|c| c.name == trimmed)
+            .or_else(|| self.comps().find(|c| c.name.eq_ignore_ascii_case(trimmed)))
+            .map(|c| c.id)
+            .or_else(|| trimmed.parse::<u64>().ok().filter(|&id| self.comp_by_id(id).is_some()));
+        if let Some(id) = found {
+            self.active_comp_id = Some(id);
+            return Ok(id);
+        }
+        let available: Vec<String> = self.comps().map(|c| format!("{} ({})", c.name, c.id)).collect();
+        Err(format!("Composition '{trimmed}' not found; available: {}", available.join(", ")))
+    }
+
+    /// Preloads video and still footage transitively referenced by `comp_id` in parallel.
+    pub fn preload_comp_footage(&mut self, comp_id: u64) {
+        crate::ecproj_v2::preload_footage_for_comp(self, comp_id);
+    }
+
+    /// Preloads video and still footage transitively referenced by `comp_id` while enforcing `io`.
+    pub fn preload_comp_footage_with_io(&mut self, comp_id: u64, io: &crate::io_policy::IoPolicy) {
+        crate::ecproj_v2::preload_footage_for_comp_with_io(self, comp_id, io);
+    }
+
     /// Deserializes a versioned `.ecproj` JSON string, applying schema migrations when needed.
     pub fn load_ecproj_str(json: &str) -> Result<Self, String> {
+        Self::load_ecproj_str_with_base(json, None)
+    }
+
+    /// Deserializes a `.ecproj` JSON string (v0/v1 RattleFX or schema 2 EffectCraft), resolving
+    /// relative footage paths against `base_dir` when provided.
+    pub fn load_ecproj_str_with_base(json: &str, base_dir: Option<&Path>) -> Result<Self, String> {
+        Self::load_ecproj_str_with_base_for_comp(json, base_dir, None)
+    }
+
+    /// Deserializes a `.ecproj` JSON string with an optional composition selector (`name` or `id`)
+    /// applied before preloading referenced footage.
+    pub fn load_ecproj_str_with_base_for_comp(
+        json: &str,
+        base_dir: Option<&Path>,
+        comp_selector: Option<&str>,
+    ) -> Result<Self, String> {
+        Self::load_ecproj_str_with_io(json, base_dir, comp_selector, &crate::io_policy::IoPolicy::unrestricted())
+    }
+
+    /// Deserializes a `.ecproj` JSON string while enforcing [`crate::io_policy::IoPolicy`] on
+    /// referenced footage resolution and preloading.
+    pub fn load_ecproj_str_with_io(
+        json: &str,
+        base_dir: Option<&Path>,
+        comp_selector: Option<&str>,
+        io: &crate::io_policy::IoPolicy,
+    ) -> Result<Self, String> {
         let mut val: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("Invalid .ecproj JSON: {e}"))?;
+        if val.get("schema").and_then(|v| v.as_u64()) == Some(2) {
+            let mut project = crate::ecproj_v2::parse_ecproj_v2_with_io(&val, base_dir, comp_selector, io)?;
+            project.recompute_next_uid();
+            return Ok(project);
+        }
         let version = val.get("schema_version").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
         if version > ECPROJ_SCHEMA_VERSION {
             return Err(format!("Unsupported .ecproj schema_version {version} (this build supports up to v{ECPROJ_SCHEMA_VERSION})"));
@@ -846,6 +905,9 @@ impl Project {
         let mut project: Project = serde_json::from_value(val).map_err(|e| format!("Failed to decode .ecproj project: {e}"))?;
         if !matches!(project.bits_per_channel, 8 | 16 | 32) {
             project.bits_per_channel = 8;
+        }
+        if let Some(selector) = comp_selector {
+            project.select_comp(selector)?;
         }
         project.recompute_next_uid();
         Ok(project)

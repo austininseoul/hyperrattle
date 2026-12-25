@@ -73,7 +73,7 @@ fn exec_ecproj(path: &Path, id: &str, params: Value) -> Result<(String, Value, C
     load_project_fonts(&file);
     let text = io.read_to_string(&file).map_err(denied)?;
     let mut session = StudioSession::with_io(io);
-    session.project = Project::load_ecproj_str(&text)
+    session.project = Project::load_ecproj_str_with_base(&text, file.parent())
         .map_err(|e| HfError::new("invalid-project", format!("Cannot load {}: {e}", path.display())))?;
     let before = session.project.clone();
     let result = session.dispatch(id, params).map_err(command_error)?;

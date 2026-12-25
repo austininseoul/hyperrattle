@@ -30,6 +30,7 @@ pub enum TokenKind {
     // Literals & identifiers
     Number(f64),
     String(String),
+    Regex(String, String),
     TemplateNoSub(String),
     TemplateHead(String),
     TemplateMiddle(String),
@@ -354,12 +355,16 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 b'/' => {
-                    self.bump_byte();
-                    if self.peek() == Some(b'=') {
-                        self.bump_byte();
-                        TokenKind::SlashEq
+                    if can_start_regex(tokens.last().map(|t| &t.kind)) {
+                        self.lex_regex(span)?
                     } else {
-                        TokenKind::Slash
+                        self.bump_byte();
+                        if self.peek() == Some(b'=') {
+                            self.bump_byte();
+                            TokenKind::SlashEq
+                        } else {
+                            TokenKind::Slash
+                        }
                     }
                 }
                 b'%' => {
@@ -679,6 +684,54 @@ impl<'a> Lexer<'a> {
         Ok(TokenKind::Number(val))
     }
 
+    fn lex_regex(&mut self, span: Span) -> Result<TokenKind, LexError> {
+        self.bump_byte(); // opening '/'
+        let mut pattern = String::new();
+        let mut in_class = false;
+        let mut closed = false;
+        while let Some(ch) = self.bump_char() {
+            match ch {
+                '\\' => {
+                    pattern.push(ch);
+                    if let Some(esc) = self.bump_char() {
+                        pattern.push(esc);
+                    } else {
+                        return Err(LexError { message: "Unterminated regex escape".to_string(), span });
+                    }
+                }
+                '[' => {
+                    in_class = true;
+                    pattern.push(ch);
+                }
+                ']' => {
+                    in_class = false;
+                    pattern.push(ch);
+                }
+                '/' if !in_class => {
+                    closed = true;
+                    break;
+                }
+                '\n' | '\r' => {
+                    return Err(LexError { message: "Unterminated regex literal".to_string(), span });
+                }
+                _ => pattern.push(ch),
+            }
+        }
+        if !closed {
+            return Err(LexError { message: "Unterminated regex literal".to_string(), span });
+        }
+        let mut flags = String::new();
+        while let Some(ch) = self.peek_char() {
+            if ch.is_ascii_alphabetic() {
+                flags.push(ch);
+                self.bump_char();
+            } else {
+                break;
+            }
+        }
+        Ok(TokenKind::Regex(pattern, flags))
+    }
+
     fn lex_string(&mut self, quote: u8, span: Span) -> Result<TokenKind, LexError> {
         self.bump_byte(); // opening quote
         let mut out = String::new();
@@ -838,6 +891,28 @@ impl<'a> Lexer<'a> {
 }
 
 #[inline]
+fn can_start_regex(prev: Option<&TokenKind>) -> bool {
+    !matches!(
+        prev,
+        Some(
+            TokenKind::Ident(_)
+                | TokenKind::Number(_)
+                | TokenKind::String(_)
+                | TokenKind::Regex(_, _)
+                | TokenKind::TemplateNoSub(_)
+                | TokenKind::TemplateTail(_)
+                | TokenKind::RParen
+                | TokenKind::RBracket
+                | TokenKind::True
+                | TokenKind::False
+                | TokenKind::Null
+                | TokenKind::This
+                | TokenKind::PlusPlus
+                | TokenKind::MinusMinus
+        )
+    )
+}
+
 fn is_ident_start(ch: char) -> bool {
     ch == '_' || ch == '$' || ch.is_alphabetic()
 }

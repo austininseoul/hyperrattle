@@ -40,21 +40,27 @@ struct Input {
 
 impl Input {
     fn open(path: &Path) -> Result<Self, HfError> {
+        Self::open_with_comp(path, None)
+    }
+
+    fn open_with_comp(path: &Path, comp: Option<&str>) -> Result<Self, HfError> {
         let path = resolve_html_path(path)?;
         let ext = ext_of(&path);
         if !matches!(ext.as_str(), "html" | "htm" | "ecproj") {
             return Err(HfError::new("unsupported-input", format!("Cannot read {} as a composition", path.display()))
                 .with_hint("Pass a project directory, an .html or an .ecproj file"));
         }
+        let absolute = fs::canonicalize(&path).map_err(|e| io_error(&path, &e))?;
+        let dir = absolute.parent().unwrap_or(Path::new("/")).to_path_buf();
         let text = read_text(&path)?;
         load_project_fonts(&path);
         let source = if ext == "ecproj" {
-            Source::Ecproj(Box::new(Project::load_ecproj_str(&text).map_err(|e| HfError::new("invalid-ecproj", e))?))
+            let project = Project::load_ecproj_str_with_base_for_comp(&text, Some(&dir), comp)
+                .map_err(|e| HfError::new("invalid-ecproj", e))?;
+            Source::Ecproj(Box::new(project))
         } else {
             Source::Html(text)
         };
-        let absolute = fs::canonicalize(&path).map_err(|e| io_error(&path, &e))?;
-        let dir = absolute.parent().unwrap_or(Path::new("/")).to_path_buf();
         Ok(Self { path, dir, source })
     }
 
@@ -124,7 +130,10 @@ pub fn render(a: &RenderArgs) -> CmdResult {
 
     let started = Instant::now();
     let input_path = resolve_render_input(&a.path, a.composition.as_deref());
-    let input = Input::open(&input_path)?;
+    if is_frame_stream(&input_path) {
+        return render_frame_stream_cmd(&input_path, a, format, output, &req, started);
+    }
+    let input = Input::open_with_comp(&input_path, a.comp.as_deref())?;
     if a.strict
         && let Source::Html(html) = &input.source
     {
@@ -189,7 +198,10 @@ pub fn snapshot(a: &SnapshotArgs) -> CmdResult {
     {
         return Err(usage_error(format!("The contact sheet is a PNG file, not {}", sheet.display())));
     }
-    let input = Input::open(&a.path)?;
+    if is_frame_stream(&a.path) {
+        return snapshot_frame_stream_cmd(&a.path, a, &options);
+    }
+    let input = Input::open_with_comp(&a.path, a.comp.as_deref())?;
     let project = input.project()?;
     let comp = project.active_comp().ok_or_else(no_comp)?;
     let mut times = if a.at.is_empty() { spread_times(a.count.map_or(DEFAULT_SNAPSHOT_COUNT, |n| n as usize), comp.duration) } else { a.at.clone() };
@@ -483,4 +495,216 @@ fn no_comp() -> HfError {
 
 fn size_text(bytes: usize) -> String {
     if bytes < 1 << 20 { format!("{:.1} KiB", bytes as f64 / 1024.0) } else { format!("{:.1} MiB", bytes as f64 / f64::from(1 << 20)) }
+}
+
+fn is_frame_stream(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_ascii_lowercase().ends_with(".hf-frames.json"))
+}
+
+fn load_frame_stream(path: &Path) -> Result<hyperframes_bridge::frame_stream::FrameStreamSpec, HfError> {
+    let text = read_text(path)?;
+    serde_json::from_str(&text)
+        .map_err(|e| HfError::new("invalid-frame-stream", format!("Cannot parse {}: {e}", path.display())))
+}
+
+fn render_frame_stream_cmd(
+    input_path: &Path,
+    a: &RenderArgs,
+    format: ExportFormat,
+    output: Option<PathBuf>,
+    req: &RenderRequest,
+    started: Instant,
+) -> CmdResult {
+    use hyperframes_bridge::frame_stream::{render_frame_stream_frame, render_frame_stream_mp4};
+
+    let mut spec = load_frame_stream(input_path)?;
+    if let Some(fps) = a.fps {
+        spec.fps = fps;
+    }
+    if let Some((rw, rh)) = req.resolution {
+        spec.width = rw;
+        spec.height = rh;
+    }
+    let parent = input_path.parent();
+    let stem = input_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".hf-frames.json"))
+        .unwrap_or("render");
+    let out_path = output.unwrap_or_else(|| {
+        parent.unwrap_or(Path::new(".")).join(format!("{stem}.{}", extension(format)))
+    });
+    check_replaceable(&out_path)?;
+
+    if matches!(format, ExportFormat::Png | ExportFormat::Jpeg) {
+        let t = a.time.unwrap_or(0.0).max(0.0);
+        let idx = (t * spec.fps.max(1.0)).round() as usize;
+        let img = render_frame_stream_frame(&spec, idx, parent, &req.options).map_err(HfError::from)?;
+        let bytes = if format == ExportFormat::Png {
+            encode_png(&img).map_err(encode_error)?
+        } else {
+            rattlefx_engine::export::encode_jpeg(&img, 92).map_err(encode_error)?
+        };
+        write_file(&out_path, &bytes)?;
+        let total_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let summary = format!(
+            "Rendered {} (frame {idx}, {}x{}, {}, {:.1} ms)",
+            out_path.display(),
+            img.width,
+            img.height,
+            size_text(bytes.len()),
+            total_ms
+        );
+        return Ok(Report::new(
+            json!({
+                "output": out_path.display().to_string(),
+                "format": format_name(format),
+                "width": img.width,
+                "height": img.height,
+                "frame": idx,
+                "bytes": bytes.len(),
+                "totalMs": total_ms,
+            }),
+            summary,
+        ));
+    }
+
+    let (bytes, rep) = render_frame_stream_mp4(&spec, parent, &req.options, &req.encode, a.start, a.end)
+        .map_err(HfError::from)?;
+    write_file(&out_path, &bytes)?;
+    let summary = format!(
+        "Rendered {}\n  {}x{}, {} frames at {} fps, {}\n  cache {:.1} ms ({}v/{}i), audio {:.1} ms, render+h264 {:.1} ms, mux {:.1} ms, total {:.1} ms ({:.1} fps)",
+        out_path.display(),
+        rep.width,
+        rep.height,
+        rep.frames,
+        rep.fps,
+        size_text(bytes.len()),
+        rep.precache_ms,
+        rep.cached_videos,
+        rep.cached_images,
+        rep.audio_ms,
+        rep.render_ms,
+        rep.encode_ms,
+        rep.total_ms,
+        rep.fps_achieved
+    );
+    Ok(Report::new(
+        json!({
+            "output": out_path.display().to_string(),
+            "format": format_name(format),
+            "width": rep.width,
+            "height": rep.height,
+            "frames": rep.frames,
+            "fps": rep.fps,
+            "bytes": bytes.len(),
+            "timings": rep,
+        }),
+        summary,
+    ))
+}
+
+fn snapshot_frame_stream_cmd(
+    input_path: &Path,
+    a: &SnapshotArgs,
+    options: &rattlefx_engine::compositor::RenderOptions,
+) -> CmdResult {
+    use hyperframes_bridge::frame_stream::render_frame_stream_frame;
+
+    let spec = load_frame_stream(input_path)?;
+    let parent = input_path.parent();
+    let fps = if spec.fps.is_finite() && spec.fps > 0.0 { spec.fps } else { 24.0 };
+    let dur = (spec.frames.len() as f64 / fps).max(1.0 / fps);
+    let mut times = if a.at.is_empty() {
+        spread_times(a.count.map_or(DEFAULT_SNAPSHOT_COUNT, |n| n as usize), dur)
+    } else {
+        a.at.clone()
+    };
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+
+    if times.len() == 1
+        && let Some(out_file) = a.out_dir.as_ref().filter(|p| ext_of(p) == "png")
+    {
+        check_replaceable(out_file)?;
+        let started = Instant::now();
+        let t = times[0].max(0.0);
+        let idx = (t * fps).round() as usize;
+        let img = render_frame_stream_frame(&spec, idx, parent, options).map_err(HfError::from)?;
+        let png = encode_png(&img).map_err(encode_error)?;
+        write_file(out_file, &png)?;
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        let summary = format!(
+            "Wrote {} (frame {idx} @ {t:.3}s, {}x{}, {:.1} ms)",
+            out_file.display(),
+            img.width,
+            img.height,
+            ms
+        );
+        return Ok(Report::new(
+            json!({
+                "path": out_file.display().to_string(),
+                "time": t,
+                "frame": idx,
+                "width": img.width,
+                "height": img.height,
+                "renderMs": ms,
+            }),
+            summary,
+        ));
+    }
+
+    let out_dir = a
+        .out_dir
+        .clone()
+        .unwrap_or_else(|| parent.unwrap_or(Path::new(".")).join("snapshots"));
+    let sheet_path = a.contact_sheet.clone().unwrap_or_else(|| out_dir.join("contact-sheet.png"));
+    let digits = times.len().to_string().len().max(3);
+    let paths: Vec<PathBuf> = times
+        .iter()
+        .enumerate()
+        .map(|(i, t)| out_dir.join(format!("frame-{i:0digits$}-{t:.3}s.png")))
+        .collect();
+    for path in paths.iter().chain([&sheet_path]) {
+        check_replaceable(path)?;
+    }
+
+    let started = Instant::now();
+    let mut images = Vec::with_capacity(times.len());
+    for &t in &times {
+        let idx = (t.max(0.0) * fps).round() as usize;
+        images.push(render_frame_stream_frame(&spec, idx, parent, options).map_err(HfError::from)?);
+    }
+    let render_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let skip_sheet = a.no_end && a.contact_sheet.is_none() && times.len() == 1;
+    let (sheet_w, sheet_h) = if skip_sheet {
+        (0, 0)
+    } else {
+        let (sheet, sw, sh) = contact_sheet(&images, &times, CONTACT_SHEET_MAX_SIDE)?;
+        write_file(&sheet_path, &sheet)?;
+        (sw, sh)
+    };
+    let mut frames = Vec::with_capacity(images.len());
+    for ((path, image), time) in paths.iter().zip(&images).zip(&times) {
+        let png = encode_png(image).map_err(encode_error)?;
+        write_file(path, &png)?;
+        frames.push(json!({ "time": time, "path": path.display().to_string(), "width": image.width, "height": image.height }));
+    }
+    let summary = format!(
+        "Wrote {} frames to {}\n  contact sheet {} ({sheet_w}x{sheet_h})\n  render {render_ms:.1} ms",
+        frames.len(),
+        out_dir.display(),
+        sheet_path.display()
+    );
+    Ok(Report::new(
+        json!({
+            "outDir": out_dir.display().to_string(),
+            "frames": frames,
+            "contactSheet": { "path": sheet_path.display().to_string(), "width": sheet_w, "height": sheet_h },
+            "renderMs": render_ms,
+        }),
+        summary,
+    ))
 }

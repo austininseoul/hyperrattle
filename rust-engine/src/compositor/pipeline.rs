@@ -27,11 +27,14 @@ use crate::render3d::{
     build_layer_world_matrix, collect_scene_lights, eval_layer_local_matrix, load_obj_file,
     load_stl_file, render_3d_scene, resolve_material,
 };
-use crate::text::render_text_layer_auto_scaled;
+use crate::text::{render_text_layer, render_text_layer_auto_scaled};
 
 use super::blend38::{blend_pixel_f32, composite_image_blend};
-use super::masks::{apply_masks_to_image_scaled, apply_track_matte, crop_image_with_mask_roi, try_single_add_mask_roi};
-use super::shapes::{Mat2D, render_shape_layer_scaled, render_shape_layer_tight};
+use super::masks::{
+    apply_masks_to_image_scaled, apply_masks_to_image_scaled_offset, apply_track_matte,
+    crop_image_with_mask_roi, try_single_add_mask_roi, try_single_add_mask_roi_offset,
+};
+use super::shapes::{Mat2D, render_shape_layer_scaled, render_shape_layer_tight, render_shape_layer_tight_padded};
 use super::styles::{apply_layer_styles_scaled, max_style_pad};
 
 /// Options controlling composition frame rendering.
@@ -560,6 +563,8 @@ fn is_effect_time_invariant(effect_id: &str) -> bool {
                 | "ec.stylize.bevelalpha"
                 | "ec.stylize.beveledges"
                 | "ec.generate.ramp"
+                | "ec.generate.gradientramp"
+                | "ec.transition.linearwipe"
                 | "ec.generate.4colorgradient"
                 | "ec.generate.fill"
                 | "ec.generate.grid"
@@ -952,8 +957,9 @@ fn is_comp_fully_static(project: &Project, comp_id: u64, min_t: f64, max_t: f64,
     true
 }
 
+
 fn is_layer_source_static(project: &Project, layer: &Layer, min_t: f64, max_t: f64, depth: u32) -> bool {
-    if !layer.enabled {
+    if !layer.enabled || layer.adjustment_layer || layer.kind == LayerKind::Adjustment {
         return false;
     }
     if layer.puppet.as_ref().is_some_and(|p| p.enabled && !p.pins.is_empty()) {
@@ -1162,7 +1168,7 @@ pub fn build_batch_render_plan(
                 &empty_aux,
                 None,
             );
-            let (img, org) = if matches!(layer.kind, LayerKind::Precomp | LayerKind::Shape) {
+            let (img, org) = if matches!(layer.kind, LayerKind::Precomp | LayerKind::Shape | LayerKind::Text) {
                 tight_crop_image(img, org)
             } else {
                 (img, org)
@@ -2692,8 +2698,17 @@ fn render_layer_local_source(
             };
             let origin = [w as f32 * 0.5, h as f32 * 0.5];
             let has_effects = layer.effects_active && layer.effects.iter().any(|e| e.enabled);
-            if layer.masks.is_empty() && !has_active_puppet && !has_effects {
-                render_shape_layer_tight(&layer.shapes, w, h, time, origin, eval_scale)
+            if !has_active_puppet && (!has_effects || shape_effects_support_tight_crop(&layer.effects)) {
+                let extra_pad = if has_effects {
+                    estimate_shape_effects_padding(&layer.effects, time, eval_scale)
+                } else {
+                    0.0
+                };
+                if extra_pad > 0.0 {
+                    render_shape_layer_tight_padded(&layer.shapes, w, h, time, origin, eval_scale, extra_pad)
+                } else {
+                    render_shape_layer_tight(&layer.shapes, w, h, time, origin, eval_scale)
+                }
             } else {
                 let rendered = render_shape_layer_scaled(&layer.shapes, w, h, time, origin, eval_scale);
                 (rendered, origin)
@@ -2701,7 +2716,59 @@ fn render_layer_local_source(
         }
         LayerKind::Text => {
             if let Some(ref doc) = layer.text {
-                render_text_layer_auto_scaled(doc, time, eval_scale)
+                let evaluated_doc;
+                let active_doc = if opts.eval_expressions
+                    && doc.source_text.expression_enabled
+                    && doc.source_text.expression.is_some()
+                    && let Some(eval_fn) = expr_eval
+                    && let Some(val) = eval_fn(project, comp, layer, &doc.source_text, time)
+                {
+                    let mut d = doc.clone();
+                    let s = match val {
+                        PropValue::Text(t) => t,
+                        PropValue::Scalar(n) => format!("{n}"),
+                        other => other.as_str().unwrap_or("").to_string(),
+                    };
+                    d.text = s.clone();
+                    d.source_text.value = PropValue::Text(s);
+                    d.source_text.keyframes.clear();
+                    evaluated_doc = d;
+                    &evaluated_doc
+                } else {
+                    doc
+                };
+                let has_effects = layer.effects_active && layer.effects.iter().any(|e| e.enabled);
+                if has_effects || !layer.masks.is_empty() {
+                    let w = if is_scaled {
+                        ((comp.width as f32) * eval_scale).round().max(1.0) as u32
+                    } else {
+                        comp.width.max(1)
+                    };
+                    let h = if is_scaled {
+                        ((comp.height as f32) * eval_scale).round().max(1.0) as u32
+                    } else {
+                        comp.height.max(1)
+                    };
+                    let origin = [w as f32 * 0.5, h as f32 * 0.5];
+                    if !is_scaled {
+                        (render_text_layer(active_doc, w, h, time, origin), origin)
+                    } else {
+                        let mut scaled_doc = active_doc.clone();
+                        let sf = eval_scale as f64;
+                        scaled_doc.font_size = (scaled_doc.font_size * sf).max(1.0);
+                        scaled_doc.stroke_width *= sf;
+                        scaled_doc.baseline_shift *= sf;
+                        if let Some(l) = scaled_doc.leading {
+                            scaled_doc.leading = Some((l * sf).max(1.0));
+                        }
+                        if let Some([bw, bh]) = scaled_doc.box_size {
+                            scaled_doc.box_size = Some([(bw * sf).max(1.0), (bh * sf).max(1.0)]);
+                        }
+                        (render_text_layer(&scaled_doc, w, h, time, origin), origin)
+                    }
+                } else {
+                    render_text_layer_auto_scaled(active_doc, time, eval_scale)
+                }
             } else {
                 (ImageF32::new(1, 1), [0.0, 0.0])
             }
@@ -2760,19 +2827,20 @@ fn render_layer_local_source(
     // Masks in layer-local space (scaled when evaluating at reduced preview resolution).
     let mut origin = origin;
     if !layer.masks.is_empty() {
+        let mask_origin = if matches!(layer.kind, LayerKind::Shape | LayerKind::Text) { origin } else { [0.0, 0.0] };
         let has_effects = layer.effects_active && layer.effects.iter().any(|e| e.enabled);
         if !has_effects {
             if let Some((rx0, ry0, rw, rh, cov, op)) = plan.and_then(|p| p.masks.get(&(comp.id, layer.uid))) {
                 (img, origin) = crop_image_with_mask_roi(&img, origin, *rx0, *ry0, *rw, *rh, cov, *op);
             } else if let Some((rx0, ry0, rw, rh, cov, op)) =
-                try_single_add_mask_roi(&layer.masks, img.width, img.height, time, eval_scale)
+                try_single_add_mask_roi_offset(&layer.masks, img.width, img.height, time, eval_scale, mask_origin)
             {
                 (img, origin) = crop_image_with_mask_roi(&img, origin, rx0, ry0, rw, rh, &cov, op);
             } else {
-                apply_masks_to_image_scaled(&mut img, &layer.masks, time, eval_scale);
+                apply_masks_to_image_scaled_offset(&mut img, &layer.masks, time, eval_scale, mask_origin);
             }
         } else {
-            apply_masks_to_image_scaled(&mut img, &layer.masks, time, eval_scale);
+            apply_masks_to_image_scaled_offset(&mut img, &layer.masks, time, eval_scale, mask_origin);
         }
     }
 
@@ -2896,6 +2964,64 @@ fn render_layer_local_source(
     (img, origin, eval_scale)
 }
 
+fn shape_effects_support_tight_crop(effects: &[crate::model::EffectInstance]) -> bool {
+    effects.iter().all(|e| {
+        !e.enabled
+            || matches!(
+                e.effect_id.as_str(),
+                "ec.blur.gaussian"
+                    | "ec.blur.fastbox"
+                    | "ec.blur.channel"
+                    | "ec.blur.directional"
+                    | "ec.color.tint"
+                    | "ec.generate.fill"
+                    | "ec.matte.mattechoker"
+            )
+    })
+}
+
+fn estimate_shape_effects_padding(
+    effects: &[crate::model::EffectInstance],
+    time: f64,
+    eval_scale: f32,
+) -> f32 {
+    let mut pad = 0.0_f32;
+    for e in effects {
+        if !e.enabled {
+            continue;
+        }
+        match e.effect_id.as_str() {
+            "ec.blur.gaussian" | "ec.blur.fastbox" => {
+                let blur = e
+                    .params
+                    .iter()
+                    .find(|p| p.match_name == "blurriness" || p.match_name == "blur_radius")
+                    .and_then(|p| p.eval_at(time).as_f64())
+                    .unwrap_or(10.0)
+                    .max(0.0) as f32;
+                pad += (blur * 1.5 * eval_scale).ceil().min(300.0) + 12.0;
+            }
+            "ec.matte.mattechoker" => {
+                let g1 = e
+                    .params
+                    .iter()
+                    .find(|p| p.match_name == "geometric_softness_1")
+                    .and_then(|p| p.eval_at(time).as_f64())
+                    .unwrap_or(0.0) as f32;
+                let g2 = e
+                    .params
+                    .iter()
+                    .find(|p| p.match_name == "geometric_softness_2")
+                    .and_then(|p| p.eval_at(time).as_f64())
+                    .unwrap_or(0.0) as f32;
+                pad += ((g1.abs() + g2.abs()) * 2.0 * eval_scale).ceil().min(160.0) + 8.0;
+            }
+            _ => {}
+        }
+    }
+    pad
+}
+
 fn resolve_solid_source(project: &Project, comp: &Comp, layer: &Layer) -> (u32, u32, [f32; 4]) {
     if let Some(sid) = layer.source_id
         && let Some(ProjectItem::Solid(s)) = project.item_by_id(sid)
@@ -3002,7 +3128,7 @@ fn composite_yuv420_warped_direct(
     opacity: f32,
     allow_inner_par: bool,
 ) -> bool {
-    if forward.b.abs() >= 1e-5 || forward.c.abs() >= 1e-5 || forward.a <= 0.0 || forward.d <= 0.0 {
+    if yuv.a.is_some() || forward.b.abs() >= 1e-5 || forward.c.abs() >= 1e-5 || forward.a <= 0.0 || forward.d <= 0.0 {
         return false;
     }
     let sw_u = yuv.width as usize;

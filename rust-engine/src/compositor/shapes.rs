@@ -184,6 +184,20 @@ pub fn render_shape_layer_tight(
     origin_offset: [f32; 2],
     scale: f32,
 ) -> (ImageF32, [f32; 2]) {
+    render_shape_layer_tight_padded(items, max_width, max_height, time, origin_offset, scale, 0.0)
+}
+
+/// Like [`render_shape_layer_tight`] with `extra_pad` transparent pixels around the shape bounds
+/// so subsequent spatial effects (such as Gaussian blur) expand without clipping.
+pub fn render_shape_layer_tight_padded(
+    items: &[ShapeItem],
+    max_width: u32,
+    max_height: u32,
+    time: f64,
+    origin_offset: [f32; 2],
+    scale: f32,
+    extra_pad: f32,
+) -> (ImageF32, [f32; 2]) {
     if max_width == 0 || max_height == 0 || items.is_empty() {
         return (ImageF32::new(0, 0), origin_offset);
     }
@@ -197,22 +211,69 @@ pub fn render_shape_layer_tight(
     if !estimate_shape_list_bounds(items, root_xf, time, &mut bounds, &mut max_pad) {
         return (render_shape_layer_scaled(items, max_width, max_height, time, origin_offset, scale), origin_offset);
     }
-    if !bounds[0].is_finite() || !bounds[1].is_finite() {
+    let extra = if extra_pad.is_finite() { extra_pad.max(0.0) } else { 0.0 };
+    let pad = max_pad + extra + 2.0;
+    let Some((bx0, by0, bw, bh)) = compute_tight_shape_box(bounds, pad, max_width, max_height) else {
         return (ImageF32::new(0, 0), origin_offset);
-    }
-    let pad = max_pad + 2.0;
-    let bx0 = ((bounds[0] - pad).floor() as i32).clamp(0, max_width as i32) as u32;
-    let by0 = ((bounds[1] - pad).floor() as i32).clamp(0, max_height as i32) as u32;
-    let bx1 = ((bounds[2] + pad).ceil() as i32).clamp(0, max_width as i32) as u32;
-    let by1 = ((bounds[3] + pad).ceil() as i32).clamp(0, max_height as i32) as u32;
-    if bx0 >= bx1 || by0 >= by1 {
-        return (ImageF32::new(0, 0), origin_offset);
-    }
-    let bw = bx1 - bx0;
-    let bh = by1 - by0;
+    };
     let shifted_origin = [origin_offset[0] - bx0 as f32, origin_offset[1] - by0 as f32];
+    if !shifted_origin[0].is_finite() || !shifted_origin[1].is_finite() {
+        return (ImageF32::new(0, 0), origin_offset);
+    }
     let out = render_shape_layer_scaled(items, bw, bh, time, shifted_origin, scale);
     (out, shifted_origin)
+}
+
+const MAX_TIGHT_SHAPE_PIXELS: u64 = 64_000_000;
+
+fn compute_tight_shape_box(
+    bounds: [f32; 4],
+    pad: f32,
+    max_width: u32,
+    max_height: u32,
+) -> Option<(i64, i64, u32, u32)> {
+    if !bounds.iter().all(|v| v.is_finite()) || !pad.is_finite() {
+        return None;
+    }
+    let pad = f64::from(pad.max(0.0));
+    let f_bx0 = (f64::from(bounds[0]) - pad).floor();
+    let f_by0 = (f64::from(bounds[1]) - pad).floor();
+    let f_bx1 = (f64::from(bounds[2]) + pad).ceil();
+    let f_by1 = (f64::from(bounds[3]) + pad).ceil();
+    if !f_bx0.is_finite() || !f_by0.is_finite() || !f_bx1.is_finite() || !f_by1.is_finite() {
+        return None;
+    }
+    let bx0 = f_bx0 as i64;
+    let by0 = f_by0 as i64;
+    let bx1 = f_bx1 as i64;
+    let by1 = f_by1 as i64;
+    let raw_w = bx1.saturating_sub(bx0);
+    let raw_h = by1.saturating_sub(by0);
+    if raw_w <= 0 || raw_h <= 0 {
+        return None;
+    }
+    let max_dim = i64::from(max_width.max(max_height).saturating_mul(4).clamp(4096, 16384));
+    let mut bw = raw_w.clamp(0, max_dim) as u32;
+    let mut bh = raw_h.clamp(0, max_dim) as u32;
+    if bw == 0 || bh == 0 {
+        return None;
+    }
+    let area = u64::from(bw).saturating_mul(u64::from(bh));
+    if area > MAX_TIGHT_SHAPE_PIXELS {
+        let ratio = (MAX_TIGHT_SHAPE_PIXELS as f64 / area as f64).sqrt();
+        bw = ((f64::from(bw) * ratio).floor() as u32).max(1);
+        bh = ((f64::from(bh) * ratio).floor() as u32).max(1);
+        while u64::from(bw).saturating_mul(u64::from(bh)) > MAX_TIGHT_SHAPE_PIXELS {
+            if bw >= bh && bw > 1 {
+                bw -= 1;
+            } else if bh > 1 {
+                bh -= 1;
+            } else {
+                break;
+            }
+        }
+    }
+    Some((bx0, by0, bw, bh))
 }
 
 fn include_pt(bounds: &mut [f32; 4], p: [f32; 2]) {
@@ -1810,5 +1871,48 @@ mod tests {
         let img = render_shape_layer(&items, 100, 100, 0.0, [50.0, 50.0]);
         let non_empty = img.data.chunks_exact(4).filter(|p| p[3] > 0.1).count();
         assert!(non_empty > 50, "Expected visible trimmed stroked star, got {non_empty} pixels");
+    }
+
+    #[test]
+    fn tight_shape_bounds_saturate_and_cap_huge_and_negative_extents() {
+        let (_, _, bw, bh) = compute_tight_shape_box(
+            [-1.0e20, -1.0e20, 1.0e20, 1.0e20],
+            10.0,
+            4096,
+            4096,
+        )
+        .expect("huge opposing bounds should clamp cleanly");
+        assert!(bw <= 16384 && bh <= 16384);
+        assert!(u64::from(bw) * u64::from(bh) <= MAX_TIGHT_SHAPE_PIXELS);
+
+        assert!(compute_tight_shape_box([100.0, 100.0, -50.0, -50.0], 0.0, 1920, 1080).is_none());
+        assert!(compute_tight_shape_box([f32::NAN, 0.0, 10.0, 10.0], 2.0, 1920, 1080).is_none());
+        assert!(compute_tight_shape_box([0.0, 0.0, f32::INFINITY, 10.0], 2.0, 1920, 1080).is_none());
+
+        let items = vec![
+            ShapeItem::Rect {
+                uid: 1,
+                name: "Wide".to_string(),
+                enabled: true,
+                size: Property::new(2, "Size", "", PropValue::Vec2([1.0e12, 12.0])),
+                position: Property::new(3, "Pos", "", PropValue::Vec2([-5.0e11, -200.0])),
+                roundness: Property::new(4, "Rnd", "", PropValue::Scalar(0.0)),
+                reversed: false,
+            },
+            ShapeItem::Fill {
+                uid: 5,
+                name: "Fill".to_string(),
+                enabled: true,
+                blend_mode: BlendMode::Normal,
+                color: Property::new(6, "Color", "", PropValue::Color([1.0, 0.2, 0.2, 1.0])),
+                opacity: Property::new(7, "Op", "", PropValue::Scalar(100.0)),
+                fill_rule: FillRule::NonZero,
+            },
+        ];
+        let (img, origin) = render_shape_layer_tight_padded(&items, 128, 128, 0.0, [64.0, 64.0], 1.0, 4.0);
+        assert!(img.width > 0 && img.width <= 4096);
+        assert!(img.height > 0 && img.height <= 4096);
+        assert!(u64::from(img.width) * u64::from(img.height) <= MAX_TIGHT_SHAPE_PIXELS);
+        assert!(origin[0].is_finite() && origin[1].is_finite());
     }
 }
