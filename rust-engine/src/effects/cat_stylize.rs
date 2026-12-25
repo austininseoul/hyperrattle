@@ -614,7 +614,8 @@ pub fn apply(
 
             // Fused 6-dispatch GPU Glow (1 upload + 1 readback) only when a GPU adapter is active.
             if crate::model::kernels::active_quality() == crate::model::kernels::RenderQuality::Full
-                && crate::gpu::should_dispatch_gpu(iw * ih)
+                && (crate::gpu::should_dispatch_gpu(iw * ih)
+                    || crate::gpu::active_backend() == crate::gpu::RenderBackend::Gpu)
             {
                 let r1 = (sigma1 * 2.6).ceil().clamp(1.0, 48.0) as i32;
                 let r2 = (sigma2 * 2.6).ceil().clamp(1.0, 48.0) as i32;

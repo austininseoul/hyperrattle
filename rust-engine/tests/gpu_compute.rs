@@ -372,6 +372,13 @@ fn gpu_accelerated_catalog_flags_match_live_gpu_dispatches_for_all_308_effects()
             "ec.blur.channel" => {
                 params.insert("red_blurriness".into(), PropValue::Scalar(4.0));
             }
+            "ec.blur.gaussian" => {
+                params.insert("blurriness".into(), PropValue::Scalar(4.0));
+            }
+            "ec.blur.cccross" => {
+                params.insert("radius_x".into(), PropValue::Scalar(4.0));
+                params.insert("radius_y".into(), PropValue::Scalar(4.0));
+            }
             "ec.3d.cryptomatte" | "ec.3d.idmatte" => {
                 params.insert("feather".into(), PropValue::Scalar(2.0));
             }
