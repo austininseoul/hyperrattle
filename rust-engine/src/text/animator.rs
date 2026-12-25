@@ -186,8 +186,17 @@ pub fn render_text_layer_auto(doc: &TextDocument, time: f64) -> (ImageF32, [f32;
     let pad = 4.0_f64;
     let origin_x = (-rect.left + pad).floor();
     let origin_y = (-rect.top + pad).floor();
-    let width = (rect.width + pad * 2.0 + 2.0).ceil().clamp(1.0, 16384.0) as u32;
-    let height = (rect.height + pad * 2.0 + 2.0).ceil().clamp(1.0, 16384.0) as u32;
+    const MAX_TEXT_SURFACE_PIXELS: u64 = 16_777_216;
+    let mut width = (rect.width + pad * 2.0 + 2.0).ceil().clamp(1.0, 8192.0) as u32;
+    let mut height = (rect.height + pad * 2.0 + 2.0).ceil().clamp(1.0, 8192.0) as u32;
+    let pixels = (width as u64) * (height as u64);
+    if pixels > MAX_TEXT_SURFACE_PIXELS {
+        if width >= height {
+            width = (MAX_TEXT_SURFACE_PIXELS / (height as u64).max(1)).max(1) as u32;
+        } else {
+            height = (MAX_TEXT_SURFACE_PIXELS / (width as u64).max(1)).max(1) as u32;
+        }
+    }
     let anchor = [origin_x as f32, origin_y as f32];
     let image = render_text_layer(doc, width, height, time, anchor);
     (image, anchor)
@@ -1211,13 +1220,13 @@ fn prepare_glyph(
     } else {
         0.0
     };
-    let stroke_r = if doc.apply_stroke && g.stroke_width > 0.0 {
-        ((g.stroke_width * 0.5) * ss).max(0.5) as f32
+    let stroke_r = if doc.apply_stroke && g.stroke_width.is_finite() && g.stroke_width > 0.0 {
+        ((g.stroke_width * 0.5) * ss).clamp(0.5, 256.0) as f32
     } else {
         0.0
     };
-    let blur_sx = (g.blur[0] * ss).max(0.0) as f32;
-    let blur_sy = (g.blur[1] * ss).max(0.0) as f32;
+    let blur_sx = if g.blur[0].is_finite() { (g.blur[0] * ss).clamp(0.0, 256.0) as f32 } else { 0.0 };
+    let blur_sy = if g.blur[1].is_finite() { (g.blur[1] * ss).clamp(0.0, 256.0) as f32 } else { 0.0 };
 
     let pad_x = (bold_r.ceil() as usize)
         + (stroke_r.ceil() as usize)

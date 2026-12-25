@@ -232,10 +232,16 @@ pub(crate) fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, S
         bytes[eocd_pos + 19],
     ]) as usize;
 
-    let mut out = Vec::with_capacity(entries_count);
+    const MAX_ZIP_ENTRY_BYTES: usize = 32 * 1024 * 1024;
+    const MAX_ZIP_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+    let mut out = Vec::with_capacity(entries_count.min(1024));
+    let mut total_uncompressed: usize = 0;
     let mut pos = cd_offset;
     for _ in 0..entries_count {
-        if pos + 46 > bytes.len() || &bytes[pos..pos + 4] != b"PK\x01\x02" {
+        let Some(hdr_end) = pos.checked_add(46) else {
+            return Err("Corrupt dotLottie ZIP central directory offset".to_string());
+        };
+        if hdr_end > bytes.len() || &bytes[pos..pos + 4] != b"PK\x01\x02" {
             return Err("Corrupt dotLottie ZIP central directory entry".to_string());
         }
         let method = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]);
@@ -244,29 +250,58 @@ pub(crate) fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, S
         let extra_len = u16::from_le_bytes([bytes[pos + 30], bytes[pos + 31]]) as usize;
         let comment_len = u16::from_le_bytes([bytes[pos + 32], bytes[pos + 33]]) as usize;
         let local_off = u32::from_le_bytes([bytes[pos + 42], bytes[pos + 43], bytes[pos + 44], bytes[pos + 45]]) as usize;
-        let name = String::from_utf8_lossy(&bytes[pos + 46..pos + 46 + name_len]).into_owned();
-        pos += 46 + name_len + extra_len + comment_len;
+        let Some(name_end) = hdr_end.checked_add(name_len) else {
+            return Err("Corrupt dotLottie ZIP entry name length".to_string());
+        };
+        if name_end > bytes.len() {
+            return Err("Truncated dotLottie ZIP entry name".to_string());
+        }
+        let name = String::from_utf8_lossy(&bytes[hdr_end..name_end]).into_owned();
+        let Some(next_pos) = name_end.checked_add(extra_len).and_then(|v| v.checked_add(comment_len)) else {
+            return Err("Corrupt dotLottie ZIP central directory stride".to_string());
+        };
+        pos = next_pos;
 
-        if local_off + 30 > bytes.len() || &bytes[local_off..local_off + 4] != b"PK\x03\x04" {
+        let Some(lh_end) = local_off.checked_add(30) else {
+            return Err(format!("Corrupt ZIP local header offset for '{name}'"));
+        };
+        if lh_end > bytes.len() || &bytes[local_off..local_off + 4] != b"PK\x03\x04" {
             return Err(format!("Corrupt ZIP local header for '{name}'"));
         }
         let l_name_len = u16::from_le_bytes([bytes[local_off + 26], bytes[local_off + 27]]) as usize;
         let l_extra_len = u16::from_le_bytes([bytes[local_off + 28], bytes[local_off + 29]]) as usize;
-        let data_start = local_off + 30 + l_name_len + l_extra_len;
-        if data_start + comp_size > bytes.len() {
+        let Some(data_start) = lh_end.checked_add(l_name_len).and_then(|v| v.checked_add(l_extra_len)) else {
+            return Err(format!("Corrupt ZIP payload offset for '{name}'"));
+        };
+        let Some(data_end) = data_start.checked_add(comp_size) else {
+            return Err(format!("Corrupt ZIP payload size for '{name}'"));
+        };
+        if data_end > bytes.len() {
             return Err(format!("Truncated ZIP payload for '{name}'"));
         }
-        let comp = &bytes[data_start..data_start + comp_size];
+        let comp = &bytes[data_start..data_end];
         let data = match method {
-            0 => comp.to_vec(),
+            0 => {
+                if comp.len() > MAX_ZIP_ENTRY_BYTES {
+                    return Err(format!("dotLottie ZIP entry '{name}' exceeds 32 MiB limit"));
+                }
+                comp.to_vec()
+            }
             8 => {
-                let mut dec = DeflateDecoder::new(comp);
+                let mut dec = DeflateDecoder::new(comp).take((MAX_ZIP_ENTRY_BYTES + 1) as u64);
                 let mut buf = Vec::new();
                 dec.read_to_end(&mut buf).map_err(|e| format!("ZIP inflate error for '{name}': {e}"))?;
+                if buf.len() > MAX_ZIP_ENTRY_BYTES {
+                    return Err(format!("dotLottie ZIP entry '{name}' exceeds 32 MiB inflate limit"));
+                }
                 buf
             }
             other => return Err(format!("Unsupported ZIP compression method {other} for '{name}'")),
         };
+        total_uncompressed = total_uncompressed.saturating_add(data.len());
+        if total_uncompressed > MAX_ZIP_TOTAL_BYTES {
+            return Err("dotLottie ZIP total uncompressed payload exceeds 64 MiB limit".to_string());
+        }
         out.push((name, data));
     }
     Ok(out)

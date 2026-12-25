@@ -378,13 +378,14 @@ fn apply_advanced_spill(params: &HashMap<String, PropValue>, input: &ImageF32) -
 fn apply_color_difference(params: &HashMap<String, PropValue>, input: &ImageF32) -> ImageF32 {
     let key = param_color(params, "key_color", [0.0, 0.7, 0.2, 1.0]);
     let view = param_i32(params, "view", 0);
-    let m_blk = (param_f32(params, "matte_in_black", 0.0) / 100.0).clamp(0.0, 0.99);
-    let m_wht = (param_f32(params, "matte_in_white", 100.0) / 100.0).clamp(m_blk + 0.01, 1.0);
-    let m_gam = param_f32(params, "matte_gamma", 1.0).clamp(0.1, 5.0);
-    let pa_blk = (param_f32(params, "partial_a_black", 0.0) / 100.0).clamp(0.0, 0.99);
-    let pa_wht = (param_f32(params, "partial_a_white", 100.0) / 100.0).clamp(pa_blk + 0.01, 1.0);
-    let pb_blk = (param_f32(params, "partial_b_black", 0.0) / 100.0).clamp(0.0, 0.99);
-    let pb_wht = (param_f32(params, "partial_b_white", 100.0) / 100.0).clamp(pb_blk + 0.01, 1.0);
+    let clamp_fin = |v: f32, lo: f32, hi: f32, def: f32| if v.is_finite() { v.clamp(lo, hi) } else { def };
+    let m_blk = clamp_fin(param_f32(params, "matte_in_black", 0.0) / 100.0, 0.0, 0.99, 0.0);
+    let m_wht = clamp_fin(param_f32(params, "matte_in_white", 100.0) / 100.0, m_blk + 0.01, 1.0, 1.0);
+    let m_gam = clamp_fin(param_f32(params, "matte_gamma", 1.0), 0.1, 5.0, 1.0);
+    let pa_blk = clamp_fin(param_f32(params, "partial_a_black", 0.0) / 100.0, 0.0, 0.99, 0.0);
+    let pa_wht = clamp_fin(param_f32(params, "partial_a_white", 100.0) / 100.0, pa_blk + 0.01, 1.0, 1.0);
+    let pb_blk = clamp_fin(param_f32(params, "partial_b_black", 0.0) / 100.0, 0.0, 0.99, 0.0);
+    let pb_wht = clamp_fin(param_f32(params, "partial_b_white", 100.0) / 100.0, pb_blk + 0.01, 1.0, 1.0);
     let despill = (param_f32(params, "despill", 50.0) / 100.0).clamp(0.0, 1.0);
 
     let primary = dominant_channel(key);
@@ -583,8 +584,10 @@ fn apply_inner_outer(params: &HashMap<String, PropValue>, input: &ImageF32) -> I
             + (input.data[p + 2] - bg_col[2]).powi(2))
         .sqrt();
         let raw = dbg / (dfg + dbg).max(1e-5);
-        let lo = (thresh - 0.5 + clean_bg).clamp(0.0, 0.95);
-        let hi = (thresh + 0.5 - clean_fg).clamp(lo + 0.02, 1.0);
+        let lo = thresh - 0.5 + clean_bg;
+        let lo = if lo.is_finite() { lo.clamp(0.0, 0.95) } else { 0.0 };
+        let hi_raw = thresh + 0.5 - clean_fg;
+        let hi = if hi_raw.is_finite() { hi_raw.clamp(lo + 0.02, 1.0) } else { 1.0 };
         let mut m = ((raw - lo) / (hi - lo)).clamp(0.0, 1.0);
         if invert {
             m = 1.0 - m;
@@ -775,8 +778,10 @@ fn apply_keylight(params: &HashMap<String, PropValue>, input: &ImageF32) -> Imag
     let screen = param_color(params, "screen_color", [0.0, 0.7, 0.2, 1.0]);
     let gain = (param_f32(params, "screen_gain", 100.0) / 100.0).max(0.0);
     let balance = (param_f32(params, "screen_balance", 50.0) / 100.0).clamp(0.0, 1.0);
-    let clip_black = (param_f32(params, "clip_black", 0.0) / 100.0).clamp(0.0, 0.99);
-    let clip_white = (param_f32(params, "clip_white", 100.0) / 100.0).clamp(clip_black + 0.005, 1.0);
+    let cb_raw = param_f32(params, "clip_black", 0.0) / 100.0;
+    let clip_black = if cb_raw.is_finite() { cb_raw.clamp(0.0, 0.99) } else { 0.0 };
+    let cw_raw = param_f32(params, "clip_white", 100.0) / 100.0;
+    let clip_white = if cw_raw.is_finite() { cw_raw.clamp(clip_black + 0.005, 1.0) } else { 1.0 };
     let grow_shrink = param_f32(params, "screen_grow_shrink", 0.0);
     let softness = param_f32(params, "screen_softness", 0.0).max(0.0);
     let replace_method = param_i32(params, "replace_method", 1);
@@ -862,8 +867,10 @@ fn apply_screen_key(params: &HashMap<String, PropValue>, input: &ImageF32) -> Im
     let screen = param_color(params, "screen_color", [0.0, 0.7, 0.2, 1.0]);
     let strength = (param_f32(params, "screen_strength", 100.0) / 100.0).max(0.0);
     let balance = (param_f32(params, "balance", 50.0) / 100.0).clamp(0.0, 1.0);
-    let clip_b = (param_f32(params, "clip_black", 5.0) / 100.0).clamp(0.0, 0.99);
-    let clip_w = (param_f32(params, "clip_white", 95.0) / 100.0).clamp(clip_b + 0.01, 1.0);
+    let cb_raw = param_f32(params, "clip_black", 5.0) / 100.0;
+    let clip_b = if cb_raw.is_finite() { cb_raw.clamp(0.0, 0.99) } else { 0.05 };
+    let cw_raw = param_f32(params, "clip_white", 95.0) / 100.0;
+    let clip_w = if cw_raw.is_finite() { cw_raw.clamp(clip_b + 0.01, 1.0) } else { 0.95 };
     let despill = (param_f32(params, "despill_strength", 80.0) / 100.0).clamp(0.0, 1.0);
     let feather = param_f32(params, "edge_feather", 0.0).max(0.0);
     let invert = param_bool(params, "invert", false);

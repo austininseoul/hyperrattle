@@ -155,10 +155,15 @@ impl FastFontMetrics {
 
         let mut cmap_fmt12 = Vec::new();
         if let Some(off) = fmt12_off {
-            let n_groups = Self::be_u32(cmap, off + 12)? as usize;
+            let n_groups = Self::be_u32(cmap, off.checked_add(12)?)? as usize;
+            let groups_start = off.checked_add(16)?;
+            let max_groups = cmap.len().saturating_sub(groups_start) / 12;
+            if n_groups > max_groups {
+                return None;
+            }
             cmap_fmt12.reserve(n_groups);
             for g in 0..n_groups {
-                let go = off + 16 + g * 12;
+                let go = groups_start + g * 12;
                 let start = Self::be_u32(cmap, go)?;
                 let end = Self::be_u32(cmap, go + 4)?;
                 let start_gid = Self::be_u32(cmap, go + 8)?;

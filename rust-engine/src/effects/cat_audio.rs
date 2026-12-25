@@ -274,8 +274,16 @@ impl Biquad {
         }
     }
 
+    fn safe_freq(sr: f64, freq: f64) -> (f64, f64) {
+        let sr = if sr.is_finite() && sr >= 1.0 { sr } else { 48_000.0 };
+        let hi = (sr * 0.45).max(0.1);
+        let lo = 10.0_f64.min(hi);
+        let f = if freq.is_finite() { freq.clamp(lo, hi) } else { lo };
+        (sr, f)
+    }
+
     fn low_shelf(sr: f64, freq: f64, gain_db: f64, q: f64) -> Self {
-        let f = freq.clamp(10.0, sr * 0.45);
+        let (sr, f) = Self::safe_freq(sr, freq);
         let a = 10.0_f64.powf(gain_db / 40.0);
         let w0 = TAU * f / sr;
         let cos_w = w0.cos();
@@ -292,7 +300,7 @@ impl Biquad {
     }
 
     fn high_shelf(sr: f64, freq: f64, gain_db: f64, q: f64) -> Self {
-        let f = freq.clamp(10.0, sr * 0.45);
+        let (sr, f) = Self::safe_freq(sr, freq);
         let a = 10.0_f64.powf(gain_db / 40.0);
         let w0 = TAU * f / sr;
         let cos_w = w0.cos();
@@ -309,7 +317,7 @@ impl Biquad {
     }
 
     fn peaking(sr: f64, freq: f64, bw_oct: f64, gain_db: f64) -> Self {
-        let f = freq.clamp(10.0, sr * 0.45);
+        let (sr, f) = Self::safe_freq(sr, freq);
         let a = 10.0_f64.powf(gain_db / 40.0);
         let w0 = TAU * f / sr;
         let cos_w = w0.cos();
@@ -326,7 +334,7 @@ impl Biquad {
     }
 
     fn low_pass(sr: f64, freq: f64, q: f64) -> Self {
-        let f = freq.clamp(10.0, sr * 0.45);
+        let (sr, f) = Self::safe_freq(sr, freq);
         let w0 = TAU * f / sr;
         let cos_w = w0.cos();
         let alpha = w0.sin() / (2.0 * q.max(0.1));
@@ -340,7 +348,7 @@ impl Biquad {
     }
 
     fn high_pass(sr: f64, freq: f64, q: f64) -> Self {
-        let f = freq.clamp(10.0, sr * 0.45);
+        let (sr, f) = Self::safe_freq(sr, freq);
         let w0 = TAU * f / sr;
         let cos_w = w0.cos();
         let alpha = w0.sin() / (2.0 * q.max(0.1));
@@ -354,7 +362,7 @@ impl Biquad {
     }
 
     fn band_pass(sr: f64, freq: f64, q: f64) -> Self {
-        let f = freq.clamp(10.0, sr * 0.45);
+        let (sr, f) = Self::safe_freq(sr, freq);
         let w0 = TAU * f / sr;
         let cos_w = w0.cos();
         let alpha = w0.sin() / (2.0 * q.max(0.1));
@@ -362,7 +370,7 @@ impl Biquad {
     }
 
     fn notch(sr: f64, freq: f64, q: f64) -> Self {
-        let f = freq.clamp(10.0, sr * 0.45);
+        let (sr, f) = Self::safe_freq(sr, freq);
         let w0 = TAU * f / sr;
         let cos_w = w0.cos();
         let alpha = w0.sin() / (2.0 * q.max(0.1));

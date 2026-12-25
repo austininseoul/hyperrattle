@@ -573,17 +573,23 @@ mod inner {
             .map_err(|e| format!("ProRes frame alloc failed: {e}"))?;
         let wu = w as usize;
         let hu = h as usize;
+        let sw = img.width as usize;
+        let sh = img.height as usize;
+        if sw == 0 || sh == 0 || img.data.len() < sw.saturating_mul(sh).saturating_mul(4) {
+            return Err("ProRes frame has empty or truncated image data".to_string());
+        }
         let cw = if with_alpha { wu } else { wu.div_ceil(2) };
         const INV_CB: f32 = 896.0 / 1.8556;
         const INV_CR: f32 = 896.0 / 1.5748;
         for row in 0..hu {
-            let src = &img.data[row * wu * 4..(row + 1) * wu * 4];
+            let srow = row.min(sh - 1);
+            let src = &img.data[srow * sw * 4..(srow + 1) * sw * 4];
             let yr = &mut fr.y[row * wu..(row + 1) * wu];
             let cbr = &mut fr.cb[row * cw..(row + 1) * cw];
             let crr = &mut fr.cr[row * cw..(row + 1) * cw];
             if with_alpha {
                 for x in 0..wu {
-                    let o = x * 4;
+                    let o = x.min(sw - 1) * 4;
                     let r = src[o].clamp(0.0, 1.0);
                     let g = src[o + 1].clamp(0.0, 1.0);
                     let b = src[o + 2].clamp(0.0, 1.0);
@@ -596,14 +602,14 @@ mod inner {
                 for cx in 0..cw {
                     let x0 = cx * 2;
                     let x1 = (x0 + 1).min(wu - 1);
-                    let o0 = x0 * 4;
+                    let o0 = x0.min(sw - 1) * 4;
                     let r0 = src[o0].clamp(0.0, 1.0);
                     let g0 = src[o0 + 1].clamp(0.0, 1.0);
                     let b0 = src[o0 + 2].clamp(0.0, 1.0);
                     let l0 = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0;
                     yr[x0] = (64.5 + 876.0 * l0).clamp(4.0, 1019.0) as u16;
                     if x1 != x0 {
-                        let o1 = x1 * 4;
+                        let o1 = x1.min(sw - 1) * 4;
                         let r1 = src[o1].clamp(0.0, 1.0);
                         let g1 = src[o1 + 1].clamp(0.0, 1.0);
                         let b1 = src[o1 + 2].clamp(0.0, 1.0);
@@ -785,14 +791,29 @@ mod inner {
         let mut v_u16 = vec![0u16; cw * ch];
         let mut packets = Vec::with_capacity(yuv_frames.len());
         for p in yuv_frames {
-            for (dst, &src) in y_u16.iter_mut().zip(&p.y) {
-                *dst = u16::from(src);
+            let sw = (p.width as usize).max(1);
+            let sh = (p.height as usize).max(1);
+            let scw = sw.div_ceil(2);
+            let sch = sh.div_ceil(2);
+            for row in 0..hu {
+                let sr = row.min(sh - 1);
+                let src_row = &p.y[sr * sw..((sr + 1) * sw).min(p.y.len())];
+                let dst_row = &mut y_u16[row * wu..(row + 1) * wu];
+                for x in 0..wu {
+                    dst_row[x] = u16::from(src_row.get(x.min(sw - 1)).copied().unwrap_or(16));
+                }
             }
-            for (dst, &src) in u_u16.iter_mut().zip(&p.u) {
-                *dst = u16::from(src);
-            }
-            for (dst, &src) in v_u16.iter_mut().zip(&p.v) {
-                *dst = u16::from(src);
+            for row in 0..ch {
+                let sr = row.min(sch - 1);
+                let su = &p.u[sr * scw..((sr + 1) * scw).min(p.u.len())];
+                let sv = &p.v[sr * scw..((sr + 1) * scw).min(p.v.len())];
+                let du = &mut u_u16[row * cw..(row + 1) * cw];
+                let dv = &mut v_u16[row * cw..(row + 1) * cw];
+                for x in 0..cw {
+                    let sx = x.min(scw - 1);
+                    du[x] = u16::from(su.get(sx).copied().unwrap_or(128));
+                    dv[x] = u16::from(sv.get(sx).copied().unwrap_or(128));
+                }
             }
             let fr = craft_video::hevc::Frame { y: &y_u16, u: &u_u16, v: &v_u16, y_stride: wu, uv_stride: cw };
             let pk = enc.encode(&fr).map_err(|e| format!("HEVC encode failed: {e}"))?;
@@ -838,7 +859,7 @@ mod inner {
         let h = (first.height & !1).max(2);
         let yuv_frames: Vec<Yuv420Planes> = frames
             .par_iter()
-            .map(|f| f32_rgba_to_yuv420(&f.data, w as usize, h as usize))
+            .map(|f| f32_rgba_to_yuv420(&f.data, f.width as usize, f.height as usize))
             .collect();
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
@@ -895,14 +916,29 @@ mod inner {
         let mut v_u16 = vec![0u16; cw * ch];
         let mut packets = Vec::with_capacity(yuv_frames.len());
         for p in yuv_frames {
-            for (dst, &src) in y_u16.iter_mut().zip(&p.y) {
-                *dst = u16::from(src);
+            let sw = (p.width as usize).max(1);
+            let sh = (p.height as usize).max(1);
+            let scw = sw.div_ceil(2);
+            let sch = sh.div_ceil(2);
+            for row in 0..hu {
+                let sr = row.min(sh - 1);
+                let src_row = &p.y[sr * sw..((sr + 1) * sw).min(p.y.len())];
+                let dst_row = &mut y_u16[row * wu..(row + 1) * wu];
+                for x in 0..wu {
+                    dst_row[x] = u16::from(src_row.get(x.min(sw - 1)).copied().unwrap_or(16));
+                }
             }
-            for (dst, &src) in u_u16.iter_mut().zip(&p.u) {
-                *dst = u16::from(src);
-            }
-            for (dst, &src) in v_u16.iter_mut().zip(&p.v) {
-                *dst = u16::from(src);
+            for row in 0..ch {
+                let sr = row.min(sch - 1);
+                let su = &p.u[sr * scw..((sr + 1) * scw).min(p.u.len())];
+                let sv = &p.v[sr * scw..((sr + 1) * scw).min(p.v.len())];
+                let du = &mut u_u16[row * cw..(row + 1) * cw];
+                let dv = &mut v_u16[row * cw..(row + 1) * cw];
+                for x in 0..cw {
+                    let sx = x.min(scw - 1);
+                    du[x] = u16::from(su.get(sx).copied().unwrap_or(128));
+                    dv[x] = u16::from(sv.get(sx).copied().unwrap_or(128));
+                }
             }
             let fr = craft_video::av1::Frame { y: &y_u16, u: &u_u16, v: &v_u16, y_stride: wu, uv_stride: cw };
             let pk = enc.encode(&fr).map_err(|e| format!("AV1 encode failed: {e}"))?;
@@ -948,7 +984,7 @@ mod inner {
         let h = (first.height & !1).max(2);
         let yuv_frames: Vec<Yuv420Planes> = frames
             .par_iter()
-            .map(|f| f32_rgba_to_yuv420(&f.data, w as usize, h as usize))
+            .map(|f| f32_rgba_to_yuv420(&f.data, f.width as usize, f.height as usize))
             .collect();
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
@@ -989,8 +1025,46 @@ mod inner {
         };
         let mut enc = craft_video::vp9::Vp9Encoder::new(vcfg);
         let mut out = Vec::with_capacity(yuv_frames.len());
+        let wu = w_even as usize;
+        let hu = h_even as usize;
+        let cw = wu.div_ceil(2);
+        let ch = hu.div_ceil(2);
+        let mut y_buf = Vec::new();
+        let mut u_buf = Vec::new();
+        let mut v_buf = Vec::new();
         for (i, p) in yuv_frames.iter().enumerate() {
-            let ef = enc.encode_frame(&p.y, &p.u, &p.v, i == 0);
+            let ef = if (p.width as usize) == wu && (p.height as usize) == hu && p.y.len() >= wu * hu && p.u.len() >= cw * ch && p.v.len() >= cw * ch {
+                enc.encode_frame(&p.y, &p.u, &p.v, i == 0)
+            } else {
+                let sw = (p.width as usize).max(1);
+                let sh = (p.height as usize).max(1);
+                let scw = sw.div_ceil(2);
+                let sch = sh.div_ceil(2);
+                y_buf.resize(wu * hu, 16);
+                u_buf.resize(cw * ch, 128);
+                v_buf.resize(cw * ch, 128);
+                for row in 0..hu {
+                    let sr = row.min(sh - 1);
+                    let srow = &p.y[sr * sw..((sr + 1) * sw).min(p.y.len())];
+                    let drow = &mut y_buf[row * wu..(row + 1) * wu];
+                    for x in 0..wu {
+                        drow[x] = srow.get(x.min(sw - 1)).copied().unwrap_or(16);
+                    }
+                }
+                for row in 0..ch {
+                    let sr = row.min(sch - 1);
+                    let su = &p.u[sr * scw..((sr + 1) * scw).min(p.u.len())];
+                    let sv = &p.v[sr * scw..((sr + 1) * scw).min(p.v.len())];
+                    let du = &mut u_buf[row * cw..(row + 1) * cw];
+                    let dv = &mut v_buf[row * cw..(row + 1) * cw];
+                    for x in 0..cw {
+                        let sx = x.min(scw - 1);
+                        du[x] = su.get(sx).copied().unwrap_or(128);
+                        dv[x] = sv.get(sx).copied().unwrap_or(128);
+                    }
+                }
+                enc.encode_frame(&y_buf, &u_buf, &v_buf, i == 0)
+            };
             if ef.is_empty() {
                 return Err(format!("VP9 encoder produced empty frame at index {i}"));
             }
@@ -1011,7 +1085,7 @@ mod inner {
         let h = (first.height & !1).max(2);
         let yuv_frames: Vec<Yuv420Planes> = frames
             .par_iter()
-            .map(|f| f32_rgba_to_yuv420(&f.data, w as usize, h as usize))
+            .map(|f| f32_rgba_to_yuv420(&f.data, f.width as usize, f.height as usize))
             .collect();
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;

@@ -261,8 +261,12 @@ fn parse_directive(trimmed: &str) -> Option<Directive> {
 
 fn unquote_directive_arg(arg: &str) -> String {
     let s = arg.trim().trim_end_matches(';').trim();
-    if (s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')) || (s.starts_with('<') && s.ends_with('>')) {
-        s[1..s.len().saturating_sub(1)].to_string()
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"'))
+            || (s.starts_with('\'') && s.ends_with('\''))
+            || (s.starts_with('<') && s.ends_with('>')))
+    {
+        s[1..s.len() - 1].to_string()
     } else {
         s.to_string()
     }

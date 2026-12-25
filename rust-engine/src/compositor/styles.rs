@@ -364,9 +364,11 @@ fn apply_layer_styles_scaled_inner(
                 } else {
                     angle.eval_at(time).as_f64().unwrap_or(120.0)
                 };
-                let dist = distance.eval_at(time).as_f64().unwrap_or(5.0) as f32 * scale;
+                let dist_raw = distance.eval_at(time).as_f64().unwrap_or(5.0) as f32 * scale;
+                let dist = if dist_raw.is_finite() { dist_raw.clamp(-4096.0, 4096.0) } else { 0.0 };
                 let spread_frac = (spread.eval_at(time).as_f64().unwrap_or(0.0) * 0.01).clamp(0.0, 1.0) as f32;
-                let sz = (size.eval_at(time).as_f64().unwrap_or(5.0).max(0.0)) as f32 * scale;
+                let sz_raw = size.eval_at(time).as_f64().unwrap_or(5.0) as f32 * scale;
+                let sz = if sz_raw.is_finite() { sz_raw.clamp(0.0, 4096.0) } else { 0.0 };
                 let noise_amt = (noise.eval_at(time).as_f64().unwrap_or(0.0) * 0.01).clamp(0.0, 1.0) as f32;
 
                 let rad = (ang_deg as f32).to_radians();
