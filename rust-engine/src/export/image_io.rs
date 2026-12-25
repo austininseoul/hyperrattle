@@ -1073,6 +1073,9 @@ pub fn import_psd_as_comp(
     if width == 0 || height == 0 {
         return Err("PSD has zero dimensions".to_string());
     }
+    if width > 16_384 || height > 16_384 || (width as u64).saturating_mul(height as u64) > 67_108_864 {
+        return Err(format!("PSD dimensions {width}x{height} exceed safety limit"));
+    }
     if depth != 8 {
         return Err(format!("PSD importer currently supports 8-bit channels (got {depth}-bit)"));
     }

@@ -135,7 +135,7 @@ mod tests {
         let escape_inc = format!("#include \"{}\"\n", secret.join("escape.jsx").display());
         assert!(run_script(&escape_inc, &mut proj, &io, Some(&allowed)).is_err());
 
-        let escape_eval = format!("$.evalFile(\"{}\");", secret.join("escape.jsx").display());
+        let escape_eval = format!("$.evalFile({});", serde_json::to_string(&secret.join("escape.jsx").to_string_lossy()).unwrap());
         assert!(run_script(&escape_eval, &mut proj, &io, Some(&allowed)).is_err());
 
         fs::remove_dir_all(&base).unwrap();
@@ -254,7 +254,7 @@ mod tests {
             var hasT = app.settings.haveSetting("RattleFX", "theme");
             var valT = app.settings.getSetting("RattleFX", "theme");
 
-            var f = new File("{}");
+            var f = new File({});
             f.open("w");
             f.writeln("hello_rattlefx");
             f.close();
@@ -272,7 +272,7 @@ mod tests {
 
             JSON.stringify({{ hasT: hasT, valT: valT, numShapes: shp.property("Contents").numProperties }});
             "#,
-            out_file.display()
+            serde_json::to_string(&out_file.to_string_lossy()).unwrap()
         );
         let res = run_script(&code, &mut proj, &io, Some(&rdir)).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(res.return_value.as_str().unwrap()).unwrap();
@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(res.essential_graphics.len(), 1);
 
         // Attempting to write outside write_root must fail cleanly!
-        let bad_write = format!(r#"var f = new File("{}"); f.open("w");"#, rdir.join("evil.txt").display());
+        let bad_write = format!(r#"var f = new File({}); f.open("w");"#, serde_json::to_string(&rdir.join("evil.txt").to_string_lossy()).unwrap());
         assert!(run_script(&bad_write, &mut proj, &io, Some(&rdir)).is_err());
 
         fs::remove_dir_all(&base).unwrap();
