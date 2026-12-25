@@ -536,23 +536,59 @@ fn collect_needed_aux_layers(comp: &Comp) -> (HashSet<u64>, bool) {
     (ids, all)
 }
 
-/// Returns true when an effect produces identical output for any `ctx.time` given static parameters.
+/// Explicit safe allowlist of effects proven independent of `ctx.time`, `ctx.seed`, `ctx.frame`,
+/// and `ctx.prev_frames` when all parameters are static and contain no `LayerRef`.
 fn is_effect_time_invariant(effect_id: &str) -> bool {
-    !(effect_id.starts_with("ec.sim.")
-        || effect_id.starts_with("ec.time.")
-        || effect_id.starts_with("ec.noise.")
+    effect_id.starts_with("ec.blur.")
+        || effect_id.starts_with("ec.color.")
+        || effect_id.starts_with("ec.keying.")
+        || effect_id.starts_with("ec.matte.")
+        || effect_id.starts_with("ec.perspective.")
         || matches!(
             effect_id,
-            "ec.generate.radiowaves"
-                | "ec.generate.lightning"
-                | "ec.generate.advancedlightning"
-                | "ec.generate.waveworld"
-                | "ec.distort.turbulentdisplace"
-                | "ec.distort.wavewarp"
-                | "ec.stylize.strobe"
-                | "ec.text.numbers"
-                | "ec.text.timecode"
-        ))
+            "ec.stylize.glow"
+                | "ec.stylize.dropshadow"
+                | "ec.stylize.mosaic"
+                | "ec.stylize.posterize"
+                | "ec.stylize.findedges"
+                | "ec.stylize.emboss"
+                | "ec.stylize.ccglass"
+                | "ec.stylize.threshold"
+                | "ec.stylize.roughenededges"
+                | "ec.stylize.motiontile"
+                | "ec.stylize.repetile"
+                | "ec.stylize.bevelalpha"
+                | "ec.stylize.beveledges"
+                | "ec.generate.ramp"
+                | "ec.generate.4colorgradient"
+                | "ec.generate.fill"
+                | "ec.generate.grid"
+                | "ec.generate.checkerboard"
+                | "ec.generate.circle"
+                | "ec.generate.ellipse"
+                | "ec.generate.lensflare"
+                | "ec.generate.cclightburst"
+                | "ec.generate.cclightrays"
+                | "ec.generate.cclightsweep"
+                | "ec.generate.eyedropperfill"
+                | "ec.channel.invert"
+                | "ec.channel.setchannels"
+                | "ec.channel.shiftchannels"
+                | "ec.channel.solidcomposite"
+                | "ec.channel.removecolormatting"
+                | "ec.channel.setmatte"
+                | "ec.distort.transform"
+                | "ec.distort.mirror"
+                | "ec.distort.cornerpin"
+                | "ec.distort.ccpowerpin"
+                | "ec.distort.bulge"
+                | "ec.distort.spherize"
+                | "ec.distort.twirl"
+                | "ec.distort.opticscompensation"
+                | "ec.distort.offset"
+                | "ec.distort.magnify"
+                | "ec.distort.polarcoordinates"
+        )
 }
 
 fn are_effects_static(layer: &Layer) -> bool {

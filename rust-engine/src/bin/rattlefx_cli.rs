@@ -592,11 +592,12 @@ fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
         let dur = comp.work_area_duration.max(1.0 / fps).min((comp.duration - start).max(1.0 / fps));
         let count = ((dur * fps - 1e-6).ceil() as usize).max(1);
         let times: Vec<f64> = (0..count).map(|i| start + i as f64 / fps).collect();
+        let audio_clip = rattlefx_engine::model::AudioClip::silence(48_000, 2, dur);
         let (bytes, w, h, render_ms, encode_ms) = sess.render_mp4_h264_streaming_with_config(
             comp_id,
             &times,
             fps,
-            None,
+            Some(&audio_clip),
             &render_opts,
             &rattlefx_engine::export::VideoEncodeConfig::default(),
             None,

@@ -437,14 +437,25 @@ pub fn encode_gif_indexed(
         }
 
         if cleared_to_trans {
+            let full_w = width.min(u16::MAX as u32) as u16;
+            let full_h = height.min(u16::MAX as u32) as u16;
             if let Some(last) = pending.last_mut() {
-                last.disposal = 2; // Restore to background so transparent pixels clear cleanly
+                // Disposal 2 only clears `last`'s own rectangle; promote `last` to full canvas
+                // so pixels outside a prior delta/1x1-hold rect cannot ghost onto the cleared frame.
+                if last.left != 0 || last.top != 0 || last.fw != full_w || last.fh != full_h {
+                    last.left = 0;
+                    last.top = 0;
+                    last.fw = full_w;
+                    last.fh = full_h;
+                    last.pixels = prev.clone();
+                }
+                last.disposal = 2;
             }
             pending.push(PendingFrame {
                 left: 0,
                 top: 0,
-                fw: width.min(u16::MAX as u32) as u16,
-                fh: height.min(u16::MAX as u32) as u16,
+                fw: full_w,
+                fh: full_h,
                 delay_cs: base_delay_cs,
                 disposal: 1,
                 pixels: curr.clone(),
@@ -608,5 +619,30 @@ mod tests {
         assert!(decoded[1].get_pixel(16, 14)[2] > 0.7);
         assert!(decoded[2].get_pixel(16, 14)[0] > 0.85);
         assert!(decoded[2].get_pixel(2, 2)[2] > 0.7);
+    }
+
+    #[test]
+    fn transparent_gif_no_ghost_after_hold_and_small_delta() {
+        // Case 1: opaque -> identical hold (1x1) -> fully transparent
+        let opaque = ImageF32::filled(32, 24, [0.9, 0.2, 0.1, 1.0]);
+        let hold = opaque.clone();
+        let clear = ImageF32::new(32, 24);
+        let bytes = encode_gif(&[opaque.clone(), hold, clear.clone()], &GifOptions { fps: 10.0, repeat_count: None, speed: 10 }).unwrap();
+        let (dec, _) = decode_gif(&bytes).unwrap();
+        assert_eq!(dec.len(), 3);
+        assert!(dec[0].get_pixel(16, 12)[3] > 0.5);
+        assert!(dec[1].get_pixel(16, 12)[3] > 0.5);
+        assert!(dec[2].get_pixel(16, 12)[3] < 0.1, "ghost pixel left after hold->clear");
+        assert!(dec[2].get_pixel(0, 0)[3] < 0.1, "ghost pixel at origin after hold->clear");
+
+        // Case 2: opaque -> small 2x2 delta -> fully transparent
+        let mut small_delta = opaque.clone();
+        small_delta.set_pixel(10, 10, [0.1, 0.8, 0.2, 1.0]);
+        small_delta.set_pixel(11, 10, [0.1, 0.8, 0.2, 1.0]);
+        let bytes2 = encode_gif(&[opaque, small_delta, clear], &GifOptions { fps: 10.0, repeat_count: None, speed: 10 }).unwrap();
+        let (dec2, _) = decode_gif(&bytes2).unwrap();
+        assert_eq!(dec2.len(), 3);
+        assert!(dec2[2].get_pixel(2, 2)[3] < 0.1, "ghost pixel outside small delta rect");
+        assert!(dec2[2].get_pixel(10, 10)[3] < 0.1, "ghost pixel inside small delta rect");
     }
 }
