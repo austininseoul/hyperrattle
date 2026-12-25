@@ -248,20 +248,18 @@ struct PooledStaging {
 struct StagingCheckout<'a> {
     engine: &'a GpuEngine,
     staging: Option<PooledStaging>,
-    mapped: bool,
+    clean: bool,
 }
 
 impl StagingCheckout<'_> {
-    fn buffer(&self) -> &wgpu::Buffer {
-        &self.staging.as_ref().expect("staging active until drop").buffer
+    fn buffer(&self) -> Option<&wgpu::Buffer> {
+        self.staging.as_ref().map(|s| &s.buffer)
     }
 
-    fn unmap(&mut self) {
-        if self.mapped {
-            if let Some(ref stg) = self.staging {
-                stg.buffer.unmap();
-            }
-            self.mapped = false;
+    fn unmap_and_mark_clean(&mut self) {
+        if let Some(ref stg) = self.staging {
+            stg.buffer.unmap();
+            self.clean = true;
         }
     }
 }
@@ -271,9 +269,9 @@ impl Drop for StagingCheckout<'_> {
         let Some(buf) = self.staging.take() else {
             return;
         };
-        if self.mapped {
-            // Unwind occurred while mapped; drop buffer instead of recycling an uncertain mapping state.
-            buf.buffer.unmap();
+        if !self.clean {
+            // Drop instead of recycling unless unmap() completed cleanly;
+            // pending map_async, error returns, or panics must never re-enter the pool.
             return;
         }
         let max_cached = self.engine.slots.len() * 2;
@@ -477,7 +475,7 @@ impl GpuEngine {
             && let Some((idx, _)) = pool.iter().enumerate().filter(|(_, b)| b.cap >= needed && b.cap <= max_aligned).min_by_key(|(_, b)| b.cap)
         {
             let staging = pool.swap_remove(idx);
-            return Some(StagingCheckout { engine: self, staging: Some(staging), mapped: false });
+            return Some(StagingCheckout { engine: self, staging: Some(staging), clean: false });
         }
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("rattlefx-staging"),
@@ -485,14 +483,14 @@ impl GpuEngine {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Some(StagingCheckout { engine: self, staging: Some(PooledStaging { cap, buffer }), mapped: false })
+        Some(StagingCheckout { engine: self, staging: Some(PooledStaging { cap, buffer }), clean: false })
     }
 
     fn readback_f32(&self, mut staging: StagingCheckout<'_>, count: usize, submission: wgpu::SubmissionIndex) -> Option<Vec<f32>> {
         let byte_len = (count as u64).checked_mul(std::mem::size_of::<f32>() as u64)?;
         let (tx, rx) = std::sync::mpsc::channel();
         {
-            let slice = staging.buffer().slice(..byte_len);
+            let slice = staging.buffer()?.slice(..byte_len);
             slice.map_async(wgpu::MapMode::Read, move |res| {
                 let _ = tx.send(res);
             });
@@ -507,14 +505,13 @@ impl GpuEngine {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
         };
         map_res.ok()?;
-        staging.mapped = true;
         let out = {
-            let slice = staging.buffer().slice(..byte_len);
+            let slice = staging.buffer()?.slice(..byte_len);
             let view = slice.get_mapped_range();
             let floats: &[f32] = bytemuck::cast_slice(&view);
             floats.to_vec()
         };
-        staging.unmap();
+        staging.unmap_and_mark_clean();
         Some(out)
     }
 
@@ -617,7 +614,7 @@ impl GpuEngine {
                 pass.set_bind_group(0, pool.bind_group(BindGroupSlot::ConvV), &[]);
                 pass.dispatch_workgroups((w as u32).div_ceil(16), (h as u32).div_ceil(16), 1);
             }
-            encoder.copy_buffer_to_buffer(pool.buffer("conv_dst"), 0, staging.buffer(), 0, total_bytes);
+            encoder.copy_buffer_to_buffer(pool.buffer("conv_dst"), 0, staging.buffer()?, 0, total_bytes);
             self.queue.submit(Some(encoder.finish()))
         };
 
@@ -790,7 +787,7 @@ impl GpuEngine {
                 pass.set_bind_group(0, pool.bind_group(BindGroupSlot::GlowComp), &[]);
                 pass.dispatch_workgroups(wg_x, wg_y, 1);
             }
-            encoder.copy_buffer_to_buffer(pool.buffer("glow_dst"), 0, staging.buffer(), 0, total_bytes);
+            encoder.copy_buffer_to_buffer(pool.buffer("glow_dst"), 0, staging.buffer()?, 0, total_bytes);
             self.queue.submit(Some(encoder.finish()))
         };
 
@@ -854,7 +851,7 @@ impl GpuEngine {
                 pass.set_bind_group(0, pool.bind_group(BindGroupSlot::LightBurst), &[]);
                 pass.dispatch_workgroups(input.width.div_ceil(16), input.height.div_ceil(16), 1);
             }
-            encoder.copy_buffer_to_buffer(pool.buffer("lb_dst"), 0, staging.buffer(), 0, total_bytes);
+            encoder.copy_buffer_to_buffer(pool.buffer("lb_dst"), 0, staging.buffer()?, 0, total_bytes);
             self.queue.submit(Some(encoder.finish()))
         };
 
@@ -906,7 +903,7 @@ impl GpuEngine {
                 pass.set_bind_group(0, pool.bind_group(BindGroupSlot::GradientRamp), &[]);
                 pass.dispatch_workgroups(input.width.div_ceil(16), input.height.div_ceil(16), 1);
             }
-            encoder.copy_buffer_to_buffer(pool.buffer("ramp_dst"), 0, staging.buffer(), 0, total_bytes);
+            encoder.copy_buffer_to_buffer(pool.buffer("ramp_dst"), 0, staging.buffer()?, 0, total_bytes);
             self.queue.submit(Some(encoder.finish()))
         };
 
@@ -965,7 +962,10 @@ impl GpuEngine {
                 pass.set_bind_group(0, pool.bind_group(BindGroupSlot::Blend38), &[]);
                 pass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
             }
-            encoder.copy_buffer_to_buffer(pool.buffer("blend_dst"), 0, staging.buffer(), 0, dst_bytes);
+            let Some(staging_buf) = staging.buffer() else {
+                return false;
+            };
+            encoder.copy_buffer_to_buffer(pool.buffer("blend_dst"), 0, staging_buf, 0, dst_bytes);
             self.queue.submit(Some(encoder.finish()))
         };
 
@@ -1026,7 +1026,7 @@ impl GpuEngine {
                 pass.set_bind_group(0, pool.bind_group(BindGroupSlot::Warp2d), &[]);
                 pass.dispatch_workgroups(out_w.div_ceil(16), out_h.div_ceil(16), 1);
             }
-            encoder.copy_buffer_to_buffer(pool.buffer("warp_dst"), 0, staging.buffer(), 0, out_bytes);
+            encoder.copy_buffer_to_buffer(pool.buffer("warp_dst"), 0, staging.buffer()?, 0, out_bytes);
             self.queue.submit(Some(encoder.finish()))
         };
 
@@ -1166,5 +1166,47 @@ mod tests {
         let (c4, h4) = bind_group_stats();
         assert_eq!(c4, c3);
         assert_eq!(h4, h3 + 1);
+    }
+
+    #[test]
+    fn uncleaned_staging_checkout_is_not_recycled_into_pool() {
+        let Some(engine) = GpuEngine::init() else {
+            return;
+        };
+        engine.staging_pool.lock().unwrap().clear();
+
+        // Dropping a checkout whose map_async/readback did not complete cleanly must NOT recycle it.
+        {
+            let staging = engine.checkout_staging(256).expect("checkout staging");
+            assert!(!staging.clean);
+            let slice = staging.buffer().expect("active buffer").slice(..16);
+            slice.map_async(wgpu::MapMode::Read, |_| {});
+        }
+        assert_eq!(
+            engine.staging_pool.lock().unwrap().len(),
+            0,
+            "uncleaned staging buffer with pending map_async must not be recycled into staging_pool"
+        );
+
+        // Once unmap_and_mark_clean runs after a completed map, Drop recycles the buffer into staging_pool.
+        {
+            let mut staging = engine.checkout_staging(256).expect("checkout staging");
+            let (tx, rx) = std::sync::mpsc::channel();
+            {
+                let slice = staging.buffer().expect("active buffer").slice(..16);
+                slice.map_async(wgpu::MapMode::Read, move |res| {
+                    let _ = tx.send(res);
+                });
+            }
+            engine.device.poll(wgpu::Maintain::Wait);
+            rx.recv().unwrap().expect("map_async succeeds");
+            staging.unmap_and_mark_clean();
+            assert!(staging.clean);
+        }
+        assert_eq!(
+            engine.staging_pool.lock().unwrap().len(),
+            1,
+            "cleanly unmapped staging buffer must be recycled into staging_pool"
+        );
     }
 }
