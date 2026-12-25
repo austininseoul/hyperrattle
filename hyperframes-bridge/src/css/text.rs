@@ -330,7 +330,7 @@ mod tests {
             "Inter"
         );
         assert_eq!(engine_font_family("'SF Mono', Menlo, monospace"), "JetBrains Mono");
-        assert_eq!(engine_font_family("Georgia, serif"), "Inter");
+        assert_eq!(engine_font_family("Nonexistent Serif Font, serif"), "Inter");
         assert_eq!(engine_font_family(""), "Inter");
     }
 
