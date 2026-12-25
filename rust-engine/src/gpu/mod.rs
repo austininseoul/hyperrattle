@@ -212,30 +212,38 @@ pub fn max_binding_size() -> Option<u64> {
     }
 }
 
-#[cfg(feature = "gpu")]
-fn should_dispatch_gpu(pixels: usize) -> bool {
-    match active_backend() {
-        RenderBackend::Cpu => false,
-        RenderBackend::Gpu => get_engine().is_some(),
-        RenderBackend::Auto => {
-            if pixels < 65_536 {
-                return false;
-            }
-            #[cfg(target_os = "linux")]
-            {
-                static HAS_DRM_RENDER: OnceLock<bool> = OnceLock::new();
-                let has_hw = *HAS_DRM_RENDER.get_or_init(|| {
-                    std::fs::read_dir("/dev/dri")
-                        .ok()
-                        .map(|rd| rd.filter_map(Result::ok).any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("renderD"))))
-                        .unwrap_or(false)
-                });
-                if !has_hw {
+/// Returns `true` if GPU compute should be dispatched for a workload of `pixels` pixels.
+pub fn should_dispatch_gpu(pixels: usize) -> bool {
+    #[cfg(feature = "gpu")]
+    {
+        match active_backend() {
+            RenderBackend::Cpu => false,
+            RenderBackend::Gpu => get_engine().is_some(),
+            RenderBackend::Auto => {
+                if pixels < 65_536 {
                     return false;
                 }
+                #[cfg(target_os = "linux")]
+                {
+                    static HAS_DRM_RENDER: OnceLock<bool> = OnceLock::new();
+                    let has_hw = *HAS_DRM_RENDER.get_or_init(|| {
+                        std::fs::read_dir("/dev/dri")
+                            .ok()
+                            .map(|rd| rd.filter_map(Result::ok).any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("renderD"))))
+                            .unwrap_or(false)
+                    });
+                    if !has_hw {
+                        return false;
+                    }
+                }
+                get_engine().is_some_and(|e| e.info().is_hardware)
             }
-            get_engine().is_some_and(|e| e.info().is_hardware)
         }
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        let _ = pixels;
+        false
     }
 }
 

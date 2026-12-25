@@ -368,3 +368,95 @@ fn conversion_never_loses_layers_silently() -> TestResult {
     dir.fails(&["convert", "index.html", "-o", "index.html"], "unsupported-conversion")?;
     dir.fails(&["convert", "index.html", "-o", "x.mp4"], "unsupported-conversion")
 }
+
+#[test]
+fn renders_ecproj_v2_and_selects_comp_by_name_and_id() -> TestResult {
+    let dir = Dir::new("ecproj-v2-comp")?;
+    let ecproj = r#"{
+        "schema": 2,
+        "savedBy": "0.27.0",
+        "activeComp": 100,
+        "next_id": 500,
+        "settings": { "bit_depth": "Bpc8", "linearize": false },
+        "items": {
+            "10": { "id": 10, "name": "Red", "kind": { "type": "Solid", "color": [1.0, 0.0, 0.0], "width": 64, "height": 48, "pixel_aspect": 1.0 } },
+            "20": { "id": 20, "name": "Blue", "kind": { "type": "Solid", "color": [0.0, 0.0, 1.0], "width": 48, "height": 64, "pixel_aspect": 1.0 } },
+            "100": {
+                "id": 100, "name": "Red Comp",
+                "kind": {
+                    "type": "Comp", "width": 64, "height": 48, "pixel_aspect": 1.0,
+                    "frame_rate": { "num": 24, "den": 1 }, "duration": 254016000000,
+                    "background": [0.0, 0.0, 0.0], "work_area": [0, 254016000000],
+                    "layers": [{
+                        "id": 101, "name": "RedLayer", "source": { "type": "Solid", "item": 10 },
+                        "start_time": 0, "in_point": 0, "out_point": 254016000000, "stretch": 100.0,
+                        "switches": { "video": true, "audio": false, "effects": true },
+                        "blend_mode": "Normal", "track_matte": null, "parent": null,
+                        "props": {
+                            "node": "Group", "uid": 102, "match": "layer", "name": "RedLayer", "enabled": true,
+                            "children": [{
+                                "node": "Group", "uid": 103, "match": "transform", "name": "Transform", "enabled": true,
+                                "children": [
+                                    { "node": "Prop", "uid": 104, "match": "anchor", "name": "Anchor", "value": { "t": "Vec3", "v": [32.0, 24.0, 0.0] } },
+                                    { "node": "Prop", "uid": 105, "match": "position", "name": "Position", "value": { "t": "Vec3", "v": [32.0, 24.0, 0.0] } }
+                                ]
+                            }]
+                        }
+                    }]
+                }
+            },
+            "200": {
+                "id": 200, "name": "Blue Comp",
+                "kind": {
+                    "type": "Comp", "width": 48, "height": 64, "pixel_aspect": 1.0,
+                    "frame_rate": { "num": 24, "den": 1 }, "duration": 254016000000,
+                    "background": [0.0, 0.0, 0.0], "work_area": [0, 254016000000],
+                    "layers": [{
+                        "id": 201, "name": "BlueLayer", "source": { "type": "Solid", "item": 20 },
+                        "start_time": 0, "in_point": 0, "out_point": 254016000000, "stretch": 100.0,
+                        "switches": { "video": true, "audio": false, "effects": true },
+                        "blend_mode": "Normal", "track_matte": null, "parent": null,
+                        "props": {
+                            "node": "Group", "uid": 202, "match": "layer", "name": "BlueLayer", "enabled": true,
+                            "children": [{
+                                "node": "Group", "uid": 203, "match": "transform", "name": "Transform", "enabled": true,
+                                "children": [
+                                    { "node": "Prop", "uid": 204, "match": "anchor", "name": "Anchor", "value": { "t": "Vec3", "v": [24.0, 32.0, 0.0] } },
+                                    { "node": "Prop", "uid": 205, "match": "position", "name": "Position", "value": { "t": "Vec3", "v": [24.0, 32.0, 0.0] } }
+                                ]
+                            }]
+                        }
+                    }]
+                }
+            }
+        }
+    }"#;
+    fs::write(dir.path("v2.ecproj"), ecproj)?;
+
+    // Default active comp (100 = Red Comp, 64x48)
+    dir.ok(&["render", "v2.ecproj", "-o", "red.png"])?;
+    assert_red(&decode_image_bytes(&fs::read(dir.path("red.png"))?)?, 64, 48);
+
+    // Select by exact name, case-insensitive name, and numeric ID
+    dir.ok(&["render", "v2.ecproj", "--comp", "Blue Comp", "-o", "blue_name.png"])?;
+    let blue = decode_image_bytes(&fs::read(dir.path("blue_name.png"))?)?;
+    assert_eq!((blue.width, blue.height), (48, 64));
+    let px = blue.get_pixel(24, 32);
+    assert!(px[2] > 0.9 && px[0] < 0.05, "expected blue pixel, got {px:?}");
+
+    dir.ok(&["render", "v2.ecproj", "--comp", "blue comp", "-o", "blue_ci.png"])?;
+    dir.ok(&["render", "v2.ecproj", "--comp", "200", "-o", "blue_id.png"])?;
+    assert_eq!(fs::read(dir.path("blue_name.png"))?, fs::read(dir.path("blue_ci.png"))?);
+    assert_eq!(fs::read(dir.path("blue_name.png"))?, fs::read(dir.path("blue_id.png"))?);
+
+    // Info, timeline, and snapshot accept --comp
+    let info = dir.ok(&["info", "v2.ecproj", "--comp", "Blue Comp"])?;
+    assert_eq!(info["name"], "Blue Comp");
+    assert_eq!(info["width"], 48);
+    let tl = dir.ok(&["timeline", "v2.ecproj", "--comp", "200"])?;
+    assert_eq!(tl["comp"], "Blue Comp");
+    dir.ok(&["snapshot", "v2.ecproj", "--comp", "Blue Comp", "--at", "0.5", "--no-end", "-o", "snaps"])?;
+
+    // Unknown comp fails cleanly
+    dir.fails(&["render", "v2.ecproj", "--comp", "NoSuchComp", "-o", "fail.png"], "invalid-ecproj")
+}

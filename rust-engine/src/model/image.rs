@@ -654,6 +654,8 @@ pub struct Yuv420Frame {
     pub y: Vec<u8>,
     pub u: Vec<u8>,
     pub v: Vec<u8>,
+    /// Optional full-resolution 8-bit alpha plane (`width * height`), used by WebM VP9+alpha (`alpha_mode=1`).
+    pub a: Option<Vec<u8>>,
     pub pts_secs: f64,
     pub bt601: bool,
 }
@@ -669,53 +671,194 @@ impl Yuv420Frame {
         if w == 0 || h == 0 || self.y.len() < w * h || self.u.len() < cw * ch || self.v.len() < cw * ch {
             return out;
         }
-        // BT.709 vs BT.601 limited-range coefficients (16..235 luma, 16..240 chroma).
-        let (kr_v, kg_u, kg_v, kb_u) = if self.bt601 {
-            (1.402_f32, -0.344_136_f32, -0.714_136_f32, 1.772_f32)
-        } else {
-            (1.5748_f32, -0.187_324_f32, -0.468_124_f32, 1.8556_f32)
-        };
-        let inv_y = 1.0_f32 / 219.0_f32;
-        let inv_c = 1.0_f32 / 224.0_f32;
+        let lut = yuv_rgb_lut(self.bt601);
+        let alpha = self.a.as_deref().filter(|a| a.len() >= w * h);
         let dst = &mut out.data;
+        let pairs = w / 2;
+        let has_odd = (w & 1) != 0;
         for row in 0..h {
-            let cy = (row / 2).min(ch - 1);
+            let cy = (row >> 1).min(ch - 1);
             let y_row = &self.y[row * w..(row + 1) * w];
             let u_row = &self.u[cy * cw..(cy + 1) * cw];
             let v_row = &self.v[cy * cw..(cy + 1) * cw];
+            let a_row = alpha.map(|a| &a[row * w..(row + 1) * w]);
             let d_row = &mut dst[row * w * 4..(row + 1) * w * 4];
-            for x in 0..w {
-                let cx = (x / 2).min(cw - 1);
-                let l = (f32::from(y_row[x]) - 16.0) * inv_y;
-                let cb = (f32::from(u_row[cx]) - 128.0) * inv_c;
-                let cr = (f32::from(v_row[cx]) - 128.0) * inv_c;
-                let r = (l + kr_v * cr).clamp(0.0, 1.0);
-                let g = (l + kg_u * cb + kg_v * cr).clamp(0.0, 1.0);
-                let b = (l + kb_u * cb).clamp(0.0, 1.0);
+            for cx in 0..pairs {
+                let u = u_row[cx] as usize;
+                let v = v_row[cx] as usize;
+                let dr = lut.cr_r[v];
+                let dg = lut.cb_g[u] + lut.cr_g[v];
+                let db = lut.cb_b[u];
+                let x0 = cx * 2;
+                let l0 = lut.y[y_row[x0] as usize];
+                let o0 = x0 * 4;
+                d_row[o0] = (l0 + dr).clamp(0.0, 1.0);
+                d_row[o0 + 1] = (l0 + dg).clamp(0.0, 1.0);
+                d_row[o0 + 2] = (l0 + db).clamp(0.0, 1.0);
+                d_row[o0 + 3] = a_row.map_or(1.0, |ar| f32::from(ar[x0]) / 255.0);
+
+                let l1 = lut.y[y_row[x0 + 1] as usize];
+                let o1 = o0 + 4;
+                d_row[o1] = (l1 + dr).clamp(0.0, 1.0);
+                d_row[o1 + 1] = (l1 + dg).clamp(0.0, 1.0);
+                d_row[o1 + 2] = (l1 + db).clamp(0.0, 1.0);
+                d_row[o1 + 3] = a_row.map_or(1.0, |ar| f32::from(ar[x0 + 1]) / 255.0);
+            }
+            if has_odd {
+                let x = w - 1;
+                let cx = (x >> 1).min(cw - 1);
+                let u = u_row[cx] as usize;
+                let v = v_row[cx] as usize;
+                let l = lut.y[y_row[x] as usize];
                 let o = x * 4;
-                d_row[o] = r;
-                d_row[o + 1] = g;
-                d_row[o + 2] = b;
-                d_row[o + 3] = 1.0;
+                d_row[o] = (l + lut.cr_r[v]).clamp(0.0, 1.0);
+                d_row[o + 1] = (l + lut.cb_g[u] + lut.cr_g[v]).clamp(0.0, 1.0);
+                d_row[o + 2] = (l + lut.cb_b[u]).clamp(0.0, 1.0);
+                d_row[o + 3] = a_row.map_or(1.0, |ar| f32::from(ar[x]) / 255.0);
             }
         }
         out
     }
 }
 
-/// Decoded video stream held compactly in planar YUV 4:2:0 for O(1) random-access sampling.
-#[derive(Clone, Debug, PartialEq)]
+/// Precomputed 256-entry L1-resident YUV420 -> linear/sRGB f32 lookup tables.
+pub struct YuvRgbLut {
+    pub y: [f32; 256],
+    pub cr_r: [f32; 256],
+    pub cb_g: [f32; 256],
+    pub cr_g: [f32; 256],
+    pub cb_b: [f32; 256],
+}
+
+/// Returns the static BT.601 or BT.709 limited-range YUV->RGB lookup table.
+#[inline]
+pub fn yuv_rgb_lut(bt601: bool) -> &'static YuvRgbLut {
+    use std::sync::OnceLock;
+    fn build(kr_v: f32, kg_u: f32, kg_v: f32, kb_u: f32) -> YuvRgbLut {
+        let inv_y = 1.0_f32 / 219.0_f32;
+        let inv_c = 1.0_f32 / 224.0_f32;
+        let mut lut = YuvRgbLut {
+            y: [0.0; 256],
+            cr_r: [0.0; 256],
+            cb_g: [0.0; 256],
+            cr_g: [0.0; 256],
+            cb_b: [0.0; 256],
+        };
+        for i in 0..256 {
+            lut.y[i] = (i as f32 - 16.0) * inv_y;
+            let c = (i as f32 - 128.0) * inv_c;
+            lut.cr_r[i] = kr_v * c;
+            lut.cb_g[i] = kg_u * c;
+            lut.cr_g[i] = kg_v * c;
+            lut.cb_b[i] = kb_u * c;
+        }
+        lut
+    }
+    static LUT_709: OnceLock<YuvRgbLut> = OnceLock::new();
+    static LUT_601: OnceLock<YuvRgbLut> = OnceLock::new();
+    if bt601 {
+        LUT_601.get_or_init(|| build(1.402, -0.344_136, -0.714_136, 1.772))
+    } else {
+        LUT_709.get_or_init(|| build(1.5748, -0.187_324, -0.468_124, 1.8556))
+    }
+}
+
+/// On-demand / parallel-GOP video frame source backing [`DecodedVideo`].
+pub trait LazyVideoSource: Send + Sync {
+    fn frame_at(&self, t: f64) -> Option<std::sync::Arc<Yuv420Frame>>;
+    fn prefetch_range(&self, min_t: f64, max_t: f64);
+    fn decode_audio(&self) -> Option<AudioClip> {
+        None
+    }
+}
+
+/// Zero-copy handle to a decoded [`Yuv420Frame`] (either borrowed from eager storage or ref-counted from lazy storage).
+pub enum VideoFrameRef<'a> {
+    Borrowed(&'a Yuv420Frame),
+    Owned(std::sync::Arc<Yuv420Frame>),
+}
+
+impl<'a> std::ops::Deref for VideoFrameRef<'a> {
+    type Target = Yuv420Frame;
+    #[inline]
+    fn deref(&self) -> &Yuv420Frame {
+        match self {
+            VideoFrameRef::Borrowed(f) => f,
+            VideoFrameRef::Owned(f) => f,
+        }
+    }
+}
+
+/// Decoded video stream held compactly in planar YUV 4:2:0 for O(1) random-access sampling
+/// (supports both eager `frames` and lazy on-demand / parallel-GOP decoding).
+#[derive(Clone)]
 pub struct DecodedVideo {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
     pub duration: f64,
     pub frames: Vec<Yuv420Frame>,
+    pub(crate) lazy: Option<std::sync::Arc<dyn LazyVideoSource>>,
+}
+
+impl std::fmt::Debug for DecodedVideo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecodedVideo")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("fps", &self.fps)
+            .field("duration", &self.duration)
+            .field("frames_len", &self.frames.len())
+            .field("is_lazy", &self.lazy.is_some())
+            .finish()
+    }
+}
+
+impl PartialEq for DecodedVideo {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width
+            && self.height == other.height
+            && self.fps == other.fps
+            && self.duration == other.duration
+            && self.frames == other.frames
+            && self.lazy.is_some() == other.lazy.is_some()
+    }
 }
 
 impl DecodedVideo {
-    /// Samples the nearest decoded frame at source time `t` (seconds) and converts it to [`ImageF32`].
-    pub fn sample_at(&self, t: f64) -> Option<ImageF32> {
+    /// Creates an eager [`DecodedVideo`] from pre-decoded frames.
+    pub fn from_frames(width: u32, height: u32, fps: f64, duration: f64, frames: Vec<Yuv420Frame>) -> Self {
+        Self { width, height, fps, duration, frames, lazy: None }
+    }
+
+    /// Creates a lazy on-demand [`DecodedVideo`] backed by `source` (0 frames decoded up front).
+    pub fn from_lazy(
+        width: u32,
+        height: u32,
+        fps: f64,
+        duration: f64,
+        source: std::sync::Arc<dyn LazyVideoSource>,
+    ) -> Self {
+        Self { width, height, fps, duration, frames: Vec::new(), lazy: Some(source) }
+    }
+
+    /// Prefetches all frames covering `[min_t, max_t]` (parallel across GOPs when multi-GOP).
+    pub fn prefetch_range(&self, min_t: f64, max_t: f64) {
+        if let Some(ref src) = self.lazy {
+            src.prefetch_range(min_t, max_t);
+        }
+    }
+
+    /// Lazily decodes embedded audio if this video is backed by an MP4 container with an audio track.
+    pub fn decode_audio(&self) -> Option<AudioClip> {
+        self.lazy.as_ref().and_then(|s| s.decode_audio())
+    }
+
+    /// Returns the nearest decoded [`Yuv420Frame`] at source time `t` without copying pixel data.
+    pub fn frame_at(&self, t: f64) -> Option<VideoFrameRef<'_>> {
+        if let Some(ref src) = self.lazy {
+            return src.frame_at(t).map(VideoFrameRef::Owned);
+        }
         if self.frames.is_empty() {
             return None;
         }
@@ -733,6 +876,11 @@ impl DecodedVideo {
                 idx
             }
         };
-        Some(self.frames[chosen].to_image_f32())
+        Some(VideoFrameRef::Borrowed(&self.frames[chosen]))
+    }
+
+    /// Samples the nearest decoded frame at source time `t` (seconds) and converts it to [`ImageF32`].
+    pub fn sample_at(&self, t: f64) -> Option<ImageF32> {
+        self.frame_at(t).map(|f| f.to_image_f32())
     }
 }

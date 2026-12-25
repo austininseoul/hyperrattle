@@ -39,11 +39,22 @@ pub struct Scene3DOptions {
     pub draft_3d: bool,
     pub show_wireframes: bool,
     pub shadow_samples: u32,
+    pub compute_object_ids: bool,
+    pub compute_normals: bool,
 }
 
 impl Default for Scene3DOptions {
     fn default() -> Self {
-        Self { width: 1920, height: 1080, camera_view: CameraView::ActiveCamera, draft_3d: false, show_wireframes: false, shadow_samples: 8 }
+        Self {
+            width: 1920,
+            height: 1080,
+            camera_view: CameraView::ActiveCamera,
+            draft_3d: false,
+            show_wireframes: false,
+            shadow_samples: 8,
+            compute_object_ids: true,
+            compute_normals: true,
+        }
     }
 }
 
@@ -90,7 +101,9 @@ struct ShadowOccluder<'a> {
     image: &'a ImageF32,
     mesh: Option<&'a Mesh3D>,
     geom: OccluderGeom,
-    /// Conservative norm of row 2 of `inv_world` (maps world-space disk radius to local Z margin).
+    /// Conservative norms of rows 0, 1, 2 of `inv_world` (map world-space disk radius to local X/Y/Z margins).
+    local_x_scale: f32,
+    local_y_scale: f32,
     local_z_scale: f32,
 }
 
@@ -198,7 +211,9 @@ fn trace_shadow_ray_hoisted(
                 if lx < nz_min_x || lx > nz_max_x || ly < nz_min_y || ly > nz_max_y {
                     continue;
                 }
-                let occ_sample = if !occ.image.is_empty() {
+                let occ_sample = if occ.image.width == 1 && occ.image.height == 1 && occ.image.data.len() >= 4 {
+                    [occ.image.data[0], occ.image.data[1], occ.image.data[2], occ.image.data[3]]
+                } else if !occ.image.is_empty() {
                     let u = (lx / width).clamp(0.0, 1.0);
                     let v = (ly / height).clamp(0.0, 1.0);
                     occ.image.sample_bilinear_clamped(u * (occ.image.width.saturating_sub(1)) as f32, v * (occ.image.height.saturating_sub(1)) as f32)
@@ -244,9 +259,36 @@ fn trace_shadow_ray_hoisted(
     visibility
 }
 
-/// Evaluates multi-sample jittered disk soft shadow visibility for one light at `(world_pos, world_normal)`.
+fn shadow_rot_lut() -> &'static [(f32, f32); 256] {
+    use std::sync::OnceLock;
+    static LUT: OnceLock<[(f32, f32); 256]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut arr = [(1.0_f32, 0.0_f32); 256];
+        for (i, slot) in arr.iter_mut().enumerate() {
+            let ang = (i as f32 / 256.0) * TAU;
+            *slot = (ang.cos(), ang.sin());
+        }
+        arr
+    })
+}
+
+fn build_disk_offsets(samples: u32) -> Vec<(f32, f32)> {
+    const GOLDEN_ANGLE: f32 = 2.399_963_2;
+    let n = samples.clamp(1, 64);
+    (0..n)
+        .map(|s| {
+            let r = ((s as f32 + 0.5) / (n as f32)).sqrt();
+            let ang = (s as f32) * GOLDEN_ANGLE;
+            (r * ang.cos(), r * ang.sin())
+        })
+        .collect()
+}
+
+/// Evaluates multi-sample jittered disk soft shadow visibility for one light at `(world_pos, world_normal)`
+/// with reusable scratch storage, precomputed local light positions, exact 2D cone-projection culling,
+/// and LUT-rotated Golden-Angle disk sampling (zero heap allocations and zero trig per pixel).
 #[allow(clippy::too_many_arguments)]
-fn compute_soft_shadow_factor(
+fn compute_soft_shadow_factor<'a>(
     world_pos: Vec3,
     world_normal: Vec3,
     receiver_card_idx: usize,
@@ -254,8 +296,11 @@ fn compute_soft_shadow_factor(
     light_idx: usize,
     px: usize,
     py: usize,
-    shadow_samples: u32,
-    occluders: &[ShadowOccluder<'_>],
+    disk_offsets: &[(f32, f32)],
+    rot_lut: &[(f32, f32); 256],
+    occluders: &'a [ShadowOccluder<'a>],
+    local_lights_for_light: &[Vec3],
+    active_occs: &mut Vec<(&'a ShadowOccluder<'a>, Vec3)>,
 ) -> f32 {
     if !light.casts_shadows || light.kind == LightKind::Ambient || occluders.is_empty() || light.shadow_darkness <= 1e-4 {
         return 1.0;
@@ -280,28 +325,55 @@ fn compute_soft_shadow_factor(
         }
     };
 
-    // Bias ray origin toward the light side of the surface to eliminate shadow acne.
     let face_n = if vec3_dot(world_normal, center_dir) >= 0.0 { world_normal } else { vec3_scale(world_normal, -1.0) };
     let origin = vec3_add(world_pos, vec3_scale(face_n, 0.25));
 
-    // Hoist per-occluder `inv_world * origin` once per pixel (instead of 9x) and perform exact
-    // plane-side culling: if `origin` and the entire light disk lie strictly on the same side
-    // of a card plane, no shadow ray in the disk can possibly cross that card.
-    let samples = if light.shadow_diffusion > 1e-4 { shadow_samples.clamp(1, 64) } else { 1 };
-    let mut active_occs: Vec<(&ShadowOccluder<'_>, Vec3)> = Vec::with_capacity(occluders.len());
+    let samples = if light.shadow_diffusion > 1e-4 { disk_offsets.len().max(1) } else { 1 };
     let disk_r = if samples > 1 { light.shadow_diffusion } else { 0.0 };
-    for occ in occluders {
+    active_occs.clear();
+    for (occ_i, occ) in occluders.iter().enumerate() {
         if occ.card_idx == receiver_card_idx {
             continue;
         }
         let local_orig = occ.inv_world.transform_point(origin);
-        if matches!(occ.geom, OccluderGeom::CardPlane { .. }) && light.kind != LightKind::Parallel {
-            let local_light = occ.inv_world.transform_point(light.position);
+        if let OccluderGeom::CardPlane { nz_min_x, nz_min_y, nz_max_x, nz_max_y, .. } = occ.geom
+            && light.kind != LightKind::Parallel
+        {
+            let local_light = local_lights_for_light[occ_i];
             let z_margin = disk_r * occ.local_z_scale + 1e-2;
             let lz_min = local_light[2] - z_margin;
             let lz_max = local_light[2] + z_margin;
             if (local_orig[2] > 1e-3 && lz_min > 1e-3) || (local_orig[2] < -1e-3 && lz_max < -1e-3) {
                 continue;
+            }
+            // Exact conservative 2D cone-projection cull onto the card's z = 0 plane.
+            let oz = local_orig[2];
+            let dlz = local_light[2] - oz;
+            if (oz > 1e-3 && lz_max < -1e-3) || (oz < -1e-3 && lz_min > 1e-3) {
+                let abs_oz = oz.abs();
+                let abs_dlz = dlz.abs();
+                if abs_dlz > z_margin + 1e-4 {
+                    let t_lo = abs_oz / (abs_dlz + z_margin);
+                    let t_hi = (abs_oz / (abs_dlz - z_margin)).min(1.0);
+                    let dlx = local_light[0] - local_orig[0];
+                    let dly = local_light[1] - local_orig[1];
+                    let rx = disk_r * occ.local_x_scale + 1e-2;
+                    let ry = disk_r * occ.local_y_scale + 1e-2;
+                    let dx_lo = dlx - rx;
+                    let dx_hi = dlx + rx;
+                    let lx_lo = local_orig[0] + (dx_lo * t_lo).min(dx_lo * t_hi);
+                    let lx_hi = local_orig[0] + (dx_hi * t_lo).max(dx_hi * t_hi);
+                    if lx_hi < nz_min_x || lx_lo > nz_max_x {
+                        continue;
+                    }
+                    let dy_lo = dly - ry;
+                    let dy_hi = dly + ry;
+                    let ly_lo = local_orig[1] + (dy_lo * t_lo).min(dy_lo * t_hi);
+                    let ly_hi = local_orig[1] + (dy_hi * t_lo).max(dy_hi * t_hi);
+                    if ly_hi < nz_min_y || ly_lo > nz_max_y {
+                        continue;
+                    }
+                }
             }
         }
         active_occs.push((occ, local_orig));
@@ -311,20 +383,18 @@ fn compute_soft_shadow_factor(
     }
 
     if samples == 1 {
-        let vis = trace_shadow_ray_hoisted(center_dir, center_dist, &active_occs);
+        let vis = trace_shadow_ray_hoisted(center_dir, center_dist, active_occs);
         return (1.0 - light.shadow_darkness * (1.0 - vis)).clamp(0.0, 1.0);
     }
 
-    const GOLDEN_ANGLE: f32 = 2.399_963_2;
     let (tangent, bitangent) = build_tangent_basis(center_dir);
-    let rot_offset = hash_pixel(px, py, light_idx) * TAU;
+    let rot_idx = ((hash_pixel(px, py, light_idx) * 256.0) as usize) & 255;
+    let (cr, sr) = rot_lut[rot_idx];
 
     let mut vis_sum = 0.0_f32;
-    for s in 0..samples {
-        let r = ((s as f32 + 0.5) / (samples as f32)).sqrt();
-        let angle = (s as f32) * GOLDEN_ANGLE + rot_offset;
-        let dx = r * angle.cos();
-        let dy = r * angle.sin();
+    for &(ox, oy) in disk_offsets {
+        let dx = ox * cr - oy * sr;
+        let dy = ox * sr + oy * cr;
 
         let (ray_dir, max_t) = match light.kind {
             LightKind::Parallel => {
@@ -345,7 +415,7 @@ fn compute_soft_shadow_factor(
             }
         };
 
-        vis_sum += trace_shadow_ray_hoisted(ray_dir, max_t, &active_occs);
+        vis_sum += trace_shadow_ray_hoisted(ray_dir, max_t, active_occs);
     }
 
     let avg_vis = vis_sum / (samples as f32);
@@ -723,8 +793,12 @@ pub fn render_3d_scene(cards: &[LayerCard3D], lights: &[ResolvedLight], camera: 
     let near = camera.near.max(1e-3);
 
     frame.ensure_depth();
-    frame.ensure_object_ids();
-    frame.ensure_normals();
+    if opts.compute_object_ids {
+        frame.ensure_object_ids();
+    }
+    if opts.compute_normals {
+        frame.ensure_normals();
+    }
 
     // 1. Build shadow occluder table for all shadow-casting cards/meshes.
     let occluders: Vec<ShadowOccluder<'_>> = if opts.draft_3d || lights.iter().all(|l| !l.casts_shadows || l.kind == LightKind::Ambient) {
@@ -738,10 +812,12 @@ pub fn render_3d_scene(cards: &[LayerCard3D], lights: &[ResolvedLight], camera: 
                     return None;
                 }
                 let inv_world = card.world_matrix.inverse()?;
-                let zx = inv_world.transform_dir([1.0, 0.0, 0.0])[2];
-                let zy = inv_world.transform_dir([0.0, 1.0, 0.0])[2];
-                let zz = inv_world.transform_dir([0.0, 0.0, 1.0])[2];
-                let local_z_scale = (zx * zx + zy * zy + zz * zz).sqrt();
+                let ex = inv_world.transform_dir([1.0, 0.0, 0.0]);
+                let ey = inv_world.transform_dir([0.0, 1.0, 0.0]);
+                let ez = inv_world.transform_dir([0.0, 0.0, 1.0]);
+                let local_x_scale = (ex[0] * ex[0] + ey[0] * ey[0] + ez[0] * ez[0]).sqrt();
+                let local_y_scale = (ex[1] * ex[1] + ey[1] * ey[1] + ez[1] * ez[1]).sqrt();
+                let local_z_scale = (ex[2] * ex[2] + ey[2] * ey[2] + ez[2] * ez[2]).sqrt();
                 if let Some(ref mesh) = card.mesh3d {
                     let (aabb_min, aabb_max) = mesh.bounds()?;
                     Some(ShadowOccluder {
@@ -752,6 +828,8 @@ pub fn render_3d_scene(cards: &[LayerCard3D], lights: &[ResolvedLight], camera: 
                         image: &card.image,
                         mesh: Some(mesh),
                         geom: OccluderGeom::Mesh { aabb_min, aabb_max },
+                        local_x_scale,
+                        local_y_scale,
                         local_z_scale,
                     })
                 } else if card.width > 0.0 && card.height > 0.0 {
@@ -789,6 +867,8 @@ pub fn render_3d_scene(cards: &[LayerCard3D], lights: &[ResolvedLight], camera: 
                             nz_max_x,
                             nz_max_y,
                         },
+                        local_x_scale,
+                        local_y_scale,
                         local_z_scale,
                     })
                 } else {
@@ -918,186 +998,269 @@ pub fn render_3d_scene(cards: &[LayerCard3D], lights: &[ResolvedLight], camera: 
     if !screen_tris.is_empty() {
         let shadow_samples = opts.shadow_samples.max(1);
         let draft_3d = opts.draft_3d;
+        let disk_offsets = build_disk_offsets(shadow_samples);
+        let rot_lut = shadow_rot_lut();
+        let local_lights: Vec<Vec<Vec3>> = lights
+            .iter()
+            .map(|l| occluders.iter().map(|occ| occ.inv_world.transform_point(l.position)).collect())
+            .collect();
 
         let color_data = &mut frame.color.data;
         let depth_data = frame.depth.as_mut().expect("depth ensured");
-        let ids_data = frame.object_ids.as_mut().expect("object_ids ensured");
-        let norms_data = frame.normals.as_mut().expect("normals ensured");
+        let ids_opt = frame.object_ids.as_deref_mut();
+        let norms_opt = frame.normals.as_deref_mut();
 
-        color_data
-            .par_chunks_exact_mut(width * 4)
-            .zip(depth_data.par_chunks_exact_mut(width))
-            .zip(ids_data.par_chunks_exact_mut(width))
-            .zip(norms_data.par_chunks_exact_mut(width))
-            .enumerate()
-            .for_each(|(y, (((color_row, depth_row), id_row), norm_row))| {
-                let py = y as f32 + 0.5;
-
-                // Collect triangles active on this scanline.
-                let mut row_tris: Vec<&CardScreenTri> = Vec::new();
-                for tri in &screen_tris {
-                    if y >= tri.min_y && y <= tri.max_y {
-                        row_tris.push(tri);
-                    }
+        let proc_row = |y: usize,
+                        color_row: &mut [f32],
+                        depth_row: &mut [f32],
+                        mut id_row: Option<&mut [u32]>,
+                        mut norm_row: Option<&mut [Vec3]>| {
+            let py = y as f32 + 0.5;
+            let mut row_tris: Vec<&CardScreenTri> = Vec::with_capacity(screen_tris.len());
+            let mut row_x0 = width;
+            let mut row_x1 = 0usize;
+            for tri in &screen_tris {
+                if y >= tri.min_y && y <= tri.max_y {
+                    row_tris.push(tri);
+                    row_x0 = row_x0.min(tri.min_x);
+                    row_x1 = row_x1.max(tri.max_x);
                 }
-                if row_tris.is_empty() {
-                    return;
-                }
+            }
+            if row_tris.is_empty() || row_x0 > row_x1 {
+                return;
+            }
 
-                let mut hits: Vec<FragmentHit> = Vec::with_capacity(8);
-                let mut shadow_factors: Vec<f32> = vec![1.0; lights.len()];
+            let mut hits: Vec<FragmentHit> = Vec::with_capacity(8);
+            let mut shadow_factors: Vec<f32> = vec![1.0; lights.len()];
+            let mut active_occs: Vec<(&ShadowOccluder<'_>, Vec3)> = Vec::with_capacity(occluders.len());
 
-                for x in 0..width {
-                    let px = x as f32 + 0.5;
-                    let prev_depth = depth_row[x];
-                    hits.clear();
+            for x in row_x0..=row_x1 {
+                let px = x as f32 + 0.5;
+                let prev_depth = depth_row[x];
+                hits.clear();
 
-                    for tri in &row_tris {
-                        if x < tri.min_x || x > tri.max_x {
-                            continue;
-                        }
-
-                        let w0 = edge_fn(tri.sx[1], tri.sy[1], tri.sx[2], tri.sy[2], px, py) * tri.inv_area;
-                        if w0 < -1e-5 {
-                            continue;
-                        }
-                        let w1 = edge_fn(tri.sx[2], tri.sy[2], tri.sx[0], tri.sy[0], px, py) * tri.inv_area;
-                        if w1 < -1e-5 {
-                            continue;
-                        }
-                        let w2 = 1.0 - w0 - w1;
-                        if w2 < -1e-5 {
-                            continue;
-                        }
-
-                        let p0 = w0 * tri.inv_w[0];
-                        let p1 = w1 * tri.inv_w[1];
-                        let p2 = w2 * tri.inv_w[2];
-                        let inv_w_sum = p0 + p1 + p2;
-                        if inv_w_sum <= 1e-9 {
-                            continue;
-                        }
-                        let w_interp = 1.0 / inv_w_sum;
-                        let z_cam = (p0 * tri.cam_z[0] + p1 * tri.cam_z[1] + p2 * tri.cam_z[2]) * w_interp;
-
-                        if z_cam < near || z_cam >= prev_depth {
-                            continue;
-                        }
-
-                        // Avoid double-hitting the shared diagonal of the same card.
-                        if hits.iter().any(|h| h.card_idx == tri.card_idx) {
-                            continue;
-                        }
-
-                        let card = &cards[tri.card_idx];
-                        let u = ((p0 * tri.uv[0][0] + p1 * tri.uv[1][0] + p2 * tri.uv[2][0]) * w_interp).clamp(0.0, 1.0);
-                        let v = ((p0 * tri.uv[0][1] + p1 * tri.uv[1][1] + p2 * tri.uv[2][1]) * w_interp).clamp(0.0, 1.0);
-
-                        let sx_tex = u * (card.image.width.saturating_sub(1)) as f32;
-                        let sy_tex = v * (card.image.height.saturating_sub(1)) as f32;
-                        let sample = card.image.sample_bilinear_clamped(sx_tex, sy_tex);
-                        let alpha = (sample[3] * card.opacity).clamp(0.0, 1.0);
-                        if alpha <= 1e-4 {
-                            continue;
-                        }
-
-                        let wp = [
-                            (p0 * tri.world_pos[0][0] + p1 * tri.world_pos[1][0] + p2 * tri.world_pos[2][0]) * w_interp,
-                            (p0 * tri.world_pos[0][1] + p1 * tri.world_pos[1][1] + p2 * tri.world_pos[2][1]) * w_interp,
-                            (p0 * tri.world_pos[0][2] + p1 * tri.world_pos[1][2] + p2 * tri.world_pos[2][2]) * w_interp,
-                        ];
-
-                        hits.push(FragmentHit {
-                            z_cam,
-                            card_idx: tri.card_idx,
-                            world_pos: wp,
-                            world_normal: tri.world_normal,
-                            raw_rgba: [sample[0], sample[1], sample[2], alpha],
-                        });
-                    }
-
-                    if hits.is_empty() {
+                for tri in &row_tris {
+                    if x < tri.min_x || x > tri.max_x {
                         continue;
                     }
 
-                    // Sort hits front-to-back (smallest z_cam first) so opaque front cards
-                    // early-cull occluded hits before expensive shadow ray tracing.
-                    if hits.len() > 1 {
-                        hits.sort_by(|a, b| a.z_cam.total_cmp(&b.z_cam));
+                    let w0 = edge_fn(tri.sx[1], tri.sy[1], tri.sx[2], tri.sy[2], px, py) * tri.inv_area;
+                    if w0 < -1e-5 {
+                        continue;
+                    }
+                    let w1 = edge_fn(tri.sx[2], tri.sy[2], tri.sx[0], tri.sy[0], px, py) * tri.inv_area;
+                    if w1 < -1e-5 {
+                        continue;
+                    }
+                    let w2 = 1.0 - w0 - w1;
+                    if w2 < -1e-5 {
+                        continue;
                     }
 
-                    let mut visible_count = 0usize;
-                    let mut cum_alpha = 0.0_f32;
-                    for hit in &hits {
-                        visible_count += 1;
-                        let mode = cards[hit.card_idx].blend_mode;
-                        // Non-Normal blend modes may depend on background color; only early-cull on opaque Normal.
-                        if mode == BlendMode::Normal {
-                            cum_alpha = cum_alpha + (1.0 - cum_alpha) * hit.raw_rgba[3];
-                            if cum_alpha >= 0.999 {
-                                break;
-                            }
+                    let p0 = w0 * tri.inv_w[0];
+                    let p1 = w1 * tri.inv_w[1];
+                    let p2 = w2 * tri.inv_w[2];
+                    let inv_w_sum = p0 + p1 + p2;
+                    if inv_w_sum <= 1e-9 {
+                        continue;
+                    }
+                    let w_interp = 1.0 / inv_w_sum;
+                    let z_cam = (p0 * tri.cam_z[0] + p1 * tri.cam_z[1] + p2 * tri.cam_z[2]) * w_interp;
+
+                    if z_cam < near || z_cam >= prev_depth {
+                        continue;
+                    }
+
+                    if hits.iter().any(|h| h.card_idx == tri.card_idx) {
+                        continue;
+                    }
+
+                    let card = &cards[tri.card_idx];
+                    let sample = if card.image.width == 1 && card.image.height == 1 && card.image.data.len() >= 4 {
+                        [card.image.data[0], card.image.data[1], card.image.data[2], card.image.data[3]]
+                    } else {
+                        let u = ((p0 * tri.uv[0][0] + p1 * tri.uv[1][0] + p2 * tri.uv[2][0]) * w_interp).clamp(0.0, 1.0);
+                        let v = ((p0 * tri.uv[0][1] + p1 * tri.uv[1][1] + p2 * tri.uv[2][1]) * w_interp).clamp(0.0, 1.0);
+                        let sx_tex = u * (card.image.width.saturating_sub(1)) as f32;
+                        let sy_tex = v * (card.image.height.saturating_sub(1)) as f32;
+                        card.image.sample_bilinear_clamped(sx_tex, sy_tex)
+                    };
+                    let alpha = (sample[3] * card.opacity).clamp(0.0, 1.0);
+                    if alpha <= 1e-4 {
+                        continue;
+                    }
+
+                    let wp = [
+                        (p0 * tri.world_pos[0][0] + p1 * tri.world_pos[1][0] + p2 * tri.world_pos[2][0]) * w_interp,
+                        (p0 * tri.world_pos[0][1] + p1 * tri.world_pos[1][1] + p2 * tri.world_pos[2][1]) * w_interp,
+                        (p0 * tri.world_pos[0][2] + p1 * tri.world_pos[1][2] + p2 * tri.world_pos[2][2]) * w_interp,
+                    ];
+
+                    hits.push(FragmentHit {
+                        z_cam,
+                        card_idx: tri.card_idx,
+                        world_pos: wp,
+                        world_normal: tri.world_normal,
+                        raw_rgba: [sample[0], sample[1], sample[2], alpha],
+                    });
+                }
+
+                if hits.is_empty() {
+                    continue;
+                }
+
+                if hits.len() > 1 {
+                    hits.sort_by(|a, b| a.z_cam.total_cmp(&b.z_cam));
+                }
+
+                let mut visible_count = 0usize;
+                let mut cum_alpha = 0.0_f32;
+                for hit in &hits {
+                    visible_count += 1;
+                    let mode = cards[hit.card_idx].blend_mode;
+                    if mode == BlendMode::Normal {
+                        cum_alpha = cum_alpha + (1.0 - cum_alpha) * hit.raw_rgba[3];
+                        if cum_alpha >= 0.999 {
+                            break;
                         }
                     }
+                }
 
-                    let c_idx = x * 4;
-                    let mut acc = if cum_alpha >= 0.999 {
-                        [0.0, 0.0, 0.0, 0.0]
+                let c_idx = x * 4;
+                let mut acc = if cum_alpha >= 0.999 {
+                    [0.0, 0.0, 0.0, 0.0]
+                } else {
+                    [color_row[c_idx], color_row[c_idx + 1], color_row[c_idx + 2], color_row[c_idx + 3]]
+                };
+
+                for hit in hits[..visible_count].iter().rev() {
+                    let card = &cards[hit.card_idx];
+                    let shaded_rgb = if lights.is_empty() {
+                        [hit.raw_rgba[0], hit.raw_rgba[1], hit.raw_rgba[2]]
                     } else {
-                        [color_row[c_idx], color_row[c_idx + 1], color_row[c_idx + 2], color_row[c_idx + 3]]
+                        if !draft_3d && card.material.accepts_shadows && !occluders.is_empty() {
+                            for (l_idx, light) in lights.iter().enumerate() {
+                                shadow_factors[l_idx] = compute_soft_shadow_factor(
+                                    hit.world_pos,
+                                    hit.world_normal,
+                                    hit.card_idx,
+                                    light,
+                                    l_idx,
+                                    x,
+                                    y,
+                                    &disk_offsets,
+                                    rot_lut,
+                                    &occluders,
+                                    &local_lights[l_idx],
+                                    &mut active_occs,
+                                );
+                            }
+                        } else {
+                            shadow_factors.fill(1.0);
+                        }
+
+                        shade_surface_point(
+                            [hit.raw_rgba[0], hit.raw_rgba[1], hit.raw_rgba[2]],
+                            hit.world_pos,
+                            hit.world_normal,
+                            camera.position,
+                            &card.material,
+                            lights,
+                            &shadow_factors,
+                        )
                     };
 
-                    // Composite visible hits back-to-front (from visible_count - 1 down to 0).
-                    for hit in hits[..visible_count].iter().rev() {
-                        let card = &cards[hit.card_idx];
-                        let shaded_rgb = if lights.is_empty() {
-                            [hit.raw_rgba[0], hit.raw_rgba[1], hit.raw_rgba[2]]
-                        } else {
-                            if !draft_3d && card.material.accepts_shadows && !occluders.is_empty() {
-                                for (l_idx, light) in lights.iter().enumerate() {
-                                    shadow_factors[l_idx] = compute_soft_shadow_factor(
-                                        hit.world_pos,
-                                        hit.world_normal,
-                                        hit.card_idx,
-                                        light,
-                                        l_idx,
-                                        x,
-                                        y,
-                                        shadow_samples,
-                                        &occluders,
-                                    );
-                                }
-                            } else {
-                                shadow_factors.fill(1.0);
-                            }
-
-                            shade_surface_point(
-                                [hit.raw_rgba[0], hit.raw_rgba[1], hit.raw_rgba[2]],
-                                hit.world_pos,
-                                hit.world_normal,
-                                camera.position,
-                                &card.material,
-                                lights,
-                                &shadow_factors,
-                            )
-                        };
-
-                        let src = [shaded_rgb[0], shaded_rgb[1], shaded_rgb[2], hit.raw_rgba[3]];
-                        acc = composite_pixel(acc, src, card.blend_mode);
-                    }
-
-                    color_row[c_idx] = acc[0];
-                    color_row[c_idx + 1] = acc[1];
-                    color_row[c_idx + 2] = acc[2];
-                    color_row[c_idx + 3] = acc[3];
-
-                    // Frontmost visible hit populates Z-depth, object ID, and world normal AOVs.
-                    let front = &hits[0];
-                    depth_row[x] = front.z_cam;
-                    id_row[x] = cards[front.card_idx].layer_uid as u32;
-                    norm_row[x] = front.world_normal;
+                    let src = [shaded_rgb[0], shaded_rgb[1], shaded_rgb[2], hit.raw_rgba[3]];
+                    acc = composite_pixel(acc, src, card.blend_mode);
                 }
-            });
+
+                color_row[c_idx] = acc[0];
+                color_row[c_idx + 1] = acc[1];
+                color_row[c_idx + 2] = acc[2];
+                color_row[c_idx + 3] = acc[3];
+
+                let front = &hits[0];
+                depth_row[x] = front.z_cam;
+                if let Some(ref mut idr) = id_row {
+                    idr[x] = cards[front.card_idx].layer_uid as u32;
+                }
+                if let Some(ref mut nr) = norm_row {
+                    nr[x] = front.world_normal;
+                }
+            }
+        };
+
+        let use_par = rayon::current_thread_index().is_none() && height >= 16;
+        match (ids_opt, norms_opt) {
+            (Some(ids_data), Some(norms_data)) => {
+                if use_par {
+                    color_data
+                        .par_chunks_exact_mut(width * 4)
+                        .zip(depth_data.par_chunks_exact_mut(width))
+                        .zip(ids_data.par_chunks_exact_mut(width))
+                        .zip(norms_data.par_chunks_exact_mut(width))
+                        .enumerate()
+                        .for_each(|(y, (((c, d), id), n))| proc_row(y, c, d, Some(id), Some(n)));
+                } else {
+                    color_data
+                        .chunks_exact_mut(width * 4)
+                        .zip(depth_data.chunks_exact_mut(width))
+                        .zip(ids_data.chunks_exact_mut(width))
+                        .zip(norms_data.chunks_exact_mut(width))
+                        .enumerate()
+                        .for_each(|(y, (((c, d), id), n))| proc_row(y, c, d, Some(id), Some(n)));
+                }
+            }
+            (Some(ids_data), None) => {
+                if use_par {
+                    color_data
+                        .par_chunks_exact_mut(width * 4)
+                        .zip(depth_data.par_chunks_exact_mut(width))
+                        .zip(ids_data.par_chunks_exact_mut(width))
+                        .enumerate()
+                        .for_each(|(y, ((c, d), id))| proc_row(y, c, d, Some(id), None));
+                } else {
+                    color_data
+                        .chunks_exact_mut(width * 4)
+                        .zip(depth_data.chunks_exact_mut(width))
+                        .zip(ids_data.chunks_exact_mut(width))
+                        .enumerate()
+                        .for_each(|(y, ((c, d), id))| proc_row(y, c, d, Some(id), None));
+                }
+            }
+            (None, Some(norms_data)) => {
+                if use_par {
+                    color_data
+                        .par_chunks_exact_mut(width * 4)
+                        .zip(depth_data.par_chunks_exact_mut(width))
+                        .zip(norms_data.par_chunks_exact_mut(width))
+                        .enumerate()
+                        .for_each(|(y, ((c, d), n))| proc_row(y, c, d, None, Some(n)));
+                } else {
+                    color_data
+                        .chunks_exact_mut(width * 4)
+                        .zip(depth_data.chunks_exact_mut(width))
+                        .zip(norms_data.chunks_exact_mut(width))
+                        .enumerate()
+                        .for_each(|(y, ((c, d), n))| proc_row(y, c, d, None, Some(n)));
+                }
+            }
+            (None, None) => {
+                if use_par {
+                    color_data
+                        .par_chunks_exact_mut(width * 4)
+                        .zip(depth_data.par_chunks_exact_mut(width))
+                        .enumerate()
+                        .for_each(|(y, (c, d))| proc_row(y, c, d, None, None));
+                } else {
+                    color_data
+                        .chunks_exact_mut(width * 4)
+                        .zip(depth_data.chunks_exact_mut(width))
+                        .enumerate()
+                        .for_each(|(y, (c, d))| proc_row(y, c, d, None, None));
+                }
+            }
+        }
     }
 
     // 5. Optional optical Depth-of-Field iris bokeh pass.
@@ -1162,7 +1325,7 @@ mod tests {
             mesh3d: None,
         };
 
-        let opts = Scene3DOptions { width: w, height: h, camera_view: CameraView::ActiveCamera, draft_3d: false, show_wireframes: false, shadow_samples: 1 };
+        let opts = Scene3DOptions { width: w, height: h, camera_view: CameraView::ActiveCamera, draft_3d: false, show_wireframes: false, shadow_samples: 1, ..Default::default() };
         let mut frame = RenderFrame::new(w, h);
         render_3d_scene(&[red_card, blue_card], &[], &cam, &opts, &mut frame);
 
@@ -1238,7 +1401,7 @@ mod tests {
             shadow_diffusion: 20.0,
         };
 
-        let opts = Scene3DOptions { width: w, height: h, camera_view: CameraView::ActiveCamera, draft_3d: false, show_wireframes: false, shadow_samples: 24 };
+        let opts = Scene3DOptions { width: w, height: h, camera_view: CameraView::ActiveCamera, draft_3d: false, show_wireframes: false, shadow_samples: 24, ..Default::default() };
         let mut frame = RenderFrame::new(w, h);
         render_3d_scene(&[receiver, blocker], &[light], &cam, &opts, &mut frame);
 
@@ -1268,7 +1431,7 @@ mod tests {
         let h = 128_u32;
         let comp = Comp::new(1, "WireComp", w, h, FrameRate::FPS_30, 1.0);
         let cam = build_camera_state(&comp, CameraView::Custom1, w, h, 0.0);
-        let opts = Scene3DOptions { width: w, height: h, camera_view: CameraView::Custom1, draft_3d: true, show_wireframes: true, shadow_samples: 1 };
+        let opts = Scene3DOptions { width: w, height: h, camera_view: CameraView::Custom1, draft_3d: true, show_wireframes: true, shadow_samples: 1, ..Default::default() };
         let mut frame = RenderFrame::new(w, h);
         render_3d_scene(&[], &[], &cam, &opts, &mut frame);
 
@@ -1341,7 +1504,7 @@ mod tests {
             shadow_diffusion: 0.0,
         };
 
-        let opts = Scene3DOptions { width: w, height: h, camera_view: CameraView::ActiveCamera, draft_3d: false, show_wireframes: false, shadow_samples: 1 };
+        let opts = Scene3DOptions { width: w, height: h, camera_view: CameraView::ActiveCamera, draft_3d: false, show_wireframes: false, shadow_samples: 1, ..Default::default() };
         let mut frame = RenderFrame::new(w, h);
         render_3d_scene(&[receiver, blocker], &[light], &cam, &opts, &mut frame);
 

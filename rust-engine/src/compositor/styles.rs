@@ -209,7 +209,7 @@ pub fn apply_layer_styles(
 
 /// Applies all enabled `LayerStyle`s to `layer_image` at `time`, scaling pixel distances/sizes
 /// by `scale` for native reduced-resolution preview evaluation.
-fn max_style_pad(styles: &[LayerStyle], time: f64, scale: f32) -> Option<usize> {
+pub(crate) fn max_style_pad(styles: &[LayerStyle], time: f64, scale: f32) -> Option<usize> {
     let mut pad: f32 = 0.0;
     for s in styles {
         if !s.enabled() {

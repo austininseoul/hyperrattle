@@ -195,7 +195,8 @@ fn positional_args(args: &[String], value_flags: &[&str]) -> Vec<String> {
 
 fn load_session(path: &str, io: &IoPolicy) -> Result<StudioSession, String> {
     let raw = io.read_to_string(path)?;
-    let mut proj = Project::load_ecproj_str(&raw)?;
+    let p = PathBuf::from(path);
+    let mut proj = Project::load_ecproj_str_with_io(&raw, p.parent(), None, io)?;
     proj.file_path = Some(PathBuf::from(path));
     let mut sess = StudioSession::with_io(io.clone());
     sess.project = proj;
@@ -576,12 +577,48 @@ fn cmd_render(args: &[String], io: &IoPolicy, json_out: bool) -> Result<(), Stri
         return Ok(());
     }
 
-    // Video / sequence / audio render via Render Queue
+    // Video / sequence / audio render
     let fmt = if let Some(f) = fmt_flag {
         OutputFormat::from_name(f).ok_or_else(|| format!("Unknown --format '{f}'"))?
     } else {
         OutputFormat::from_name(&ext).unwrap_or(OutputFormat::H264Mp4)
     };
+    if !force_queue && fmt == OutputFormat::H264Mp4 && max_side == 0 {
+        let comp = sess
+            .project
+            .comp_by_id(comp_id)
+            .ok_or_else(|| format!("Composition {comp_id} not found"))?;
+        let fps = comp.frame_rate.as_f64().clamp(1.0, 240.0);
+        let start = comp.work_area_start.max(0.0);
+        let dur = comp.work_area_duration.max(1.0 / fps).min((comp.duration - start).max(1.0 / fps));
+        let count = ((dur * fps - 1e-6).ceil() as usize).max(1);
+        let times: Vec<f64> = (0..count).map(|i| start + i as f64 / fps).collect();
+        let audio_clip = rattlefx_engine::model::AudioClip::silence(48_000, 2, dur);
+        let (bytes, w, h, render_ms, encode_ms) = sess.render_mp4_h264_streaming_with_config(
+            comp_id,
+            &times,
+            fps,
+            Some(&audio_clip),
+            &render_opts,
+            &rattlefx_engine::export::VideoEncodeConfig::default(),
+            None,
+        )?;
+        let written = sess.io.write_bytes(out_path, &bytes)?;
+        if json_out {
+            println!("{}", json!({
+                "path": written.display().to_string(),
+                "width": w,
+                "height": h,
+                "frames": count,
+                "bytes": bytes.len(),
+                "renderMs": render_ms,
+                "encodeMs": encode_ms,
+            }));
+        } else {
+            println!("Rendered {count} frames ({w}x{h}) -> {} ({} bytes, render {render_ms:.1}ms, encode {encode_ms:.1}ms)", written.display(), bytes.len());
+        }
+        return Ok(());
+    }
     let resolved = sess.io.check_write(out_path)?;
     sess.project.render_queue.clear();
     let item_id = sess.project.alloc_uid();

@@ -598,28 +598,35 @@ pub fn apply(
 
             let sigma1 = (radius * 0.384).max(0.5);
             let sigma2 = (sigma1 * 2.2).min(48.0);
-            let r1 = (sigma1 * 2.6).ceil().clamp(1.0, 48.0) as i32;
-            let r2 = (sigma2 * 2.6).ceil().clamp(1.0, 48.0) as i32;
-            let k1 = crate::model::kernels::gaussian_weights(sigma1, r1);
-            let k2 = crate::model::kernels::gaussian_weights(sigma2, r2);
+            if input.is_empty() {
+                return Some(input.clone());
+            }
+            let iw = input.width as usize;
+            let ih = input.height as usize;
+            let b = crate::model::kernels::nonzero_bounds(&input.data, iw, ih, 4);
+            let Some([bx0, by0, bx1, by1]) = b else {
+                return Some(if comp_orig == 2 {
+                    ImageF32::new(input.width, input.height)
+                } else {
+                    input.clone()
+                });
+            };
 
-            // Fused 6-dispatch GPU Glow (1 upload + 1 readback) when GPU is active in Full quality.
+            // Fused 6-dispatch GPU Glow (1 upload + 1 readback) only when a GPU adapter is active.
             if crate::model::kernels::active_quality() == crate::model::kernels::RenderQuality::Full
-                && !input.is_empty()
+                && crate::gpu::should_dispatch_gpu(iw * ih)
             {
-                let iw = input.width as usize;
-                let ih = input.height as usize;
-                let b = crate::model::kernels::nonzero_bounds(&input.data, iw, ih, 4);
+                let r1 = (sigma1 * 2.6).ceil().clamp(1.0, 48.0) as i32;
+                let r2 = (sigma2 * 2.6).ceil().clamp(1.0, 48.0) as i32;
+                let k1 = crate::model::kernels::gaussian_weights(sigma1, r1);
+                let k2 = crate::model::kernels::gaussian_weights(sigma2, r2);
                 let make_roi = |rad: usize| -> [usize; 4] {
-                    match b {
-                        Some([bx0, by0, bx1, by1]) => [
-                            bx0.saturating_sub(rad + 1),
-                            by0.saturating_sub(rad + 1),
-                            (bx1 + rad + 1).min(iw),
-                            (by1 + rad + 1).min(ih),
-                        ],
-                        None => [0, 0, 0, 0],
-                    }
+                    [
+                        bx0.saturating_sub(rad + 1),
+                        by0.saturating_sub(rad + 1),
+                        (bx1 + rad + 1).min(iw),
+                        (by1 + rad + 1).min(ih),
+                    ]
                 };
                 let gpu_params = crate::gpu::GpuGlowParams {
                     based_on,
@@ -643,104 +650,159 @@ pub fn apply(
                 }
             }
 
-            // Bright-pass extraction (matching AE 2026 HDR behavior) — row-parallel.
-            let mut bright = ImageF32::new(input.width, input.height);
-            let row_len = (input.width as usize * 4).max(4);
-            bright.data.par_chunks_mut(row_len).zip(input.data.par_chunks(row_len)).for_each(|(brow, irow)| {
-                for (bp, p) in brow.chunks_exact_mut(4).zip(irow.chunks_exact(4)) {
-                    let p = [p[0], p[1], p[2], p[3]];
+            // Compute bright-pass + dual-radius halos strictly inside the padded non-zero ROI.
+            let pad = (sigma2 * 3.5).ceil() as usize + 2;
+            let rx0 = bx0.saturating_sub(pad);
+            let ry0 = by0.saturating_sub(pad);
+            let rx1 = (bx1 + pad).min(iw);
+            let ry1 = (by1 + pad).min(ih);
+            let rw = rx1 - rx0;
+            let rh = ry1 - ry0;
+            let full_row = iw * 4;
+            let roi_row = rw * 4;
+
+            let mut bright = vec![0.0_f32; rw * rh * 4];
+            let par = rayon::current_thread_index().is_none() && rw * rh >= 65_536;
+            let extract_row = |(ry, brow): (usize, &mut [f32])| {
+                let y = ry0 + ry;
+                if y < by0 || y >= by1 {
+                    return;
+                }
+                let irow = &input.data[y * full_row..(y + 1) * full_row];
+                let sx0 = bx0 - rx0;
+                let sx1 = bx1 - rx0;
+                for rx in sx0..sx1 {
+                    let x = rx0 + rx;
+                    let io = x * 4;
+                    let bo = rx * 4;
+                    let p = [irow[io], irow[io + 1], irow[io + 2], irow[io + 3]];
                     if based_on == 1 {
                         let a = (p[3] - thresh).max(0.0);
-                        bp[0] = col_a[0] * a;
-                        bp[1] = col_a[1] * a;
-                        bp[2] = col_a[2] * a;
-                        bp[3] = a;
+                        brow[bo] = col_a[0] * a;
+                        brow[bo + 1] = col_a[1] * a;
+                        brow[bo + 2] = col_a[2] * a;
+                        brow[bo + 3] = a;
                     } else if color_mode == 1 {
                         let l = luma601(p);
                         if l > thresh {
                             let t = ((l - thresh) / (1.0 - thresh).max(0.05)).clamp(0.0, 1.0);
                             let excess = (l - thresh) * 1.6;
-                            bp[0] = (col_b[0] + (col_a[0] - col_b[0]) * t) * excess;
-                            bp[1] = (col_b[1] + (col_a[1] - col_b[1]) * t) * excess;
-                            bp[2] = (col_b[2] + (col_a[2] - col_b[2]) * t) * excess;
-                            bp[3] = p[3];
+                            brow[bo] = (col_b[0] + (col_a[0] - col_b[0]) * t) * excess;
+                            brow[bo + 1] = (col_b[1] + (col_a[1] - col_b[1]) * t) * excess;
+                            brow[bo + 2] = (col_b[2] + (col_a[2] - col_b[2]) * t) * excess;
+                            brow[bo + 3] = p[3];
                         }
                     } else {
                         for c in 0..3 {
                             if p[c] > thresh {
-                                bp[c] = (p[c] - thresh) / (1.0 - thresh * 0.5).max(0.25);
+                                brow[bo + c] = (p[c] - thresh) / (1.0 - thresh * 0.5).max(0.25);
                             }
                         }
-                        bp[3] = p[3];
+                        brow[bo + 3] = p[3];
                     }
                 }
-            });
-
-            // Multi-radius separable Gaussian halo (tight core + wide scatter), sharing `row_extents`.
-            let iw = bright.width as usize;
-            let ih = bright.height as usize;
-            let extents = crate::model::kernels::row_extents(&bright.data, iw, ih, 4);
-            let halo1 = ImageF32 {
-                width: bright.width,
-                height: bright.height,
-                data: crate::model::kernels::convolve_separable_with_extents(
-                    &bright.data,
-                    iw,
-                    ih,
-                    4,
-                    Some(&k1),
-                    Some(&k1),
-                    crate::model::kernels::Edge::Clamp,
-                    &extents,
-                ),
             };
-            let halo2 = ImageF32 {
-                width: bright.width,
-                height: bright.height,
-                data: crate::model::kernels::convolve_separable_with_extents(
-                    &bright.data,
-                    iw,
-                    ih,
-                    4,
-                    Some(&k2),
-                    Some(&k2),
-                    crate::model::kernels::Edge::Clamp,
-                    &extents,
-                ),
+            if par {
+                bright.par_chunks_exact_mut(roi_row).enumerate().for_each(extract_row);
+            } else {
+                bright.chunks_exact_mut(roi_row).enumerate().for_each(extract_row);
+            }
+
+            let (halo1, halo2) = if rw * rh <= 200_000 {
+                let r1 = (sigma1 * 2.6).ceil().clamp(1.0, 48.0) as i32;
+                let r2 = (sigma2 * 2.6).ceil().clamp(1.0, 48.0) as i32;
+                let k1 = crate::model::kernels::gaussian_weights(sigma1, r1);
+                let k2 = crate::model::kernels::gaussian_weights(sigma2, r2);
+                (
+                    crate::model::kernels::convolve_separable(
+                        &bright,
+                        rw,
+                        rh,
+                        4,
+                        Some(&k1),
+                        Some(&k1),
+                        crate::model::kernels::Edge::Clamp,
+                    ),
+                    crate::model::kernels::convolve_separable(
+                        &bright,
+                        rw,
+                        rh,
+                        4,
+                        Some(&k2),
+                        Some(&k2),
+                        crate::model::kernels::Edge::Clamp,
+                    ),
+                )
+            } else {
+                (
+                    crate::model::kernels::gaussian_blur_4ch(
+                        &bright,
+                        rw,
+                        rh,
+                        sigma1,
+                        sigma1,
+                        crate::model::kernels::Edge::Clamp,
+                    ),
+                    crate::model::kernels::gaussian_blur_4ch(
+                        &bright,
+                        rw,
+                        rh,
+                        sigma2,
+                        sigma2,
+                        crate::model::kernels::Edge::Clamp,
+                    ),
+                )
             };
 
-            let mut out = ImageF32::new(input.width, input.height);
-            out.data
-                .par_chunks_mut(row_len)
-                .zip(input.data.par_chunks(row_len))
-                .zip(halo1.data.par_chunks(row_len).zip(halo2.data.par_chunks(row_len)))
-                .for_each(|((orow, irow), (h1row, h2row))| {
-                    for (((op_px, o), h1), h2) in orow
-                        .chunks_exact_mut(4)
-                        .zip(irow.chunks_exact(4))
-                        .zip(h1row.chunks_exact(4))
-                        .zip(h2row.chunks_exact(4))
-                    {
-                        let g = [
-                            (h1[0] * 0.65 + h2[0] * 0.35) * intensity,
-                            (h1[1] * 0.65 + h2[1] * 0.35) * intensity,
-                            (h1[2] * 0.65 + h2[2] * 0.35) * intensity,
-                            (h1[3] * 0.65 + h2[3] * 0.35).clamp(0.0, 1.0),
-                        ];
-                        if comp_orig == 2 {
-                            op_px.copy_from_slice(&g);
-                        } else {
-                            for c in 0..3 {
-                                op_px[c] = match op {
-                                    1 => 1.0 - (1.0 - o[c].min(1.0)) * (1.0 - g[c].min(1.0)) + (o[c] - 1.0).max(0.0) + (g[c] - 1.0).max(0.0),
-                                    2 => o[c].max(g[c]),
-                                    _ => o[c] + g[c],
-                                };
-                            }
-                            op_px[3] = o[3].max(g[3]).clamp(0.0, 1.0);
+            let mut out = if comp_orig == 2 {
+                ImageF32::new(input.width, input.height)
+            } else {
+                input.clone()
+            };
+            let comp_row = |(ry, orow): (usize, &mut [f32])| {
+                let y = ry0 + ry;
+                let irow = &input.data[y * full_row..(y + 1) * full_row];
+                let h1row = &halo1[ry * roi_row..(ry + 1) * roi_row];
+                let h2row = &halo2[ry * roi_row..(ry + 1) * roi_row];
+                let oseg = &mut orow[rx0 * 4..rx1 * 4];
+                let iseg = &irow[rx0 * 4..rx1 * 4];
+                for (((op_px, o), h1), h2) in oseg
+                    .chunks_exact_mut(4)
+                    .zip(iseg.chunks_exact(4))
+                    .zip(h1row.chunks_exact(4))
+                    .zip(h2row.chunks_exact(4))
+                {
+                    let g = [
+                        (h1[0] * 0.65 + h2[0] * 0.35) * intensity,
+                        (h1[1] * 0.65 + h2[1] * 0.35) * intensity,
+                        (h1[2] * 0.65 + h2[2] * 0.35) * intensity,
+                        (h1[3] * 0.65 + h2[3] * 0.35).clamp(0.0, 1.0),
+                    ];
+                    if comp_orig == 2 {
+                        op_px.copy_from_slice(&g);
+                    } else {
+                        for c in 0..3 {
+                            op_px[c] = match op {
+                                1 => 1.0 - (1.0 - o[c].min(1.0)) * (1.0 - g[c].min(1.0)) + (o[c] - 1.0).max(0.0) + (g[c] - 1.0).max(0.0),
+                                2 => o[c].max(g[c]),
+                                _ => o[c] + g[c],
+                            };
                         }
+                        op_px[3] = o[3].max(g[3]).clamp(0.0, 1.0);
                     }
-                });
+                }
+            };
+            if par {
+                out.data[ry0 * full_row..ry1 * full_row]
+                    .par_chunks_exact_mut(full_row)
+                    .enumerate()
+                    .for_each(comp_row);
+            } else {
+                out.data[ry0 * full_row..ry1 * full_row]
+                    .chunks_exact_mut(full_row)
+                    .enumerate()
+                    .for_each(comp_row);
+            }
             Some(out)
         }
         "ec.stylize.ccglass" => Some(relief_shade(input, params, true)),

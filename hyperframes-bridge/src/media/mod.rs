@@ -3,3 +3,4 @@
 pub mod assets;
 pub mod audio;
 pub mod svg;
+pub mod resvg_render;

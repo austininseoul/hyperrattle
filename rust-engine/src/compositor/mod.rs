@@ -15,7 +15,7 @@ pub use masks::{
     evaluate_layer_masks_scaled, expand_mask_buffer, flatten_bezier_path, gaussian_blur_mask,
     rasterize_polygons_ssaa, rasterize_polygons_ssaa_roi,
 };
-pub use pipeline::{BatchRenderPlan, EffectRunner, ExprEvalFn, RenderOptions, StaticMaskCache, StaticSourceCache, build_batch_render_plan, render_comp_frame, render_comp_frame_with_plan, render_comp_frames_batch};
+pub use pipeline::{BatchRenderPlan, EffectRunner, ExprEvalFn, RenderOptions, StaticMaskCache, StaticSourceCache, build_batch_render_plan, render_comp_frame, frame_state_fingerprint, render_comp_frame_to_yuv_with_plan, render_comp_frame_with_plan, render_comp_frames_batch};
 pub use shapes::{Mat2D, render_shape_layer, render_shape_layer_scaled, render_shape_layer_tight};
 pub use styles::{apply_layer_styles, apply_layer_styles_scaled, eval_gradient_stops};
 pub use crate::gpu::RenderBackend;

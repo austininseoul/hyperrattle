@@ -798,6 +798,33 @@ impl H264Encoder {
         self.encode_planes()
     }
 
+    /// Encodes already-converted BT.709 4:2:0 planes directly into a CAVLC IDR access unit.
+    pub fn encode_yuv420(&mut self, planes: &crate::export::craft_codecs::Yuv420Planes, odd_idr: bool) -> Vec<u8> {
+        self.odd_idr = odd_idr;
+        let [luma_plane, cb_plane, cr_plane] = &mut self.source;
+        let pw = (planes.width as usize).min(self.width);
+        let ph = (planes.height as usize).min(self.height);
+        let src_w = planes.width as usize;
+        for y in 0..ph {
+            let s0 = y * src_w;
+            let d0 = y * luma_plane.stride;
+            luma_plane.data[d0..d0 + pw].copy_from_slice(&planes.y[s0..s0 + pw]);
+        }
+        let cw = pw / 2;
+        let ch = ph / 2;
+        let src_cw = src_w.div_ceil(2);
+        for cy in 0..ch {
+            let s0 = cy * src_cw;
+            let d0 = cy * cb_plane.stride;
+            cb_plane.data[d0..d0 + cw].copy_from_slice(&planes.u[s0..s0 + cw]);
+            cr_plane.data[d0..d0 + cw].copy_from_slice(&planes.v[s0..s0 + cw]);
+        }
+        luma_plane.pad(self.width, self.height);
+        cb_plane.pad(self.width / 2, self.height / 2);
+        cr_plane.pad(self.width / 2, self.height / 2);
+        self.encode_planes()
+    }
+
     fn encode_planes(&mut self) -> Vec<u8> {
         self.bits.rewind((0, 0, 0));
         self.bits.ue(0); // first_mb_in_slice

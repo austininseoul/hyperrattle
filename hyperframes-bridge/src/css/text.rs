@@ -42,7 +42,7 @@ pub fn engine_font_family(css_family: &str) -> String {
         if norm == "jetbrainsmono" {
             return MONO.to_string();
         }
-        if global_font_library().loaded_faces().any(|(family, _)| family == norm) {
+        if global_font_library().has_family(&norm) {
             return name.to_string();
         }
         if is_monospace(&norm) {
@@ -79,6 +79,9 @@ pub fn embolden(style: &ComputedStyle) -> Option<Embolden> {
     const MONO_SPAN: f64 = 0.655;
     const CAP: f64 = 0.73;
     let family = normalize(&engine_font_family(&style.font_family));
+    if global_font_library().has_custom_family(&family) {
+        return None;
+    }
     let missing = style.font_weight.min(900).checked_sub(heaviest_face(&family)).filter(|w| *w >= 50)?;
     let mono = is_monospace(&family);
     let stem = f64::from(missing) / 100.0 * if mono { MONO_STEP } else { SANS_STEP };
@@ -88,11 +91,8 @@ pub fn embolden(style: &ComputedStyle) -> Option<Embolden> {
 
 fn heaviest_face(family: &str) -> u32 {
     global_font_library()
-        .loaded_faces()
-        .filter(|(f, _)| *f == family)
-        .map(|(_, w)| u32::from(w))
-        .max()
-        .unwrap_or(400)
+        .heaviest_weight(family)
+        .map_or(400, u32::from)
 }
 
 /// Advance width in px, incl. kerning and letter-spacing. Weights without a loaded face continue the per-glyph
@@ -104,7 +104,10 @@ pub fn measure_text(text: &str, style: &ComputedStyle) -> f64 {
     }
     let px = style.font_size.clamp(1.0, 4096.0);
     let run = ADVANCES.with(|cache| cache.borrow_mut().measure(text, style));
-    run.css * px + style.letter_spacing * run.count.saturating_sub(1) as f64
+    let spaces = if style.word_spacing != 0.0 { text.bytes().filter(|&b| b == b' ').count() } else { 0 };
+    run.css * px
+        + style.letter_spacing * run.count.saturating_sub(1) as f64
+        + style.word_spacing * spaces as f64
 }
 
 /// Tracking and offset for a run set at `scale` times the CSS font size, `char_extra` px of which the engine adds
@@ -176,6 +179,7 @@ struct RunWidth {
 
 #[derive(Default)]
 struct AdvanceCache {
+    generation: u64,
     faces: Vec<FaceCache>,
 }
 
@@ -185,6 +189,11 @@ thread_local! {
 
 impl AdvanceCache {
     fn face(&mut self, style: &ComputedStyle) -> &mut FaceCache {
+        let font_gen = global_font_library().font_generation();
+        if self.generation != font_gen {
+            self.faces.clear();
+            self.generation = font_gen;
+        }
         let found = self.faces.iter().position(|f| {
             f.weight == style.font_weight && f.italic == style.italic && f.css_family == style.font_family
         });
@@ -192,10 +201,14 @@ impl AdvanceCache {
             let family = engine_font_family(&style.font_family);
             let face_style = engine_font_style(style.font_weight, style.italic);
             let (ascent, descent, _) = global_font_library().line_metrics(&family, &face_style, 1.0);
-            let heaviest = heaviest_face(&normalize(&family));
-            let missing = style.font_weight.min(900).saturating_sub(heaviest);
-            let extrapolate =
-                if heaviest > 400 { f64::from(missing) / f64::from(heaviest - 400) } else { 0.0 };
+            let norm_fam = normalize(&family);
+            let extrapolate = if global_font_library().has_custom_family(&norm_fam) {
+                0.0
+            } else {
+                let heaviest = heaviest_face(&norm_fam);
+                let missing = style.font_weight.min(900).saturating_sub(heaviest);
+                if heaviest > 400 { f64::from(missing) / f64::from(heaviest - 400) } else { 0.0 }
+            };
             self.faces.push(FaceCache {
                 extrapolate,
                 css_family: style.font_family.clone(),
@@ -232,7 +245,7 @@ impl AdvanceCache {
                 run.css += kern;
             }
             let (loaded, css) = *advances.entry(c).or_insert_with(|| {
-                let advance = |s: &str| f64::from(library.rasterize_glyph(family, s, c, 1.0).advance_width);
+                let advance = |s: &str| f64::from(library.advance_width(family, s, c, 1.0));
                 let loaded = advance(face_style);
                 if *extrapolate > 0.0 {
                     (loaded, loaded + (loaded - advance("Regular")) * *extrapolate)

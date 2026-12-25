@@ -1692,6 +1692,8 @@ pub struct TextDocument {
     pub stroke_width: f64,
     pub stroke_over_fill: bool,
     pub tracking: f64,
+    #[serde(default)]
+    pub word_spacing: f64,
     pub leading: Option<f64>,
     pub baseline_shift: f64,
     pub horizontal_scale: f64,
@@ -1729,6 +1731,7 @@ impl TextDocument {
             stroke_width: 2.0,
             stroke_over_fill: false,
             tracking: 0.0,
+            word_spacing: 0.0,
             leading: None,
             baseline_shift: 0.0,
             horizontal_scale: 100.0,

@@ -15,12 +15,18 @@ use crate::model::{
     LineCap, LineJoin, OutputFormat, PropValue, Property, ShapeItem, ShapeTransform,
 };
 
-/// Encodes an [`ImageF32`] to PNG bytes (8-bit RGBA).
+/// Encodes an [`ImageF32`] to PNG bytes (8-bit RGBA, fast lossless compression).
 pub fn encode_png(image: &ImageF32) -> Result<Vec<u8>, String> {
-    let rgba = to_rgba_image(image)?;
-    let mut out = Cursor::new(Vec::new());
-    rgba.write_to(&mut out, ImageFormat::Png).map_err(|e| format!("PNG encode error: {e}"))?;
-    Ok(out.into_inner())
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    if image.is_empty() {
+        return Err("Cannot encode empty image to PNG".to_string());
+    }
+    let rgba = image.to_rgba8();
+    let mut out = Vec::with_capacity((image.width as usize * image.height as usize).max(4096));
+    let enc = PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub);
+    enc.write_image(&rgba, image.width, image.height, ColorType::Rgba8.into())
+        .map_err(|e| format!("PNG encode error: {e}"))?;
+    Ok(out)
 }
 
 /// Encodes an [`ImageF32`] to JPEG bytes (8-bit RGB, quality `1..=100`).
