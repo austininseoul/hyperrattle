@@ -173,7 +173,7 @@ pub fn dispatch(
             let path = get_str(p, "path").ok_or("file.open requires 'path'")?;
             let resolved = session.io.check_read(path)?;
             let text = session.io.read_to_string(path)?;
-            let mut proj = Project::load_ecproj_str_with_base(&text, resolved.parent())?;
+            let mut proj = Project::load_ecproj_str_with_io(&text, resolved.parent(), None, &session.io)?;
             proj.file_path = Some(resolved.clone());
             session.project = proj;
             session.history.clear();
@@ -235,7 +235,7 @@ pub fn dispatch(
                 .clone()
                 .ok_or("Cannot revert an unsaved project")?;
             let text = session.io.read_to_string(&path)?;
-            let mut proj = Project::load_ecproj_str_with_base(&text, path.parent())?;
+            let mut proj = Project::load_ecproj_str_with_io(&text, path.parent(), None, &session.io)?;
             proj.file_path = Some(path.clone());
             session.project = proj;
             session.history.clear();

@@ -16,6 +16,7 @@ use rattlefx_engine::export::craft_codecs::{
 };
 use rattlefx_engine::export::decode_webm_media_native;
 use rattlefx_engine::export::image_io::decode_image_with_ext;
+use rattlefx_engine::io_policy::IoPolicy;
 use rattlefx_engine::model::{AudioClip, DecodedVideo, ImageF32};
 use rattlefx_engine::session::StudioSession;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ use crate::media::resvg_render::{register_font_face_file, register_stylesheet_fo
 use crate::parser::parse_document_with_cache;
 
 const AUDIO_SAMPLE_RATE: u32 = 48_000;
+const MAX_AUDIO_FRAMES: usize = 48_000 * 7_200;
+const MAX_AUDIO_GAIN: f64 = 16.0;
 
 /// Explicit font alias entry in a [`FrameStreamSpec`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -152,20 +155,50 @@ impl MediaCache {
 
 /// Resolves the effective base directory for `spec` (using `spec.base_dir` or the spec file's parent).
 pub fn resolve_base_dir(spec: &FrameStreamSpec, fallback: Option<&Path>) -> Option<PathBuf> {
-    if let Some(dir) = spec.base_dir.as_deref().filter(|s| !s.trim().is_empty()) {
-        let p = Path::new(dir);
-        if p.is_absolute() {
-            return Some(p.to_path_buf());
-        }
-        if let Some(fb) = fallback {
-            return Some(fb.join(p));
-        }
-        return Some(p.to_path_buf());
-    }
-    fallback.map(Path::to_path_buf)
+    resolve_base_dir_with_io(spec, fallback, &IoPolicy::unrestricted())
 }
 
-fn register_spec_fonts(spec: &FrameStreamSpec, base_dir: Option<&Path>) {
+fn resolve_base_dir_with_io(
+    spec: &FrameStreamSpec,
+    fallback: Option<&Path>,
+    io: &IoPolicy,
+) -> Option<PathBuf> {
+    let candidate = if let Some(dir) = spec.base_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+        let p = Path::new(dir);
+        if p.is_absolute() {
+            Some(p.to_path_buf())
+        } else if let Some(fb) = fallback {
+            Some(fb.join(p))
+        } else {
+            Some(p.to_path_buf())
+        }
+    } else {
+        fallback.map(Path::to_path_buf)
+    };
+    if !io.is_confined() {
+        return candidate;
+    }
+    if let Some(ref c) = candidate
+        && let Ok(checked) = io.check_read(c)
+    {
+        return Some(checked);
+    }
+    fallback.and_then(|fb| io.check_read(fb).ok())
+}
+
+fn resolve_policy_src(src: &str, base_dir: Option<&Path>, io: &IoPolicy) -> Result<PathBuf, String> {
+    let trimmed = src.trim();
+    let is_data = trimmed
+        .split_once(':')
+        .is_some_and(|(s, _)| s.eq_ignore_ascii_case("data"));
+    let resolved = assets::resolve_src(trimmed, base_dir)?;
+    if !is_data && io.is_confined() {
+        return io.check_read(&resolved);
+    }
+    Ok(resolved)
+}
+
+fn register_spec_fonts(spec: &FrameStreamSpec, base_dir: Option<&Path>, io: &IoPolicy) {
     if !spec.css.trim().is_empty() {
         let sheet = parse_stylesheet(&spec.css, (f64::from(spec.width), f64::from(spec.height)));
         if !sheet.font_faces.is_empty() {
@@ -177,15 +210,9 @@ fn register_spec_fonts(spec: &FrameStreamSpec, base_dir: Option<&Path>) {
         if raw.is_empty() {
             continue;
         }
-        let path = Path::new(raw);
-        let resolved = if path.is_absolute() {
-            path.to_path_buf()
-        } else if let Some(base) = base_dir {
-            base.join(path)
-        } else {
-            path.to_path_buf()
-        };
-        if resolved.is_file() {
+        if let Ok(resolved) = resolve_policy_src(raw, base_dir, io)
+            && resolved.is_file()
+        {
             let _ = register_font_face_file(&font.family, &resolved, font.weight, font.italic);
         }
     }
@@ -302,13 +329,13 @@ fn decode_image_file(path: &Path) -> Result<Arc<ImageF32>, String> {
 /// - Every unique `<video>` is decoded ONCE in parallel.
 /// - Every `<img>` referenced in `> 1` frame (e.g. stills) is decoded ONCE in parallel.
 /// - Single-frame `<img>` files (e.g. per-frame RVM matte `.webp`) stay uncached so peak RAM stays bounded.
-fn build_media_cache(frames: &[String], base_dir: Option<&Path>) -> MediaCache {
+fn build_media_cache(frames: &[String], base_dir: Option<&Path>, io: &IoPolicy) -> MediaCache {
     let (video_srcs, img_counts) = scan_media_srcs(frames);
 
     let mut video_paths: Vec<PathBuf> = Vec::new();
     let mut seen_v: HashSet<PathBuf> = HashSet::new();
     for src in video_srcs {
-        if let Ok(p) = assets::resolve_src(&src, base_dir) {
+        if let Ok(p) = resolve_policy_src(&src, base_dir, io) {
             let key = MediaCache::canonical_key(&p);
             if seen_v.insert(key.clone()) {
                 video_paths.push(key);
@@ -322,7 +349,7 @@ fn build_media_cache(frames: &[String], base_dir: Option<&Path>) -> MediaCache {
         if count <= 1 {
             continue;
         }
-        if let Ok(p) = assets::resolve_src(&src, base_dir) {
+        if let Ok(p) = resolve_policy_src(&src, base_dir, io) {
             let ext = p.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
             if ext == "svg" || ext == "gif" {
                 continue;
@@ -382,7 +409,17 @@ fn render_single_frame_with_cache(
     base_dir: Option<&Path>,
     cache: &MediaCache,
     base_opts: &RenderOptions,
+    io: &IoPolicy,
 ) -> Result<ImageF32, BridgeError> {
+    if io.is_confined() {
+        let (vids, imgs) = scan_media_srcs(&[frame_html.to_string()]);
+        for src in vids.into_iter().chain(imgs.into_keys()) {
+            if let Ok(p) = assets::resolve_src(&src, base_dir) {
+                io.check_read(&p)
+                    .map_err(|e| BridgeError::new("access-denied", e))?;
+            }
+        }
+    }
     let vw = spec.viewport_width.unwrap_or(spec.width).max(1);
     let vh = spec.viewport_height.unwrap_or(spec.height).max(1);
     let scale_x = spec.width as f64 / vw as f64;
@@ -496,6 +533,48 @@ fn measure_gated_lufs(clip: &AudioClip) -> Option<f64> {
     Some(10.0 * power.log10() - 0.691)
 }
 
+fn compute_audio_frame_count(duration_secs: f64) -> Option<usize> {
+    if !duration_secs.is_finite() || duration_secs <= 0.0 {
+        return None;
+    }
+    let scaled = duration_secs * f64::from(AUDIO_SAMPLE_RATE);
+    if !scaled.is_finite() || scaled <= 0.0 {
+        return None;
+    }
+    let frames = scaled.round().min(MAX_AUDIO_FRAMES as f64) as usize;
+    Some(frames.clamp(1, MAX_AUDIO_FRAMES))
+}
+
+fn compute_track_gain(
+    volume: Option<f64>,
+    db: Option<f64>,
+    target_lufs: Option<f64>,
+    measured_lufs: Option<f64>,
+) -> Option<f32> {
+    let mut gain = volume.unwrap_or(1.0);
+    if !gain.is_finite() || gain <= 0.0 {
+        return None;
+    }
+    if let Some(db_val) = db {
+        if !db_val.is_finite() {
+            return None;
+        }
+        gain *= 10.0_f64.powf(db_val.clamp(-120.0, 48.0) / 20.0);
+    }
+    if let Some(target) = target_lufs
+        && target.is_finite()
+        && let Some(measured) = measured_lufs
+        && measured.is_finite()
+    {
+        let delta_db = (target - measured).clamp(-24.0, 24.0);
+        gain *= 10.0_f64.powf(delta_db / 20.0);
+    }
+    if !gain.is_finite() || gain <= 1e-6 {
+        return None;
+    }
+    Some(gain.clamp(0.0, MAX_AUDIO_GAIN) as f32)
+}
+
 /// Mixes all `spec.audio` tracks into a `48_000 Hz` stereo [`AudioClip`] of length `duration_secs`.
 pub fn mix_frame_stream_audio(
     spec: &FrameStreamSpec,
@@ -503,16 +582,34 @@ pub fn mix_frame_stream_audio(
     duration_secs: f64,
     start_offset_secs: f64,
 ) -> Result<Option<AudioClip>, BridgeError> {
-    if spec.audio.is_empty() || duration_secs <= 0.0 {
+    mix_frame_stream_audio_with_io(spec, base_dir, duration_secs, start_offset_secs, &IoPolicy::unrestricted())
+}
+
+/// Mixes all `spec.audio` tracks into a `48_000 Hz` stereo [`AudioClip`] while enforcing `io`.
+pub fn mix_frame_stream_audio_with_io(
+    spec: &FrameStreamSpec,
+    base_dir: Option<&Path>,
+    duration_secs: f64,
+    start_offset_secs: f64,
+    io: &IoPolicy,
+) -> Result<Option<AudioClip>, BridgeError> {
+    if spec.audio.is_empty() {
         return Ok(None);
     }
-    let total_frames = ((duration_secs * f64::from(AUDIO_SAMPLE_RATE)).round() as usize).max(1);
-    let mut out = vec![0.0f32; total_frames * 2];
+    let Some(total_frames) = compute_audio_frame_count(duration_secs) else {
+        return Ok(None);
+    };
+    let effective_duration = total_frames as f64 / f64::from(AUDIO_SAMPLE_RATE);
+    let start_offset = if start_offset_secs.is_finite() { start_offset_secs } else { 0.0 };
+    let mut out: Option<Vec<f32>> = None;
     let mut decoded_cache: HashMap<PathBuf, AudioClip> = HashMap::new();
     let mut any_audio = false;
 
     for track in &spec.audio {
-        let resolved = match assets::resolve_src(&track.src, base_dir) {
+        if !track.start.is_finite() || !track.trim_start.is_finite() || track.end.is_some_and(|e| !e.is_finite()) {
+            continue;
+        }
+        let resolved = match resolve_policy_src(&track.src, base_dir, io) {
             Ok(p) => MediaCache::canonical_key(&p),
             Err(_) => continue,
         };
@@ -529,29 +626,23 @@ pub fn mix_frame_stream_audio(
         if src_frames == 0 || clip.sample_rate == 0 {
             continue;
         }
-        let mut gain = track.volume.unwrap_or(1.0);
-        if let Some(db) = track.db {
-            gain *= 10.0_f64.powf(db / 20.0);
-        }
-        if let Some(target) = track.target_lufs
-            && let Some(measured) = measure_gated_lufs(clip)
-        {
-            let delta_db = (target - measured).clamp(-24.0, 24.0);
-            gain *= 10.0_f64.powf(delta_db / 20.0);
-        }
-        if !gain.is_finite() || gain <= 1e-6 {
+        let measured = track.target_lufs.and_then(|_| measure_gated_lufs(clip));
+        let Some(gain_f32) = compute_track_gain(track.volume, track.db, track.target_lufs, measured) else {
             continue;
-        }
-        let gain_f32 = gain as f32;
+        };
 
-        let track_start = track.start - start_offset_secs;
-        let track_end = track.end.map_or(duration_secs, |e| (e - start_offset_secs).min(duration_secs));
-        if track_end <= 0.0 || track_start >= duration_secs || track_end <= track_start {
+        let track_start = track.start - start_offset;
+        let track_end = track.end.map_or(effective_duration, |e| (e - start_offset).min(effective_duration));
+        if track_end <= 0.0 || track_start >= effective_duration || track_end <= track_start {
             continue;
         }
         let dst_start_frame = (track_start.max(0.0) * f64::from(AUDIO_SAMPLE_RATE)).round() as usize;
-        let dst_end_frame = ((track_end.min(duration_secs) * f64::from(AUDIO_SAMPLE_RATE)).round() as usize)
+        let dst_end_frame = ((track_end.min(effective_duration) * f64::from(AUDIO_SAMPLE_RATE)).round() as usize)
             .min(total_frames);
+        if dst_start_frame >= dst_end_frame {
+            continue;
+        }
+        let buf = out.get_or_insert_with(|| vec![0.0f32; total_frames * 2]);
         let rate_ratio = f64::from(clip.sample_rate) / f64::from(AUDIO_SAMPLE_RATE);
         let trim_samples = track.trim_start.max(0.0) * f64::from(clip.sample_rate);
         let clip_start_offset = if track_start < 0.0 {
@@ -579,21 +670,35 @@ pub fn mix_frame_stream_audio(
             let r1 = if src_ch >= 2 { clip.samples[b1 + 1] } else { l1 };
             let l = (l0 + (l1 - l0) * frac) * gain_f32;
             let r = (r0 + (r1 - r0) * frac) * gain_f32;
-            out[df * 2] += l;
-            out[df * 2 + 1] += r;
+            if l.is_finite() {
+                buf[df * 2] += l;
+            }
+            if r.is_finite() {
+                buf[df * 2 + 1] += r;
+            }
             any_audio = true;
         }
     }
 
-    if !any_audio {
+    let Some(mut out) = out.filter(|_| any_audio) else {
         return Ok(None);
-    }
+    };
 
     // Smooth lookahead-free brickwall peak limiter matching FFmpeg `alimiter=limit=...:level=disabled`.
-    let ceiling = spec.audio_limiter.unwrap_or(0.98).clamp(0.1, 1.0);
+    let ceiling = spec
+        .audio_limiter
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.98)
+        .clamp(0.1, 1.0);
     let release_coeff = (-1.0_f32 / (0.05 * AUDIO_SAMPLE_RATE as f32)).exp();
     let mut env = 1.0f32;
     for pair in out.as_chunks_mut::<2>().0 {
+        if !pair[0].is_finite() {
+            pair[0] = 0.0;
+        }
+        if !pair[1].is_finite() {
+            pair[1] = 0.0;
+        }
         let peak = pair[0].abs().max(pair[1].abs());
         let desired = if peak > ceiling { ceiling / peak } else { 1.0 };
         if desired < env {
@@ -619,15 +724,26 @@ pub fn render_frame_stream_frame(
     base_dir: Option<&Path>,
     render_opts: &RenderOptions,
 ) -> Result<ImageF32, BridgeError> {
+    render_frame_stream_frame_with_io(spec, frame_idx, base_dir, render_opts, &IoPolicy::unrestricted())
+}
+
+/// Renders a single frame (`frame_idx`) from a [`FrameStreamSpec`] while enforcing `io`.
+pub fn render_frame_stream_frame_with_io(
+    spec: &FrameStreamSpec,
+    frame_idx: usize,
+    base_dir: Option<&Path>,
+    render_opts: &RenderOptions,
+    io: &IoPolicy,
+) -> Result<ImageF32, BridgeError> {
     if spec.frames.is_empty() {
         return Err(BridgeError::new("empty-frame-stream", "frame stream contains zero frames"));
     }
     let idx = frame_idx.min(spec.frames.len() - 1);
-    let dir = resolve_base_dir(spec, base_dir);
-    register_spec_fonts(spec, dir.as_deref());
+    let dir = resolve_base_dir_with_io(spec, base_dir, io);
+    register_spec_fonts(spec, dir.as_deref(), io);
     let slice = &spec.frames[idx..=idx];
-    let cache = build_media_cache(slice, dir.as_deref());
-    render_single_frame_with_cache(spec, &spec.frames[idx], dir.as_deref(), &cache, render_opts)
+    let cache = build_media_cache(slice, dir.as_deref(), io);
+    render_single_frame_with_cache(spec, &spec.frames[idx], dir.as_deref(), &cache, render_opts, io)
 }
 
 /// Renders an entire [`FrameStreamSpec`] (or `[start_frame..end_frame)` sub-range) to native H.264 + LC-AAC MP4.
@@ -639,6 +755,27 @@ pub fn render_frame_stream_mp4(
     start_secs: Option<f64>,
     end_secs: Option<f64>,
 ) -> Result<(Vec<u8>, FrameStreamReport), BridgeError> {
+    render_frame_stream_mp4_with_io(
+        spec,
+        base_dir,
+        render_opts,
+        encode_cfg,
+        start_secs,
+        end_secs,
+        &IoPolicy::unrestricted(),
+    )
+}
+
+/// Renders a [`FrameStreamSpec`] to native H.264 + LC-AAC MP4 while enforcing `io`.
+pub fn render_frame_stream_mp4_with_io(
+    spec: &FrameStreamSpec,
+    base_dir: Option<&Path>,
+    render_opts: &RenderOptions,
+    encode_cfg: &VideoEncodeConfig,
+    start_secs: Option<f64>,
+    end_secs: Option<f64>,
+    io: &IoPolicy,
+) -> Result<(Vec<u8>, FrameStreamReport), BridgeError> {
     if spec.frames.is_empty() {
         return Err(BridgeError::new("empty-frame-stream", "frame stream contains zero frames"));
     }
@@ -648,10 +785,12 @@ pub fn render_frame_stream_mp4(
         24.0
     };
     let start_frame = start_secs
+        .filter(|s| s.is_finite())
         .map(|s| (s.max(0.0) * fps).round() as usize)
         .unwrap_or(0)
         .min(spec.frames.len() - 1);
     let end_frame = end_secs
+        .filter(|e| e.is_finite())
         .map(|e| (e.max(0.0) * fps).ceil() as usize)
         .unwrap_or(spec.frames.len())
         .clamp(start_frame + 1, spec.frames.len());
@@ -660,15 +799,15 @@ pub fn render_frame_stream_mp4(
     let duration_secs = n_frames as f64 / fps;
 
     let wall_start = Instant::now();
-    let dir = resolve_base_dir(spec, base_dir);
-    register_spec_fonts(spec, dir.as_deref());
+    let dir = resolve_base_dir_with_io(spec, base_dir, io);
+    register_spec_fonts(spec, dir.as_deref(), io);
 
     let t_cache = Instant::now();
-    let cache = build_media_cache(frames, dir.as_deref());
+    let cache = build_media_cache(frames, dir.as_deref(), io);
     let precache_ms = t_cache.elapsed().as_secs_f64() * 1000.0;
 
     let t_audio = Instant::now();
-    let audio = mix_frame_stream_audio(spec, dir.as_deref(), duration_secs, start_frame as f64 / fps)?;
+    let audio = mix_frame_stream_audio_with_io(spec, dir.as_deref(), duration_secs, start_frame as f64 / fps, io)?;
     let audio_ms = t_audio.elapsed().as_secs_f64() * 1000.0;
 
     let out_w = (spec.width & !1).max(2);
@@ -698,6 +837,7 @@ pub fn render_frame_stream_mp4(
                             dir.as_deref(),
                             &cache,
                             render_opts,
+                            io,
                         )?;
                         let yuv = f32_rgba_to_yuv420(&img.data, img.width as usize, img.height as usize);
                         yuvs.push(yuv);
@@ -716,7 +856,7 @@ pub fn render_frame_stream_mp4(
             let mut yuvs = Vec::with_capacity(gop_htmls.len());
             for html in gop_htmls {
                 let img =
-                    render_single_frame_with_cache(spec, html, dir.as_deref(), &cache, render_opts)?;
+                    render_single_frame_with_cache(spec, html, dir.as_deref(), &cache, render_opts, io)?;
                 let yuv = f32_rgba_to_yuv420(&img.data, img.width as usize, img.height as usize);
                 yuvs.push(yuv);
             }
@@ -793,5 +933,110 @@ mod tests {
         ]);
         assert!(vids.contains("a.mp4"));
         assert_eq!(imgs.get("b.png"), Some(&1));
+    }
+
+    fn make_test_wav(sample_rate: u32, frames: usize, amp: f32) -> Vec<u8> {
+        let data_bytes = (frames * 2) as u32;
+        let mut w = Vec::with_capacity(44 + data_bytes as usize);
+        w.extend_from_slice(b"RIFF");
+        w.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        w.extend_from_slice(b"WAVE");
+        w.extend_from_slice(b"fmt ");
+        w.extend_from_slice(&16u32.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        w.extend_from_slice(&1u16.to_le_bytes()); // mono
+        w.extend_from_slice(&sample_rate.to_le_bytes());
+        w.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        w.extend_from_slice(&2u16.to_le_bytes());
+        w.extend_from_slice(&16u16.to_le_bytes());
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&data_bytes.to_le_bytes());
+        let s = (amp.clamp(-1.0, 1.0) * 32767.0) as i16;
+        for _ in 0..frames {
+            w.extend_from_slice(&s.to_le_bytes());
+        }
+        w
+    }
+
+    #[test]
+    fn mix_frame_stream_audio_guards_duration_and_extreme_db() {
+        assert_eq!(compute_audio_frame_count(f64::NAN), None);
+        assert_eq!(compute_audio_frame_count(f64::INFINITY), None);
+        assert_eq!(compute_audio_frame_count(-1.0), None);
+        assert_eq!(compute_audio_frame_count(0.0), None);
+        assert_eq!(compute_audio_frame_count(1.0e12), Some(MAX_AUDIO_FRAMES));
+
+        assert_eq!(compute_track_gain(Some(1.0), Some(f64::NAN), None, None), None);
+        assert_eq!(compute_track_gain(Some(1.0), Some(f64::INFINITY), None, None), None);
+        assert_eq!(compute_track_gain(Some(1.0), Some(10_000.0), None, None), Some(MAX_AUDIO_GAIN as f32));
+
+        let dir = std::env::temp_dir().join(format!("hf-fs-audio-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let wav_path = dir.join("tone.wav");
+        std::fs::write(&wav_path, make_test_wav(48_000, 4800, 0.25)).expect("wav");
+
+        let mk_spec = |db: Option<f64>| FrameStreamSpec {
+            width: 64,
+            height: 64,
+            viewport_width: None,
+            viewport_height: None,
+            fps: 24.0,
+            base_dir: Some(dir.to_string_lossy().into_owned()),
+            css: String::new(),
+            fonts: Vec::new(),
+            audio: vec![FrameStreamAudio {
+                src: "tone.wav".to_string(),
+                db,
+                ..FrameStreamAudio::default()
+            }],
+            audio_limiter: Some(0.8),
+            frames: vec!["<div></div>".to_string()],
+        };
+
+        // NaN, +Inf, and non-positive durations return Ok(None) cleanly without allocating.
+        let spec_ok = mk_spec(Some(0.0));
+        assert!(mix_frame_stream_audio(&spec_ok, Some(&dir), f64::NAN, 0.0).expect("nan").is_none());
+        assert!(mix_frame_stream_audio(&spec_ok, Some(&dir), f64::INFINITY, 0.0).expect("inf").is_none());
+        assert!(mix_frame_stream_audio(&spec_ok, Some(&dir), -5.0, 0.0).expect("neg").is_none());
+
+        // Extreme +10000 dB is clamped to gain <= 16.0 and brickwall-limited to <= 0.8 with zero NaN/Inf.
+        let mixed = mix_frame_stream_audio(&mk_spec(Some(10_000.0)), Some(&dir), 0.1, 0.0)
+            .expect("extreme db")
+            .expect("audible");
+        assert!(!mixed.samples.is_empty());
+        assert!(mixed.samples.iter().all(|s| s.is_finite() && s.abs() <= 0.8001));
+
+        // NaN / +Inf dB tracks are skipped instead of poisoning the limiter envelope.
+        assert!(mix_frame_stream_audio(&mk_spec(Some(f64::NAN)), Some(&dir), 0.1, 0.0).expect("nan db").is_none());
+        assert!(mix_frame_stream_audio(&mk_spec(Some(f64::INFINITY)), Some(&dir), 0.1, 0.0).expect("inf db").is_none());
+
+        // Confined IoPolicy blocks escaped audio outside sandbox.
+        let sandbox = dir.join("sandbox");
+        std::fs::create_dir_all(&sandbox).expect("sandbox");
+        let io = IoPolicy::confined(&sandbox, &sandbox).expect("io");
+        let escaped_spec = FrameStreamSpec {
+            width: 64,
+            height: 64,
+            viewport_width: None,
+            viewport_height: None,
+            fps: 24.0,
+            base_dir: None,
+            css: String::new(),
+            fonts: Vec::new(),
+            audio: vec![FrameStreamAudio {
+                src: "../tone.wav".to_string(),
+                ..FrameStreamAudio::default()
+            }],
+            audio_limiter: None,
+            frames: vec!["<div></div>".to_string()],
+        };
+        assert!(
+            mix_frame_stream_audio_with_io(&escaped_spec, Some(&sandbox), 0.1, 0.0, &io)
+                .expect("confined")
+                .is_none()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

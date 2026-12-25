@@ -196,7 +196,7 @@ fn positional_args(args: &[String], value_flags: &[&str]) -> Vec<String> {
 fn load_session(path: &str, io: &IoPolicy) -> Result<StudioSession, String> {
     let raw = io.read_to_string(path)?;
     let p = PathBuf::from(path);
-    let mut proj = Project::load_ecproj_str_with_base(&raw, p.parent())?;
+    let mut proj = Project::load_ecproj_str_with_io(&raw, p.parent(), None, io)?;
     proj.file_path = Some(PathBuf::from(path));
     let mut sess = StudioSession::with_io(io.clone());
     sess.project = proj;

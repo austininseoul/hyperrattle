@@ -857,6 +857,11 @@ impl Project {
         crate::ecproj_v2::preload_footage_for_comp(self, comp_id);
     }
 
+    /// Preloads video and still footage transitively referenced by `comp_id` while enforcing `io`.
+    pub fn preload_comp_footage_with_io(&mut self, comp_id: u64, io: &crate::io_policy::IoPolicy) {
+        crate::ecproj_v2::preload_footage_for_comp_with_io(self, comp_id, io);
+    }
+
     /// Deserializes a versioned `.ecproj` JSON string, applying schema migrations when needed.
     pub fn load_ecproj_str(json: &str) -> Result<Self, String> {
         Self::load_ecproj_str_with_base(json, None)
@@ -875,9 +880,20 @@ impl Project {
         base_dir: Option<&Path>,
         comp_selector: Option<&str>,
     ) -> Result<Self, String> {
+        Self::load_ecproj_str_with_io(json, base_dir, comp_selector, &crate::io_policy::IoPolicy::unrestricted())
+    }
+
+    /// Deserializes a `.ecproj` JSON string while enforcing [`crate::io_policy::IoPolicy`] on
+    /// referenced footage resolution and preloading.
+    pub fn load_ecproj_str_with_io(
+        json: &str,
+        base_dir: Option<&Path>,
+        comp_selector: Option<&str>,
+        io: &crate::io_policy::IoPolicy,
+    ) -> Result<Self, String> {
         let mut val: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("Invalid .ecproj JSON: {e}"))?;
         if val.get("schema").and_then(|v| v.as_u64()) == Some(2) {
-            let mut project = crate::ecproj_v2::parse_ecproj_v2(&val, base_dir, comp_selector)?;
+            let mut project = crate::ecproj_v2::parse_ecproj_v2_with_io(&val, base_dir, comp_selector, io)?;
             project.recompute_next_uid();
             return Ok(project);
         }

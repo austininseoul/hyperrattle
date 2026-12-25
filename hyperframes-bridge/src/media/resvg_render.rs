@@ -17,6 +17,8 @@ use crate::css::FilterFn;
 
 const MAX_SVG_PIXMAP_DIM: u32 = 4096;
 const CUSTOM_KEY_BASE: u64 = 1u64 << 48;
+const MAX_CUSTOM_FACES: usize = 256;
+const MAX_DATA_FONT_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone)]
 struct AliasFace {
@@ -114,6 +116,18 @@ impl FontResolver for AliasFontResolver {
     }
 }
 
+fn detect_face_style(bytes: &[u8]) -> (Option<u16>, Option<bool>) {
+    let mut db = usvg::fontdb::Database::new();
+    db.load_font_data(bytes.to_vec());
+    if let Some(face) = db.faces().next() {
+        let w = face.weight.0.clamp(100, 900);
+        let it = !matches!(face.style, usvg::fontdb::Style::Normal);
+        (Some(w), Some(it))
+    } else {
+        (None, None)
+    }
+}
+
 /// Registers raw TrueType/OpenType font bytes under `alias` in both RattleFX's `FontLibrary`
 /// and `resvg`'s custom `@font-face` `FontResolver`.
 pub fn register_font_face_bytes(
@@ -127,8 +141,12 @@ pub fn register_font_face_bytes(
     if key.is_empty() {
         return ok_engine;
     }
-    let w = weight.unwrap_or(400);
-    let it = italic.unwrap_or(false);
+    let (ot_weight, ot_italic) = detect_face_style(bytes);
+    if !ok_engine && ot_weight.is_none() {
+        return false;
+    }
+    let w = weight.or(ot_weight).unwrap_or(400).clamp(100, 900);
+    let it = italic.or(ot_italic).unwrap_or(false);
     if let Ok(guard) = custom_faces().read()
         && guard.iter().any(|f| f.alias_norm == key && f.weight == w && f.italic == it)
     {
@@ -142,6 +160,9 @@ pub fn register_font_face_bytes(
         {
             slot.data = data;
         } else {
+            if guard.len() >= MAX_CUSTOM_FACES {
+                guard.remove(0);
+            }
             guard.push(AliasFace {
                 alias_norm: key,
                 weight: w,
@@ -166,38 +187,63 @@ pub fn register_font_face_file(
     register_font_face_bytes(alias, &bytes, weight, italic)
 }
 
+fn resolve_contained_font_path(url: &str, canon_base: &Path) -> Option<std::path::PathBuf> {
+    let trimmed = url.trim().trim_matches(['"', '\'']);
+    if trimmed.is_empty() || trimmed.starts_with("//") {
+        return None;
+    }
+    if let Some((scheme, _)) = trimmed.split_once(':')
+        && !scheme.is_empty()
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return None;
+    }
+    let raw = trimmed.split(['?', '#']).next().unwrap_or_default();
+    if raw.is_empty() {
+        return None;
+    }
+    let decoded = String::from_utf8(crate::media::assets::percent_decode(raw)).ok()?;
+    if decoded.is_empty() || decoded.contains('\0') {
+        return None;
+    }
+    let rel = Path::new(&decoded);
+    if rel.is_absolute() {
+        return None;
+    }
+    let candidate = canon_base.join(rel);
+    let resolved = std::fs::canonicalize(&candidate).ok()?;
+    (resolved.starts_with(canon_base) && resolved.is_file()).then_some(resolved)
+}
+
 /// Resolves and registers all `(family, url)` entries parsed from `@font-face` rules.
+///
+/// Filesystem font URLs are strictly contained inside `base_dir` (canonicalized) and reject
+/// absolute paths, URI schemes such as `file://`, and `..`/symlink escapes. Only `data:` URIs
+/// are accepted when `base_dir` is `None`.
 pub fn register_stylesheet_font_faces(font_faces: &[(String, String)], base_dir: Option<&Path>) {
+    let canon_base = base_dir.and_then(|d| std::fs::canonicalize(d).ok());
     for (family, url) in font_faces {
         let trimmed = url.trim().trim_matches(['"', '\'']);
-        if trimmed.is_empty() || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        if trimmed.is_empty() {
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("data:") {
+        if let Some((scheme, rest)) = trimmed.split_once(':')
+            && scheme.eq_ignore_ascii_case("data")
+        {
             if let Some((meta, payload)) = rest.split_once(',')
-                && meta.contains("base64")
+                && meta.to_ascii_lowercase().contains("base64")
+                && payload.len() <= MAX_DATA_FONT_BYTES.saturating_mul(2)
                 && let Some(bytes) = decode_base64_simple(payload)
+                && bytes.len() <= MAX_DATA_FONT_BYTES
             {
                 let _ = register_font_face_bytes(family, &bytes, None, None);
             }
             continue;
         }
-        let path_str = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
-        let p = Path::new(path_str);
-        let candidate = if p.is_absolute() && p.is_file() {
-            Some(p.to_path_buf())
-        } else if let Some(base) = base_dir {
-            let rel = base.join(path_str);
-            if rel.is_file() {
-                Some(rel)
-            } else {
-                let stripped = base.join(path_str.trim_start_matches('/'));
-                stripped.is_file().then_some(stripped)
-            }
-        } else {
-            p.is_file().then(|| p.to_path_buf())
+        let Some(ref base) = canon_base else {
+            continue;
         };
-        if let Some(font_path) = candidate {
+        if let Some(font_path) = resolve_contained_font_path(trimmed, base) {
             let _ = register_font_face_file(family, &font_path, None, None);
         }
     }
@@ -639,13 +685,18 @@ fn rewrite_text_length_with_tspans(
     while let Some(rel) = svg[pos..].find("<text") {
         let start = pos + rel;
         let next = svg.as_bytes().get(start + 5).copied().unwrap_or(0);
-        if !matches!(next, b' ' | b'\t' | b'\n' | b'\r' | b'>') {
+        if !matches!(next, b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/') {
             out.push_str(&svg[pos..start + 5]);
             pos = start + 5;
             continue;
         }
         let Some(open_end_rel) = svg[start..].find('>') else { break };
         let open_end = start + open_end_rel;
+        if svg[start..open_end].trim_end().ends_with('/') {
+            out.push_str(&svg[pos..=open_end]);
+            pos = open_end + 1;
+            continue;
+        }
         let Some(close_rel) = svg[open_end + 1..].find("</text>") else { break };
         let close_end = open_end + 1 + close_rel + 7;
         let open_tag = &svg[start..=open_end];
@@ -812,5 +863,132 @@ mod tests {
         let (img, _) = rasterize_svg_resvg(svg, 200.0, 80.0, 1.0, false, [1.0; 4]).expect("rasterize");
         let max_a = img.data.chunks_exact(4).map(|p| p[3]).fold(0.0f32, f32::max);
         assert!(max_a < 1e-4, "expected fully transparent image, got max alpha {max_a}");
+    }
+
+    #[test]
+    fn blocks_font_face_traversal_and_absolute_paths_outside_base_dir() {
+        let root = std::env::temp_dir().join(format!("hf-font-contain-{}", std::process::id()));
+        let sandbox = root.join("project");
+        let assets_dir = sandbox.join("assets");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&assets_dir).expect("mkdir");
+
+        let font_src = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../assets/fonts/Inter-Regular.ttf");
+        let outside_font = root.join("secret.ttf");
+        let inside_font = assets_dir.join("inside.ttf");
+        std::fs::copy(&font_src, &outside_font).expect("copy outside");
+        std::fs::copy(&font_src, &inside_font).expect("copy inside");
+
+        let abs_outside = outside_font.to_string_lossy().into_owned();
+        let file_uri_outside = format!("file://{abs_outside}");
+        let entries = vec![
+            ("EscapePasswdRel".to_string(), "../../etc/passwd".to_string()),
+            ("EscapePasswdAbs".to_string(), "/etc/passwd".to_string()),
+            ("EscapeRelFont".to_string(), "../secret.ttf".to_string()),
+            ("EscapePctFont".to_string(), "%2e%2e/secret.ttf".to_string()),
+            ("EscapeAbsFont".to_string(), abs_outside.clone()),
+            ("EscapeFileUri".to_string(), file_uri_outside),
+            ("AllowedContainedFont".to_string(), "assets/inside.ttf".to_string()),
+        ];
+
+        register_stylesheet_font_faces(&entries, None);
+        assert!(!global_font_library().has_custom_family("AllowedContainedFont"));
+        assert!(!global_font_library().has_custom_family("EscapeAbsFont"));
+
+        register_stylesheet_font_faces(&entries, Some(&sandbox));
+        for blocked in [
+            "EscapePasswdRel",
+            "EscapePasswdAbs",
+            "EscapeRelFont",
+            "EscapePctFont",
+            "EscapeAbsFont",
+            "EscapeFileUri",
+        ] {
+            assert!(
+                !global_font_library().has_custom_family(blocked),
+                "{blocked} should have been blocked by base_dir containment"
+            );
+        }
+        assert!(
+            global_font_library().has_custom_family("AllowedContainedFont"),
+            "contained relative font inside base_dir should load"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preserves_distinct_opentype_weights_for_same_font_family() {
+        let fonts_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts");
+        let reg_bytes = std::fs::read(fonts_dir.join("Inter-Regular.ttf")).expect("regular");
+        let bold_bytes = std::fs::read(fonts_dir.join("Inter-SemiBold.ttf")).expect("semibold");
+
+        let alias = "HfMultiWeightProbe";
+        assert!(register_font_face_bytes(alias, &reg_bytes, None, None));
+        assert!(register_font_face_bytes(alias, &bold_bytes, None, None));
+
+        let svg_reg = format!(
+            r##"<svg width="260" height="90"><text x="12" y="68" font-family="{alias}" font-weight="400" font-size="64" fill="#ffffff">HHH</text></svg>"##
+        );
+        let svg_bold = format!(
+            r##"<svg width="260" height="90"><text x="12" y="68" font-family="{alias}" font-weight="600" font-size="64" fill="#ffffff">HHH</text></svg>"##
+        );
+        let (img_reg, _) = rasterize_svg_resvg(&svg_reg, 260.0, 90.0, 1.0, false, [1.0; 4]).expect("reg");
+        let (img_bold, _) = rasterize_svg_resvg(&svg_bold, 260.0, 90.0, 1.0, false, [1.0; 4]).expect("bold");
+
+        let ink_reg: f64 = img_reg.data.chunks_exact(4).map(|p| f64::from(p[3])).sum();
+        let ink_bold: f64 = img_bold.data.chunks_exact(4).map(|p| f64::from(p[3])).sum();
+        assert!(
+            ink_bold > ink_reg * 1.10,
+            "expected weight 600 ({ink_bold:.1}) to be noticeably heavier than weight 400 ({ink_reg:.1})"
+        );
+    }
+
+    #[test]
+    fn rewrite_text_length_skips_self_closing_text_tags() {
+        let fonts_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts");
+        let reg_bytes = std::fs::read(fonts_dir.join("Inter-Regular.ttf")).expect("regular");
+        let alias = "HfSelfCloseTestFont";
+        assert!(register_font_face_bytes(alias, &reg_bytes, None, None));
+
+        let svg = format!(
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100">"##,
+                r##"<text x="0" y="20" textLength="100" lengthAdjust="spacingAndGlyphs"/>"##,
+                r##"<text x="10" y="70" font-family="{alias}" font-size="40" fill="#ffffff" textLength="240" lengthAdjust="spacingAndGlyphs"><tspan>Hi</tspan></text>"##,
+                r##"</svg>"##,
+            ),
+            alias = alias
+        );
+        let resolver = AliasFontResolver {
+            custom: custom_faces().read().map(|g| g.clone()).unwrap_or_default(),
+            system: system_resolver(),
+        };
+        let opt = usvg::Options {
+            font_family: alias.to_string(),
+            ..usvg::Options::default()
+        };
+        let resolvers = usvg::Resolvers { font: &resolver, ..usvg::Resolvers::default() };
+        let rewritten = rewrite_text_length_with_tspans(&svg, &opt, &resolvers);
+        assert!(
+            rewritten.contains(r##"<text x="0" y="20" textLength="100" lengthAdjust="spacingAndGlyphs"/>"##),
+            "self-closing text tag must stay untouched: {rewritten}"
+        );
+        assert!(
+            rewritten.contains(r##"transform="translate(10.000 0) scale("##),
+            "following <text> with <tspan> must still be rewritten: {rewritten}"
+        );
+    }
+
+    #[test]
+    fn custom_faces_registry_is_bounded() {
+        let fonts_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts");
+        let reg_bytes = std::fs::read(fonts_dir.join("Inter-Regular.ttf")).expect("regular");
+        for i in 0..(MAX_CUSTOM_FACES + 20) {
+            let _ = register_font_face_bytes(&format!("CapProbeFont{i}"), &reg_bytes, Some(400), Some(false));
+        }
+        let len = custom_faces().read().map(|g| g.len()).unwrap_or(usize::MAX);
+        assert!(len <= MAX_CUSTOM_FACES, "expected CUSTOM_FACES <= {MAX_CUSTOM_FACES}, got {len}");
     }
 }

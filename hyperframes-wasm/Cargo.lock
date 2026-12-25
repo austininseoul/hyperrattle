@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "hyperframes-bridge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rattlefx-engine",
  "rayon",
@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "hyperframes-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gif",
  "hyperframes-bridge",
@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "rattlefx-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "fontdue",

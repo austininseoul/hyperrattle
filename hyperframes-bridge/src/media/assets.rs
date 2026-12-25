@@ -80,7 +80,7 @@ fn short(src: &str) -> String {
     }
 }
 
-fn percent_decode(s: &str) -> Vec<u8> {
+pub(crate) fn percent_decode(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     let mut bytes = s.as_bytes();
     while let Some((&b, rest)) = bytes.split_first() {

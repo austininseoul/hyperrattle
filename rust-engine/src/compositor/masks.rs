@@ -144,10 +144,10 @@ pub fn rasterize_polygons_ssaa_roi(
         return (0, 0, 0, 0, Vec::new());
     }
 
-    let x_start = (global_min_x.floor() as i32).clamp(0, w as i32) as usize;
-    let x_end = (global_max_x.ceil() as i32 + 1).clamp(0, w as i32) as usize;
-    let y_start = (global_min_y.floor() as i32).clamp(0, h as i32) as usize;
-    let y_end = (global_max_y.ceil() as i32 + 1).clamp(0, h as i32) as usize;
+    let x_start = (global_min_x.floor() as i64).clamp(0, w as i64) as usize;
+    let x_end = (global_max_x.ceil() as i64).saturating_add(1).clamp(0, w as i64) as usize;
+    let y_start = (global_min_y.floor() as i64).clamp(0, h as i64) as usize;
+    let y_end = (global_max_y.ceil() as i64).saturating_add(1).clamp(0, h as i64) as usize;
     if x_start >= x_end || y_start >= y_end {
         return (0, 0, 0, 0, Vec::new());
     }

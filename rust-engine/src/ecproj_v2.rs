@@ -14,6 +14,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use serde_json::Value;
 
+use crate::io_policy::IoPolicy;
 use crate::model::{
     AudioClip, BevelStyle, BevelTechnique, BezierPath, BezierVertex, BlendMode, ColorSpace, Comp,
     DecodedVideo, EffectInstance, FillRule, FolderItem, FootageItem, FootageKind, FrameRate,
@@ -45,6 +46,17 @@ pub fn parse_ecproj_v2(
     root: &Value,
     base_dir: Option<&Path>,
     comp_selector: Option<&str>,
+) -> Result<Project, String> {
+    parse_ecproj_v2_with_io(root, base_dir, comp_selector, &IoPolicy::unrestricted())
+}
+
+/// Parses an EffectCraft `schema: 2` `.ecproj` JSON value while enforcing [`IoPolicy`] on all
+/// footage resolution and preloading.
+pub fn parse_ecproj_v2_with_io(
+    root: &Value,
+    base_dir: Option<&Path>,
+    comp_selector: Option<&str>,
+    io: &IoPolicy,
 ) -> Result<Project, String> {
     let schema = root.get("schema").and_then(Value::as_u64).unwrap_or(0);
     if schema != 2 {
@@ -117,8 +129,8 @@ pub fn parse_ecproj_v2(
                 project.add_item(ProjectItem::Folder(folder));
             }
             "Solid" => {
-                let width = kind.get("width").and_then(Value::as_u64).unwrap_or(1920) as u32;
-                let height = kind.get("height").and_then(Value::as_u64).unwrap_or(1080) as u32;
+                let width = kind.get("width").and_then(Value::as_u64).unwrap_or(1920).clamp(1, 16_384) as u32;
+                let height = kind.get("height").and_then(Value::as_u64).unwrap_or(1080).clamp(1, 16_384) as u32;
                 let color = parse_rgb_or_rgba(kind.get("color"), [0.0, 0.0, 0.0, 1.0]);
                 let mut solid = SolidItem::new(id, name, width, height, color);
                 solid.pixel_aspect = kind.get("pixel_aspect").and_then(Value::as_f64).unwrap_or(1.0);
@@ -129,7 +141,7 @@ pub fn parse_ecproj_v2(
             }
             "Footage" => {
                 let raw_path = kind.get("path").and_then(Value::as_str).unwrap_or("");
-                let resolved_path = resolve_footage_path(raw_path, base_dir);
+                let resolved_path = resolve_footage_path(raw_path, base_dir, io);
                 let fkind = match kind.get("kind").and_then(Value::as_str) {
                     Some("Video") => FootageKind::Video,
                     Some("Still") => FootageKind::Still,
@@ -175,7 +187,7 @@ pub fn parse_ecproj_v2(
     }
 
     if let Some(active_id) = project.active_comp_id {
-        preload_footage_for_comp(&mut project, active_id);
+        preload_footage_for_comp_with_io(&mut project, active_id, io);
     }
 
     Ok(project)
@@ -185,6 +197,11 @@ pub fn parse_ecproj_v2(
 /// using Rayon. Each referenced MP4 is decoded once via `decode_mp4_media_native`, sharing its
 /// `Arc<DecodedVideo>` and `Option<AudioClip>` across all layers and precomps.
 pub fn preload_footage_for_comp(project: &mut Project, comp_id: u64) {
+    preload_footage_for_comp_with_io(project, comp_id, &IoPolicy::unrestricted());
+}
+
+/// Preloads all video and still footage transitively referenced by `comp_id` while enforcing `io`.
+pub fn preload_footage_for_comp_with_io(project: &mut Project, comp_id: u64, io: &IoPolicy) {
     let mut needed_footage: HashSet<u64> = HashSet::new();
     let mut visited_comps: HashSet<u64> = HashSet::new();
     let mut stack = vec![comp_id];
@@ -225,9 +242,13 @@ pub fn preload_footage_for_comp(project: &mut Project, comp_id: u64) {
                     && f.cached_video.is_none()
                     && f.cached_image.is_none() =>
             {
-                let p = f.active_path().clone();
-                if p.is_file() {
-                    Some((f.id, f.kind, p))
+                let p = f.active_path();
+                if p.as_os_str().is_empty() {
+                    return None;
+                }
+                let checked = io.check_read(p).ok()?;
+                if checked.is_file() {
+                    Some((f.id, f.kind, checked))
                 } else {
                     None
                 }
@@ -250,7 +271,18 @@ pub fn preload_footage_for_comp(project: &mut Project, comp_id: u64) {
         .filter_map(|(id, kind, path)| match kind {
             FootageKind::Video => {
                 let bytes = std::fs::read(path).ok()?;
-                let (video, audio) = crate::export::craft_codecs::decode_mp4_media_native(&bytes).ok()?;
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let is_webm = matches!(ext.as_str(), "webm" | "mkv")
+                    || bytes.starts_with(b"\x1a\x45\xdf\xa3");
+                let (video, audio) = if is_webm {
+                    crate::export::decode_webm_media_native(&bytes).ok()?
+                } else {
+                    crate::export::craft_codecs::decode_mp4_media_native(&bytes).ok()?
+                };
                 Some((*id, DecodedAsset::Video(Arc::new(video), audio)))
             }
             FootageKind::Still => {
@@ -294,25 +326,30 @@ pub fn preload_footage_for_comp(project: &mut Project, comp_id: u64) {
     }
 }
 
-fn resolve_footage_path(raw: &str, base_dir: Option<&Path>) -> PathBuf {
-    let p = PathBuf::from(raw);
-    if p.is_absolute() || raw.is_empty() {
-        return p;
+fn resolve_footage_path(raw: &str, base_dir: Option<&Path>, io: &IoPolicy) -> PathBuf {
+    if raw.is_empty() || raw.contains('\0') {
+        return PathBuf::new();
     }
-    if let Some(dir) = base_dir {
+    let p = PathBuf::from(raw);
+    let candidate = if p.is_absolute() {
+        p
+    } else if let Some(dir) = base_dir {
         let joined = dir.join(&p);
         if joined.exists() {
-            return joined;
-        }
-        if let Some(fname) = p.file_name() {
+            joined
+        } else if let Some(fname) = p.file_name() {
             let alt = dir.join("(Footage)").join(fname);
-            if alt.exists() {
-                return alt;
-            }
+            if alt.exists() { alt } else { joined }
+        } else {
+            joined
         }
-        return joined;
+    } else {
+        p
+    };
+    if io.is_confined() {
+        return io.check_read(&candidate).unwrap_or_default();
     }
-    p
+    candidate
 }
 
 fn infer_footage_kind(path: &Path) -> FootageKind {
@@ -385,8 +422,8 @@ fn parse_label(val: Option<&Value>) -> u8 {
 
 fn parse_comp(id: u64, item: &Value, kind: &Value, solids: &HashMap<u64, SolidItem>) -> Comp {
     let name = item.get("name").and_then(Value::as_str).unwrap_or("Comp").to_string();
-    let width = kind.get("width").and_then(Value::as_u64).unwrap_or(1920) as u32;
-    let height = kind.get("height").and_then(Value::as_u64).unwrap_or(1080) as u32;
+    let width = kind.get("width").and_then(Value::as_u64).unwrap_or(1920).clamp(1, 16_384) as u32;
+    let height = kind.get("height").and_then(Value::as_u64).unwrap_or(1080).clamp(1, 16_384) as u32;
     let frame_rate = parse_frame_rate(kind.get("frame_rate"));
     let duration = ticks_field(kind, "duration").max(frame_rate.frame_duration());
 
@@ -406,7 +443,8 @@ fn parse_comp(id: u64, item: &Value, kind: &Value, solids: &HashMap<u64, SolidIt
     comp.motion_blur_samples = kind
         .get("motion_blur_samples")
         .and_then(Value::as_u64)
-        .unwrap_or(16) as u32;
+        .unwrap_or(16)
+        .clamp(1, 64) as u32;
     comp.motion_blur_enabled = kind
         .get("enable_motion_blur")
         .and_then(Value::as_bool)
@@ -1850,7 +1888,7 @@ mod tests {
                                                 {
                                                     "node": "Prop", "uid": 223, "match": "sourceText", "name": "Source Text",
                                                     "hold_only": true,
-                                                    "value": { "t": "Text", "v": { "text": "1", "font": "Coolvetica-Regular", "size": 120.0, "justify": "Center" } },
+                                                    "value": { "t": "Text", "v": { "text": "1", "font": "Display-Regular", "size": 120.0, "justify": "Center" } },
                                                     "keys": [
                                                         { "time": 0, "value": { "t": "Text", "v": { "text": "1" } }, "in_interp": "Linear", "out_interp": "Linear" },
                                                         { "time": 254016000000, "value": { "t": "Text", "v": { "text": "26" } }, "in_interp": "Linear", "out_interp": "Linear" }
@@ -1933,7 +1971,7 @@ mod tests {
         assert_eq!(counter.track_matte, TrackMatteType::Alpha);
         assert_eq!(counter.track_matte_layer_id, Some(201));
         let td = counter.text.as_ref().unwrap();
-        assert_eq!(td.font_family, "Coolvetica-Regular");
+        assert_eq!(td.font_family, "Display-Regular");
         assert_eq!(td.align, TextAlign::Center);
         assert_eq!(td.text_at(0.0), "1");
         assert_eq!(td.text_at(0.95), "1");
@@ -2010,5 +2048,61 @@ mod tests {
         assert_eq!(proj.select_comp("master 16x9").unwrap(), id1);
         assert_eq!(proj.select_comp(&id2.to_string()).unwrap(), id2);
         assert!(proj.select_comp("does-not-exist").is_err());
+    }
+
+    #[test]
+    fn clamps_comp_dimensions_motion_blur_and_enforces_io_policy_on_footage() {
+        let base = std::env::temp_dir().join(format!("hr-ecproj-io-{}", std::process::id()));
+        let sandbox = base.join("sandbox");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&sandbox).unwrap();
+        let outside = base.join("secret.png");
+        let inside = sandbox.join("ok.png");
+        let png = crate::export::image_io::encode_png(&ImageF32::filled(4, 4, [1.0, 0.0, 0.0, 1.0])).unwrap();
+        std::fs::write(&outside, &png).unwrap();
+        std::fs::write(&inside, &png).unwrap();
+
+        let raw = serde_json::json!({
+            "schema": 2,
+            "activeComp": 10,
+            "items": {
+                "1": { "id": 1, "name": "EscapeRel", "kind": { "type": "Footage", "path": "../secret.png", "kind": "Still" } },
+                "2": { "id": 2, "name": "EscapeAbs", "kind": { "type": "Footage", "path": outside.to_string_lossy(), "kind": "Still" } },
+                "3": { "id": 3, "name": "Allowed", "kind": { "type": "Footage", "path": "ok.png", "kind": "Still" } },
+                "10": {
+                    "id": 10,
+                    "name": "Huge",
+                    "kind": {
+                        "type": "Comp",
+                        "width": 999_999,
+                        "height": 0,
+                        "motion_blur_samples": 9_999,
+                        "duration": 254_016_000_000.0,
+                        "layers": [
+                            { "id": 11, "name": "L1", "enabled": true, "source": { "type": "Footage", "item": 1 } },
+                            { "id": 12, "name": "L2", "enabled": true, "source": { "type": "Footage", "item": 2 } },
+                            { "id": 13, "name": "L3", "enabled": true, "source": { "type": "Footage", "item": 3 } }
+                        ]
+                    }
+                }
+            }
+        });
+
+        let io = IoPolicy::confined(&sandbox, &sandbox).unwrap();
+        let proj = parse_ecproj_v2_with_io(&raw, Some(&sandbox), None, &io).expect("parse v2 confined");
+        let comp = proj.active_comp().unwrap();
+        assert_eq!((comp.width, comp.height), (16_384, 1));
+        assert_eq!(comp.motion_blur_samples, 64);
+
+        let f1 = proj.footage_by_id(1).unwrap();
+        let f2 = proj.footage_by_id(2).unwrap();
+        let f3 = proj.footage_by_id(3).unwrap();
+        assert!(f1.cached_image.is_none(), "relative .. escape must not load");
+        assert!(f1.path.as_os_str().is_empty());
+        assert!(f2.cached_image.is_none(), "absolute outside escape must not load");
+        assert!(f2.path.as_os_str().is_empty());
+        assert!(f3.cached_image.is_some(), "contained footage inside sandbox must load");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

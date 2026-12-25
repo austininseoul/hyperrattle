@@ -66,6 +66,7 @@ pub struct FontLibrary {
 }
 
 const MAX_GLYPH_CACHE_ENTRIES: usize = 8192;
+const MAX_CUSTOM_FACES: usize = 256;
 const MAX_FONT_DIR_DEPTH: usize = 8;
 
 #[cfg(feature = "embedded-fonts")]
@@ -375,6 +376,12 @@ impl FontLibrary {
                     cache.clear();
                 }
             } else {
+                if guard.len() >= MAX_CUSTOM_FACES {
+                    guard.remove(0);
+                    if let Ok(mut cache) = self.cache.write() {
+                        cache.clear();
+                    }
+                }
                 guard.push(FontFace {
                     family_norm: alias_norm.clone(),
                     face_aliases: vec![alias_norm],
@@ -595,7 +602,7 @@ impl FontLibrary {
             return None;
         }
 
-        // 1. Exact match on face-specific PostScript/full/stem name (e.g. `IKS-Mont600`, `Coolvetica-Regular`).
+        // 1. Exact match on face-specific PostScript/full/stem name (e.g. `Acme-Sans600`, `Display-Regular`).
         if !raw_family.is_empty()
             && let Some(idx) = self.best_face_matching(
                 |f| f.face_aliases.iter().any(|a| a == &raw_family),
@@ -1121,19 +1128,19 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
 
-        // Distinct fonts sharing a hyphenated prefix (e.g. `IKS-Arimo400.ttf`, `IKS-Mont600.ttf`)
+        // Distinct fonts sharing a hyphenated prefix (e.g. `Acme-Sans400.ttf`, `Acme-Sans600.ttf`)
         // must all load and resolve distinctly without collapsing onto the prefix.
         let prefix_dir = std::env::temp_dir().join(format!("hyperrattle-prefix-fonts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&prefix_dir);
         std::fs::create_dir_all(&prefix_dir).unwrap();
         let src_inter = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/Inter-Regular.ttf");
         let src_mono = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/JetBrainsMono-Regular.ttf");
-        std::fs::copy(&src_inter, prefix_dir.join("IKS-Arimo400.ttf")).unwrap();
-        std::fs::copy(&src_mono, prefix_dir.join("IKS-MonoTest.ttf")).unwrap();
+        std::fs::copy(&src_inter, prefix_dir.join("Acme-Sans400.ttf")).unwrap();
+        std::fs::copy(&src_mono, prefix_dir.join("Acme-Mono.ttf")).unwrap();
         let mut prefix_lib = FontLibrary::empty();
         assert_eq!(prefix_lib.load_from_dir(&prefix_dir), 2);
-        let idx_a = prefix_lib.resolve_face_index("IKS-Arimo400", "Regular");
-        let idx_b = prefix_lib.resolve_face_index("IKS-MonoTest", "Regular");
+        let idx_a = prefix_lib.resolve_face_index("Acme-Sans400", "Regular");
+        let idx_b = prefix_lib.resolve_face_index("Acme-Mono", "Regular");
         assert!(idx_a.is_some() && idx_b.is_some() && idx_a != idx_b);
         let _ = std::fs::remove_dir_all(&prefix_dir);
 
