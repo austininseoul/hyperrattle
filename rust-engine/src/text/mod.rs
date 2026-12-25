@@ -8,7 +8,7 @@ pub mod animator;
 pub mod font;
 
 pub use animator::{
-    SourceRect, render_text_layer, render_text_layer_auto, render_text_layer_auto_scaled,
+    SourceRect, render_text_layer, render_text_layer_auto, render_text_layer_auto_bounded, render_text_layer_auto_scaled,
     source_rect_at_time,
 };
 pub use font::{FontLibrary, GlyphBitmap, global_font_library};

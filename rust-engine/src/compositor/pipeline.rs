@@ -27,7 +27,7 @@ use crate::render3d::{
     build_layer_world_matrix, collect_scene_lights, eval_layer_local_matrix, load_obj_file,
     load_stl_file, render_3d_scene, resolve_material,
 };
-use crate::text::{render_text_layer, render_text_layer_auto_scaled};
+use crate::text::{render_text_layer, render_text_layer_auto_bounded};
 
 use super::blend38::{blend_pixel_f32, composite_image_blend};
 use super::masks::{
@@ -2778,7 +2778,8 @@ fn render_layer_local_source(
                         (render_text_layer(&scaled_doc, w, h, time, origin), origin)
                     }
                 } else {
-                    render_text_layer_auto_scaled(active_doc, time, eval_scale)
+                    let max_dim = comp.width.max(comp.height).saturating_mul(4).clamp(1024, 8192);
+                    render_text_layer_auto_bounded(active_doc, time, eval_scale, max_dim)
                 }
             } else {
                 (ImageF32::new(1, 1), [0.0, 0.0])
