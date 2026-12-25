@@ -84,6 +84,7 @@ impl FontFace {
                     ..FontSettings::default()
                 };
                 match self.source.as_ref()? {
+                    #[cfg(feature = "embedded-fonts")]
                     FontSource::Embedded(bytes) => Font::from_bytes(*bytes, settings).ok(),
                     FontSource::File(path) => {
                         let bytes = std::fs::read(path).ok()?;

@@ -438,7 +438,7 @@ pub fn import_video(p: &mut Project, src: &str, base: Option<&Path>) -> Result<I
     if let Some(found) = existing_footage(p, &path) {
         return Ok(found);
     }
-    let (video, audio) = rattlefx_engine::export::craft_codecs::decode_mp4_media_native(&bytes)
+    let (video, has_audio) = rattlefx_engine::export::craft_codecs::open_mp4_media_lazy_native(Arc::new(bytes))
         .map_err(|e| format!("video-codec-unavailable: {e}: {}", short(src)))?;
     let width = video.width;
     let height = video.height;
@@ -450,8 +450,8 @@ pub fn import_video(p: &mut Project, src: &str, base: Option<&Path>) -> Result<I
     item.height = height;
     item.duration = duration;
     item.frame_rate = FrameRate::from_f64(fps);
-    item.has_audio = audio.is_some();
-    item.cached_audio = audio;
+    item.has_audio = has_audio;
+    item.cached_audio = None;
     item.cached_video = Some(Arc::new(video));
     p.add_item(ProjectItem::Footage(item));
     Ok(Imported {

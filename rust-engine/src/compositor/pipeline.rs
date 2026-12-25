@@ -1011,7 +1011,50 @@ pub fn build_batch_render_plan(
     let dummy_frame = RenderFrame::new(1, 1);
     let empty_aux: HashMap<u64, ImageF32> = HashMap::new();
 
-    let sources: StaticSourceCache = cache_jobs
+    // Collect active source time windows for lazy-decoded video footage so they prefetch
+    // in parallel alongside static layer rasterization (only decoding frames actually rendered!).
+    let mut video_ranges: HashMap<u64, (f64, f64)> = HashMap::new();
+    for &cid in &seen_comps {
+        let Some(c) = project.comp_by_id(cid) else { continue };
+        for l in &c.layers {
+            if !l.enabled || l.kind != LayerKind::Footage {
+                continue;
+            }
+            let Some(sid) = l.source_id else { continue };
+            let Some(foot) = project.footage_by_id(sid) else { continue };
+            if foot.cached_video.is_none() {
+                continue;
+            }
+            let active_lo = min_t.max(l.in_point);
+            let active_hi = max_t.min(l.out_point);
+            if active_lo > active_hi + 1e-6 {
+                continue;
+            }
+            let s0 = l.source_time_at(active_lo).max(0.0);
+            let s1 = l.source_time_at(active_hi).max(0.0);
+            let lo = s0.min(s1);
+            let hi = s0.max(s1);
+            video_ranges
+                .entry(sid)
+                .and_modify(|(e0, e1)| {
+                    *e0 = e0.min(lo);
+                    *e1 = e1.max(hi);
+                })
+                .or_insert((lo, hi));
+        }
+    }
+
+    let (_, sources): ((), StaticSourceCache) = rayon::join(
+        || {
+            video_ranges.par_iter().for_each(|(&sid, &(lo, hi))| {
+                if let Some(foot) = project.footage_by_id(sid)
+                    && let Some(ref vid) = foot.cached_video
+                {
+                    vid.prefetch_range(lo, hi);
+                }
+            });
+        },
+        || cache_jobs
         .par_iter()
         .filter_map(|&(cid, idx, sample_t)| {
             let c = project.comp_by_id(cid)?;
@@ -1041,7 +1084,8 @@ pub fn build_batch_render_plan(
             };
             Some(((cid, layer.uid), (img, org, es)))
         })
-        .collect();
+        .collect(),
+    );
 
     let masks: StaticMaskCache = mask_jobs
         .par_iter()
@@ -1749,7 +1793,7 @@ fn render_comp_recursive(
                         &mut frame.color,
                         frame.object_ids.as_mut(),
                         layer.uid as u32,
-                        yuv_frame,
+                        &yuv_frame,
                         to_out,
                         layer.quality_best,
                         opacity,

@@ -1031,9 +1031,10 @@ mod inner {
         Ok(out)
     }
 
-    fn copy_plane_tight(src: &[u8], stride: usize, w: usize, h: usize) -> Vec<u8> {
+    fn take_plane_tight(mut src: Vec<u8>, stride: usize, w: usize, h: usize) -> Vec<u8> {
         if stride == w && src.len() >= w * h {
-            return src[..w * h].to_vec();
+            src.truncate(w * h);
+            return src;
         }
         let mut out = vec![0u8; w * h];
         for row in 0..h {
@@ -1045,6 +1046,403 @@ mod inner {
             }
         }
         out
+    }
+
+    fn pic_to_yuv_frame(pic: craft_video::h264::decode::Picture, ts: f64) -> Yuv420Frame {
+        let w = pic.width as usize;
+        let h = pic.height as usize;
+        let cw = pic.chroma_width as usize;
+        let ch = pic.chroma_height as usize;
+        let bt601 = matches!(pic.color.matrix, 5 | 6);
+        let pts_secs = (pic.pts as f64 / ts).max(0.0);
+        Yuv420Frame {
+            width: pic.width,
+            height: pic.height,
+            y: take_plane_tight(pic.y, pic.y_stride, w, h),
+            u: take_plane_tight(pic.u, pic.uv_stride, cw, ch),
+            v: take_plane_tight(pic.v, pic.uv_stride, cw, ch),
+            pts_secs,
+            bt601,
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct SampleSlice {
+        offset: usize,
+        size: usize,
+        pts: i64,
+    }
+
+    struct MultiGopEntry {
+        min_pts: f64,
+        max_pts: f64,
+        samples: Vec<SampleSlice>,
+        frames: std::sync::OnceLock<Vec<std::sync::Arc<Yuv420Frame>>>,
+    }
+
+    struct IncrementalGop {
+        dec: Option<craft_video::h264::decode::Decoder>,
+        next_idx: usize,
+        frames: Vec<std::sync::Arc<Yuv420Frame>>,
+        max_decoded_pts: f64,
+        flushed: bool,
+    }
+
+    enum LazyGopStorage {
+        Multi(Vec<MultiGopEntry>),
+        Single {
+            samples: Vec<SampleSlice>,
+            state: std::sync::RwLock<IncrementalGop>,
+        },
+    }
+
+    struct LazyMp4H264Source {
+        bytes: std::sync::Arc<Vec<u8>>,
+        avcc: Vec<u8>,
+        timescale: f64,
+        has_audio: bool,
+        audio_once: std::sync::OnceLock<Option<AudioClip>>,
+        gops: LazyGopStorage,
+    }
+
+    fn pick_nearest_arc(frames: &[std::sync::Arc<Yuv420Frame>], t: f64) -> Option<std::sync::Arc<Yuv420Frame>> {
+        if frames.is_empty() {
+            return None;
+        }
+        let idx = frames.partition_point(|f| f.pts_secs <= t + 1e-4);
+        let chosen = if idx == 0 {
+            0
+        } else if idx >= frames.len() {
+            frames.len() - 1
+        } else {
+            let prev = idx - 1;
+            if (t - frames[prev].pts_secs).abs() <= (frames[idx].pts_secs - t).abs() {
+                prev
+            } else {
+                idx
+            }
+        };
+        Some(std::sync::Arc::clone(&frames[chosen]))
+    }
+
+    impl LazyMp4H264Source {
+        fn decode_gop_samples(&self, samples: &[SampleSlice], threads: usize) -> Vec<std::sync::Arc<Yuv420Frame>> {
+            let mut dec = if threads <= 1 {
+                craft_video::h264::decode::Decoder::with_threads(1)
+            } else {
+                craft_video::h264::decode::Decoder::with_threads(threads)
+            };
+            if dec.configure_avcc(&self.avcc).is_err() {
+                return Vec::new();
+            }
+            let mut out = Vec::with_capacity(samples.len());
+            for s in samples {
+                let Some(pkt) = self.bytes.get(s.offset..s.offset + s.size) else { continue };
+                if let Ok(pics) = dec.decode(pkt, s.pts) {
+                    for p in pics {
+                        out.push(std::sync::Arc::new(pic_to_yuv_frame(p, self.timescale)));
+                    }
+                }
+            }
+            for p in dec.flush() {
+                out.push(std::sync::Arc::new(pic_to_yuv_frame(p, self.timescale)));
+            }
+            out.sort_by(|a, b| a.pts_secs.total_cmp(&b.pts_secs));
+            out
+        }
+
+        fn ensure_single_up_to(&self, samples: &[SampleSlice], lock: &std::sync::RwLock<IncrementalGop>, target_t: f64) {
+            if let Ok(rd) = lock.read() {
+                if rd.flushed || (!rd.frames.is_empty() && rd.max_decoded_pts >= target_t + 0.01) {
+                    return;
+                }
+            }
+            let Ok(mut wr) = lock.write() else { return };
+            if wr.flushed || (!wr.frames.is_empty() && wr.max_decoded_pts >= target_t + 0.01) {
+                return;
+            }
+            if wr.dec.is_none() {
+                let mut dec = craft_video::h264::decode::Decoder::new();
+                if dec.configure_avcc(&self.avcc).is_err() {
+                    wr.flushed = true;
+                    return;
+                }
+                if wr.next_idx > 0 && !wr.flushed {
+                    wr.next_idx = 0;
+                    wr.frames.clear();
+                    wr.max_decoded_pts = -1.0;
+                }
+                wr.dec = Some(dec);
+            }
+            let mut added = false;
+            let stop_pts = target_t + 0.04;
+            let lookahead_pts = target_t + 0.55;
+            while wr.next_idx < samples.len() {
+                let s = samples[wr.next_idx];
+                wr.next_idx += 1;
+                let Some(pkt) = self.bytes.get(s.offset..s.offset + s.size) else { continue };
+                let Some(dec) = wr.dec.as_mut() else { break };
+                if let Ok(pics) = dec.decode(pkt, s.pts) {
+                    for p in pics {
+                        let f = std::sync::Arc::new(pic_to_yuv_frame(p, self.timescale));
+                        wr.max_decoded_pts = wr.max_decoded_pts.max(f.pts_secs);
+                        wr.frames.push(f);
+                        added = true;
+                    }
+                }
+                let pkt_pts = (s.pts as f64 / self.timescale).max(0.0);
+                if wr.max_decoded_pts >= stop_pts && pkt_pts >= target_t + 0.12 {
+                    break;
+                }
+                if pkt_pts >= lookahead_pts && wr.max_decoded_pts >= target_t - 0.005 {
+                    break;
+                }
+            }
+            if wr.next_idx >= samples.len() && !wr.flushed {
+                if let Some(mut dec) = wr.dec.take() {
+                    for p in dec.flush() {
+                        let f = std::sync::Arc::new(pic_to_yuv_frame(p, self.timescale));
+                        wr.max_decoded_pts = wr.max_decoded_pts.max(f.pts_secs);
+                        wr.frames.push(f);
+                        added = true;
+                    }
+                }
+                wr.flushed = true;
+            } else if !wr.flushed && wr.max_decoded_pts < target_t - 0.005 {
+                // Reached EOF or B-frame reorder buffer held the target frame: flush to release it.
+                if let Some(dec) = wr.dec.as_mut() {
+                    for p in dec.flush() {
+                        let f = std::sync::Arc::new(pic_to_yuv_frame(p, self.timescale));
+                        wr.max_decoded_pts = wr.max_decoded_pts.max(f.pts_secs);
+                        wr.frames.push(f);
+                        added = true;
+                    }
+                }
+                // Re-configure decoder if caller later seeks further past flushed point.
+                wr.dec = None;
+                if wr.next_idx >= samples.len() {
+                    wr.flushed = true;
+                }
+            }
+            if added {
+                wr.frames.sort_by(|a, b| a.pts_secs.total_cmp(&b.pts_secs));
+            }
+        }
+    }
+
+    impl crate::model::LazyVideoSource for LazyMp4H264Source {
+        fn frame_at(&self, t: f64) -> Option<std::sync::Arc<Yuv420Frame>> {
+            let t = if t.is_finite() { t.max(0.0) } else { 0.0 };
+            match &self.gops {
+                LazyGopStorage::Multi(entries) => {
+                    if entries.is_empty() {
+                        return None;
+                    }
+                    let idx = entries
+                        .iter()
+                        .position(|g| t <= g.max_pts + 1e-3)
+                        .unwrap_or(entries.len() - 1);
+                    let g = &entries[idx];
+                    let frames = g.frames.get_or_init(|| {
+                        let threads = if rayon::current_thread_index().is_none() {
+                            std::thread::available_parallelism().map_or(4, |n| n.get()).min(8)
+                        } else {
+                            1
+                        };
+                        self.decode_gop_samples(&g.samples, threads)
+                    });
+                    pick_nearest_arc(frames, t)
+                }
+                LazyGopStorage::Single { samples, state } => {
+                    self.ensure_single_up_to(samples, state, t);
+                    let rd = state.read().ok()?;
+                    pick_nearest_arc(&rd.frames, t)
+                }
+            }
+        }
+
+        fn prefetch_range(&self, min_t: f64, max_t: f64) {
+            let min_t = if min_t.is_finite() { min_t.max(0.0) } else { 0.0 };
+            let max_t = if max_t.is_finite() { max_t.max(min_t) } else { min_t };
+            match &self.gops {
+                LazyGopStorage::Multi(entries) => {
+                    use rayon::prelude::*;
+                    let needed: Vec<usize> = entries
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, g)| {
+                            if g.max_pts >= min_t - 0.1 && g.min_pts <= max_t + 0.1 {
+                                Some(i)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    let threads_per_gop = if needed.len() <= 1 {
+                        std::thread::available_parallelism().map_or(4, |n| n.get()).min(16)
+                    } else {
+                        1
+                    };
+                    needed.par_iter().for_each(|&i| {
+                        let g = &entries[i];
+                        let _ = g.frames.get_or_init(|| self.decode_gop_samples(&g.samples, threads_per_gop));
+                    });
+                }
+                LazyGopStorage::Single { samples, state } => {
+                    self.ensure_single_up_to(samples, state, max_t);
+                    // Release H.264 decoder DPB & worker pool before rendering/encoding starts (~800 MB RSS saved).
+                    if let Ok(mut wr) = state.write() {
+                        wr.dec = None;
+                    }
+                }
+            }
+        }
+
+        fn decode_audio(&self) -> Option<AudioClip> {
+            if !self.has_audio {
+                return None;
+            }
+            self.audio_once
+                .get_or_init(|| {
+                    let file = craft_media::isobmff::open(&self.bytes).ok()?;
+                    decode_mp4_audio_from_file(&file, &self.bytes).ok().flatten()
+                })
+                .clone()
+        }
+    }
+
+    /// Opens an MP4/MOV file lazily in ~0.3 ms (demuxes `moov` metadata & GOP index only; decodes
+    /// H.264 frames and AAC audio strictly on demand or in parallel across GOPs when prefetched).
+    pub fn open_mp4_media_lazy(bytes: std::sync::Arc<Vec<u8>>) -> Result<(DecodedVideo, bool), String> {
+        let file = craft_media::isobmff::open(&bytes).map_err(|e| format!("MP4 demux failed: {e}"))?;
+        let vtrack = file
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Video && !t.samples.is_empty() && !t.entries.is_empty() && t.timescale > 0)
+            .ok_or_else(|| "MP4 has no readable video track".to_string())?;
+
+        let avc = vtrack
+            .entries
+            .iter()
+            .find_map(|e| match &e.codec {
+                CodecConfig::Avc(cfg) => Some(cfg),
+                _ => None,
+            })
+            .ok_or_else(|| "MP4 video track is not H.264/AVC".to_string())?;
+        let avcc = avc.to_bytes();
+
+        // Validate avcC once up front so broken/unsupported streams still fall back cleanly at import time.
+        let mut probe = craft_video::h264::decode::Decoder::with_threads(1);
+        probe
+            .configure_avcc(&avcc)
+            .map_err(|e| format!("H.264 decoder avcC config failed: {e}"))?;
+
+        let (mut width, mut height) = vtrack
+            .entries
+            .iter()
+            .find_map(|e| e.video.as_ref().map(|v| (u32::from(v.width), u32::from(v.height))))
+            .unwrap_or((0, 0));
+
+        let ts = f64::from(vtrack.timescale.max(1));
+        let mut samples: Vec<(SampleSlice, bool)> = Vec::with_capacity(vtrack.samples.len());
+        for s in &vtrack.samples {
+            let offset = usize::try_from(s.offset).map_err(|_| "MP4 sample offset overflow".to_string())?;
+            let size = s.size as usize;
+            if offset.checked_add(size).is_none_or(|end| end > bytes.len()) {
+                continue;
+            }
+            let pts = s.pts.saturating_add(vtrack.edit_offset);
+            samples.push((SampleSlice { offset, size, pts }, s.is_sync));
+        }
+        if samples.is_empty() {
+            return Err("MP4 video track has zero readable samples".to_string());
+        }
+
+        // Partition into independent GOPs at sync keyframes.
+        let mut gop_ranges: Vec<(usize, usize)> = Vec::new();
+        let mut cur_start = 0usize;
+        for (i, &(_, is_sync)) in samples.iter().enumerate() {
+            if i > cur_start && is_sync {
+                gop_ranges.push((cur_start, i));
+                cur_start = i;
+            }
+        }
+        gop_ranges.push((cur_start, samples.len()));
+
+        let dur_from_track = vtrack.duration as f64 / ts;
+        let n_samples = samples.len();
+        let fps = if n_samples > 1 && dur_from_track > 0.01 {
+            (n_samples as f64 / dur_from_track).clamp(1.0, 240.0)
+        } else {
+            24.0
+        };
+        let duration = dur_from_track.max(n_samples as f64 / fps);
+
+        let has_audio = file.tracks.iter().any(|t| {
+            t.kind == TrackKind::Audio
+                && !t.samples.is_empty()
+                && t.timescale > 0
+                && t.entries.iter().any(|e| matches!(e.codec, CodecConfig::Aac(_)))
+        });
+
+        let gops = if gop_ranges.len() > 1 {
+            let entries = gop_ranges
+                .into_iter()
+                .map(|(a, b)| {
+                    let g_samples: Vec<SampleSlice> = samples[a..b].iter().map(|&(s, _)| s).collect();
+                    let mut min_pts = f64::INFINITY;
+                    let mut max_pts = 0.0_f64;
+                    for s in &g_samples {
+                        let p = (s.pts as f64 / ts).max(0.0);
+                        min_pts = min_pts.min(p);
+                        max_pts = max_pts.max(p);
+                    }
+                    if !min_pts.is_finite() {
+                        min_pts = 0.0;
+                    }
+                    MultiGopEntry {
+                        min_pts,
+                        max_pts,
+                        samples: g_samples,
+                        frames: std::sync::OnceLock::new(),
+                    }
+                })
+                .collect();
+            LazyGopStorage::Multi(entries)
+        } else {
+            let g_samples: Vec<SampleSlice> = samples.into_iter().map(|(s, _)| s).collect();
+            LazyGopStorage::Single {
+                samples: g_samples,
+                state: std::sync::RwLock::new(IncrementalGop {
+                    dec: None,
+                    next_idx: 0,
+                    frames: Vec::new(),
+                    max_decoded_pts: -1.0,
+                    flushed: false,
+                }),
+            }
+        };
+
+        let source = std::sync::Arc::new(LazyMp4H264Source {
+            bytes,
+            avcc,
+            timescale: ts,
+            has_audio,
+            audio_once: std::sync::OnceLock::new(),
+            gops,
+        });
+
+        if width == 0 || height == 0 {
+            if let Some(f0) = crate::model::LazyVideoSource::frame_at(source.as_ref(), 0.0) {
+                width = f0.width;
+                height = f0.height;
+            }
+        }
+        if width == 0 || height == 0 {
+            return Err("MP4 video track has zero dimensions".to_string());
+        }
+
+        Ok((DecodedVideo::from_lazy(width, height, fps, duration, source), has_audio))
     }
 
     /// Decodes an MP4/MOV file into compact YUV420 video frames + optional decoded AAC stereo audio.
@@ -1064,46 +1462,73 @@ mod inner {
                 _ => None,
             })
             .ok_or_else(|| "MP4 video track is not H.264/AVC".to_string())?;
-
-        let mut dec = craft_video::h264::decode::Decoder::new();
-        dec.configure_avcc(&avc.to_bytes())
-            .map_err(|e| format!("H.264 decoder avcC config failed: {e}"))?;
-
+        let avcc = avc.to_bytes();
         let ts = f64::from(vtrack.timescale.max(1));
-        let mut frames: Vec<Yuv420Frame> = Vec::with_capacity(vtrack.samples.len());
-        let mut push_pic = |pic: craft_video::h264::decode::Picture| {
-            let w = pic.width as usize;
-            let h = pic.height as usize;
-            let cw = pic.chroma_width as usize;
-            let ch = pic.chroma_height as usize;
-            let bt601 = matches!(pic.color.matrix, 5 | 6);
-            let pts_secs = (pic.pts as f64 / ts).max(0.0);
-            frames.push(Yuv420Frame {
-                width: pic.width,
-                height: pic.height,
-                y: copy_plane_tight(&pic.y, pic.y_stride, w, h),
-                u: copy_plane_tight(&pic.u, pic.uv_stride, cw, ch),
-                v: copy_plane_tight(&pic.v, pic.uv_stride, cw, ch),
-                pts_secs,
-                bt601,
-            });
-        };
 
-        for s in &vtrack.samples {
-            let start = usize::try_from(s.offset).map_err(|_| "MP4 sample offset overflow".to_string())?;
-            let end = start.saturating_add(s.size as usize);
-            let Some(pkt) = bytes.get(start..end) else {
-                continue;
-            };
-            let pts = s.pts.saturating_add(vtrack.edit_offset);
-            let pics = dec.decode(pkt, pts).map_err(|e| format!("H.264 decode failed: {e}"))?;
-            for p in pics {
-                push_pic(p);
-            }
-        }
-        for p in dec.flush() {
-            push_pic(p);
-        }
+        let (video_res, audio) = rayon::join(
+            || -> Result<Vec<Yuv420Frame>, String> {
+                let mut gops: Vec<(usize, usize)> = Vec::new();
+                let mut cur = 0usize;
+                for (i, s) in vtrack.samples.iter().enumerate() {
+                    if i > cur && s.is_sync {
+                        gops.push((cur, i));
+                        cur = i;
+                    }
+                }
+                gops.push((cur, vtrack.samples.len()));
+
+                if gops.len() > 1 {
+                    use rayon::prelude::*;
+                    let gop_frames: Result<Vec<Vec<Yuv420Frame>>, String> = gops
+                        .par_iter()
+                        .map(|&(a, b)| {
+                            let mut dec = craft_video::h264::decode::Decoder::with_threads(1);
+                            dec.configure_avcc(&avcc)
+                                .map_err(|e| format!("H.264 decoder avcC config failed: {e}"))?;
+                            let mut out = Vec::with_capacity(b - a);
+                            for s in &vtrack.samples[a..b] {
+                                let start = usize::try_from(s.offset).map_err(|_| "MP4 sample offset overflow".to_string())?;
+                                let end = start.saturating_add(s.size as usize);
+                                let Some(pkt) = bytes.get(start..end) else { continue };
+                                let pts = s.pts.saturating_add(vtrack.edit_offset);
+                                for p in dec.decode(pkt, pts).map_err(|e| format!("H.264 decode failed: {e}"))? {
+                                    out.push(pic_to_yuv_frame(p, ts));
+                                }
+                            }
+                            for p in dec.flush() {
+                                out.push(pic_to_yuv_frame(p, ts));
+                            }
+                            Ok(out)
+                        })
+                        .collect();
+                    let mut all = Vec::with_capacity(vtrack.samples.len());
+                    for g in gop_frames? {
+                        all.extend(g);
+                    }
+                    Ok(all)
+                } else {
+                    let mut dec = craft_video::h264::decode::Decoder::new();
+                    dec.configure_avcc(&avcc)
+                        .map_err(|e| format!("H.264 decoder avcC config failed: {e}"))?;
+                    let mut frames = Vec::with_capacity(vtrack.samples.len());
+                    for s in &vtrack.samples {
+                        let start = usize::try_from(s.offset).map_err(|_| "MP4 sample offset overflow".to_string())?;
+                        let end = start.saturating_add(s.size as usize);
+                        let Some(pkt) = bytes.get(start..end) else { continue };
+                        let pts = s.pts.saturating_add(vtrack.edit_offset);
+                        for p in dec.decode(pkt, pts).map_err(|e| format!("H.264 decode failed: {e}"))? {
+                            frames.push(pic_to_yuv_frame(p, ts));
+                        }
+                    }
+                    for p in dec.flush() {
+                        frames.push(pic_to_yuv_frame(p, ts));
+                    }
+                    Ok(frames)
+                }
+            },
+            || decode_mp4_audio_from_file(&file, bytes).ok().flatten(),
+        );
+        let mut frames = video_res?;
         if frames.is_empty() {
             return Err("H.264 decoder produced zero frames".to_string());
         }
@@ -1119,8 +1544,7 @@ mod inner {
         };
         let duration = dur_from_track.max(frames.len() as f64 / fps);
 
-        let audio = decode_mp4_audio_from_file(&file, bytes).ok().flatten();
-        Ok((DecodedVideo { width, height, fps, duration, frames }, audio))
+        Ok((DecodedVideo::from_frames(width, height, fps, duration, frames), audio))
     }
 
     fn decode_mp4_audio_from_file(
@@ -1188,8 +1612,22 @@ pub use inner::{
     CraftH264Stream, EncodedAv1Gop, EncodedGop, EncodedHevcGop, decode_mp4_audio_only, decode_mp4_media,
     encode_av1_gop, encode_h264_gop, encode_hevc_gop, encode_mov_prores_craft, encode_mp4_av1_craft,
     encode_mp4_h264_craft, encode_mp4_hevc_craft, encode_prores_frame_craft, encode_vp9_gop,
-    encode_vp9_packets_craft, mux_av1_gops, mux_h264_gops, mux_hevc_gops, mux_prores_packets_craft,
+    encode_vp9_packets_craft, mux_av1_gops, mux_h264_gops, mux_hevc_gops, mux_prores_packets_craft, open_mp4_media_lazy,
 };
+
+
+/// Opens an MP4/MOV video lazily (metadata + GOP index only) using pure-Rust `craft-libs`.
+pub fn open_mp4_media_lazy_native(bytes: std::sync::Arc<Vec<u8>>) -> Result<(DecodedVideo, bool), String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        open_mp4_media_lazy(bytes)
+    }
+    #[cfg(not(feature = "craft-codecs"))]
+    {
+        let _ = bytes;
+        Err("video-codec-unavailable: built without craft-codecs feature".to_string())
+    }
+}
 
 /// Decodes an MP4/MOV video (+ optional AAC audio) using pure-Rust `craft-libs` when compiled with `craft-codecs`.
 pub fn decode_mp4_media_native(bytes: &[u8]) -> Result<(DecodedVideo, Option<AudioClip>), String> {

@@ -759,19 +759,102 @@ pub fn yuv_rgb_lut(bt601: bool) -> &'static YuvRgbLut {
     }
 }
 
-/// Decoded video stream held compactly in planar YUV 4:2:0 for O(1) random-access sampling.
-#[derive(Clone, Debug, PartialEq)]
+/// On-demand / parallel-GOP video frame source backing [`DecodedVideo`].
+pub trait LazyVideoSource: Send + Sync {
+    fn frame_at(&self, t: f64) -> Option<std::sync::Arc<Yuv420Frame>>;
+    fn prefetch_range(&self, min_t: f64, max_t: f64);
+    fn decode_audio(&self) -> Option<AudioClip> {
+        None
+    }
+}
+
+/// Zero-copy handle to a decoded [`Yuv420Frame`] (either borrowed from eager storage or ref-counted from lazy storage).
+pub enum VideoFrameRef<'a> {
+    Borrowed(&'a Yuv420Frame),
+    Owned(std::sync::Arc<Yuv420Frame>),
+}
+
+impl<'a> std::ops::Deref for VideoFrameRef<'a> {
+    type Target = Yuv420Frame;
+    #[inline]
+    fn deref(&self) -> &Yuv420Frame {
+        match self {
+            VideoFrameRef::Borrowed(f) => f,
+            VideoFrameRef::Owned(f) => f,
+        }
+    }
+}
+
+/// Decoded video stream held compactly in planar YUV 4:2:0 for O(1) random-access sampling
+/// (supports both eager `frames` and lazy on-demand / parallel-GOP decoding).
+#[derive(Clone)]
 pub struct DecodedVideo {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
     pub duration: f64,
     pub frames: Vec<Yuv420Frame>,
+    lazy: Option<std::sync::Arc<dyn LazyVideoSource>>,
+}
+
+impl std::fmt::Debug for DecodedVideo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecodedVideo")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("fps", &self.fps)
+            .field("duration", &self.duration)
+            .field("frames_len", &self.frames.len())
+            .field("is_lazy", &self.lazy.is_some())
+            .finish()
+    }
+}
+
+impl PartialEq for DecodedVideo {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width
+            && self.height == other.height
+            && self.fps == other.fps
+            && self.duration == other.duration
+            && self.frames == other.frames
+            && self.lazy.is_some() == other.lazy.is_some()
+    }
 }
 
 impl DecodedVideo {
-    /// Borrows the nearest decoded [`Yuv420Frame`] at source time `t` (zero allocation).
-    pub fn frame_at(&self, t: f64) -> Option<&Yuv420Frame> {
+    /// Creates an eager [`DecodedVideo`] from pre-decoded frames.
+    pub fn from_frames(width: u32, height: u32, fps: f64, duration: f64, frames: Vec<Yuv420Frame>) -> Self {
+        Self { width, height, fps, duration, frames, lazy: None }
+    }
+
+    /// Creates a lazy on-demand [`DecodedVideo`] backed by `source` (0 frames decoded up front).
+    pub fn from_lazy(
+        width: u32,
+        height: u32,
+        fps: f64,
+        duration: f64,
+        source: std::sync::Arc<dyn LazyVideoSource>,
+    ) -> Self {
+        Self { width, height, fps, duration, frames: Vec::new(), lazy: Some(source) }
+    }
+
+    /// Prefetches all frames covering `[min_t, max_t]` (parallel across GOPs when multi-GOP).
+    pub fn prefetch_range(&self, min_t: f64, max_t: f64) {
+        if let Some(ref src) = self.lazy {
+            src.prefetch_range(min_t, max_t);
+        }
+    }
+
+    /// Lazily decodes embedded audio if this video is backed by an MP4 container with an audio track.
+    pub fn decode_audio(&self) -> Option<AudioClip> {
+        self.lazy.as_ref().and_then(|s| s.decode_audio())
+    }
+
+    /// Returns the nearest decoded [`Yuv420Frame`] at source time `t` without copying pixel data.
+    pub fn frame_at(&self, t: f64) -> Option<VideoFrameRef<'_>> {
+        if let Some(ref src) = self.lazy {
+            return src.frame_at(t).map(VideoFrameRef::Owned);
+        }
         if self.frames.is_empty() {
             return None;
         }
@@ -789,11 +872,11 @@ impl DecodedVideo {
                 idx
             }
         };
-        Some(&self.frames[chosen])
+        Some(VideoFrameRef::Borrowed(&self.frames[chosen]))
     }
 
     /// Samples the nearest decoded frame at source time `t` (seconds) and converts it to [`ImageF32`].
     pub fn sample_at(&self, t: f64) -> Option<ImageF32> {
-        self.frame_at(t).map(Yuv420Frame::to_image_f32)
+        self.frame_at(t).map(|f| f.to_image_f32())
     }
 }

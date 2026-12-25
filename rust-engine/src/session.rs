@@ -13,7 +13,9 @@ use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
 use std::sync::atomic::AtomicU64;
-use crate::compositor::{RenderOptions, build_batch_render_plan, frame_state_fingerprint, render_comp_frame, render_comp_frame_to_yuv_with_plan, render_comp_frame_with_plan, render_comp_frames_batch};
+#[cfg(feature = "craft-codecs")]
+use crate::compositor::{frame_state_fingerprint, render_comp_frame_to_yuv_with_plan};
+use crate::compositor::{RenderOptions, build_batch_render_plan, render_comp_frame, render_comp_frame_with_plan, render_comp_frames_batch};
 use crate::effects::{EffectContext, apply_effect, builtin_presets, effect_catalog};
 use crate::expr::evaluate_expression;
 use crate::io_policy::IoPolicy;
