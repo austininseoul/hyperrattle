@@ -15,7 +15,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props?: Props |
 }
 
 const NS = "http://www.w3.org/2000/svg";
-// 16x16 grid, 1.4 stroke. Entries prefixed "!" are filled.
+// 16x16 grid, 1.5 stroke. Entries prefixed "!" are filled.
 const ICONS = {
   play: "!M5 3.2v9.6L12.8 8z", pause: "!M4.5 3.5h2.4v9H4.5zM9.1 3.5h2.4v9H9.1z",
   start: "M4 3.5v9M12 3.8 6.5 8l5.5 4.2z", end: "M12 3.5v9M4 3.8 9.5 8 4 12.2z",
@@ -40,6 +40,11 @@ const ICONS = {
   moon: "M12.800 9.500A5.300 5.300 0 0 1 6.500 3.200 5.300 5.300 0 1 0 12.800 9.500z", check: "M3.500 8.300 6.700 11.500 12.500 5", warning: "M8 2.500 14.500 13.500h-13zM8 6.500v3.300M8 11.700v.1",
   fit: "M2.500 6V3h3M13.500 6V3h-3M2.500 10v3h3M13.500 10v3h-3", more: "M3.500 8h.1M8 8h.1M12.500 8h.1", loop: "M4 11.500 2.500 10 4 8.500M2.500 10h8.500a2.500 2.500 0 0 0 2.500-2.500M12 4.500 13.500 6 12 7.500M13.500 6H5a2.500 2.500 0 0 0-2.500 2.500",
   expr: "M6 3H5a1.500 1.500 0 0 0-1.500 1.500v2L2.500 8l1 1.500v2A1.500 1.500 0 0 0 5 13h1M10 3h1a1.500 1.500 0 0 1 1.500 1.500v2l1 1.500-1 1.500v2A1.500 1.500 0 0 1 11 13h-1",
+  link: "M6.700 9.300a2.500 2.500 0 0 0 3.500 0l2.300-2.300a2.500 2.500 0 0 0-3.500-3.500l-.7.7M9.300 6.700a2.500 2.500 0 0 0-3.500 0L3.500 9a2.500 2.500 0 0 0 3.500 3.500l.7-.7",
+  file: "M4 2.500h5l3 3v8H4zM9 2.500v3h3", folder: "M2.500 4h4l1.500 1.500h5.500v7h-11z", circle: "M8 13.500a5.500 5.500 0 1 0 0-11 5.500 5.500 0 0 0 0 11z",
+  card: "M4.500 3.500h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2z", bar: "M2.500 8h11",
+  centerH: "M8 2v12M3.500 5.500h9v5h-9z", centerV: "M2 8h12M5.500 3.500h5v9h-5z",
+  alignLeft: "M2.500 4h11M2.500 8h7M2.500 12h9", alignCenter: "M2.500 4h11M4.500 8h7M3.500 12h9", alignRight: "M2.500 4h11M6.500 8h7M4.500 12h9", alignJustify: "M2.500 4h11M2.500 8h11M2.500 12h11",
 } as const;
 export type IconName = keyof typeof ICONS;
 
@@ -51,7 +56,7 @@ export function icon(name: IconName, size = 16): SVGSVGElement {
   const p = document.createElementNS(NS, "path");
   for (const [k, v] of Object.entries({
     d: fill ? d.slice(1) : d, fill: fill ? "currentColor" : "none",
-    ...(fill ? {} : { stroke: "currentColor", "stroke-width": 1.4, "stroke-linecap": "round", "stroke-linejoin": "round" }),
+    ...(fill ? {} : { stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }),
   })) p.setAttribute(k, String(v));
   svg.append(p);
   return svg;
@@ -66,6 +71,9 @@ export interface NumberOpts {
   max?: number;
   precision?: number;
   unit?: string;
+  /** Short caption drawn inside the field; it scrubs too. */
+  prefix?: string;
+  testid?: string;
   /** `coalesce` is stable for one drag, so the whole gesture is one undo step. */
   onInput: (value: number, coalesce: string) => void;
   onScrub?: (active: boolean) => void;
@@ -82,16 +90,16 @@ export function numberField(o: NumberOpts): NumberField {
   let dragging = false;
   const fmt = (v: number) => String(Number(v.toFixed(precision)));
   const clamp = (v: number) => Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v));
-  const input = h("input", { class: "num-input", type: "text", inputmode: "decimal", spellcheck: "false", "aria-label": o.label, value: fmt(value) });
-  const el = h("span", { class: "num" }, input, o.unit ? h("span", { class: "num-unit" }, o.unit) : null);
+  const input = h("input", { class: "num-input", type: "text", inputmode: "decimal", spellcheck: "false", "aria-label": o.label, "data-testid": o.testid, value: fmt(value) });
+  const el = h("span", { class: "num", title: o.prefix ? o.label : undefined }, o.prefix ? h("span", { class: "num-prefix" }, o.prefix) : null, input, o.unit ? h("span", { class: "num-unit" }, o.unit) : null);
   const show = () => { input.value = fmt(value); };
   const commit = (v: number, key: string) => { value = Number(clamp(v).toFixed(precision)); show(); o.onInput(value, key); };
 
-  input.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || document.activeElement === input) return;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || (e.target === input && document.activeElement === input)) return;
     e.preventDefault();
     const x0 = e.clientX, v0 = value, key = `num-${++gesture}`;
-    input.setPointerCapture(e.pointerId);
+    el.setPointerCapture(e.pointerId);
     const move = (m: PointerEvent) => {
       const dx = m.clientX - x0;
       if (!dragging && Math.abs(dx) < 3) return;
@@ -99,15 +107,15 @@ export function numberField(o: NumberOpts): NumberField {
       commit(v0 + dx * step * (m.shiftKey ? 10 : m.altKey ? 0.1 : 1), key);
     };
     const up = () => {
-      input.removeEventListener("pointermove", move);
-      input.removeEventListener("pointerup", up);
-      input.removeEventListener("pointercancel", up);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
       if (dragging) { dragging = false; el.classList.remove("scrubbing"); o.onScrub?.(false); }
       else { input.focus(); input.select(); }
     };
-    input.addEventListener("pointermove", move);
-    input.addEventListener("pointerup", up);
-    input.addEventListener("pointercancel", up);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
   });
   input.addEventListener("keydown", (e) => {
     e.stopPropagation();

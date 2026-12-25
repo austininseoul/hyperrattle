@@ -2,17 +2,10 @@
 import { easingPoints, flag, type Store } from "../core/store";
 import type { HfDocument, HfElement, HfKeyframe, PatchOp } from "../core/types";
 
-export const ROW = 24;
+export const ROW = 28;
 export const RULER = 28;
 export const PAD = 10;
 
-export const BLEND_MODES = [
-  "Normal", "Dissolve", "Dancing Dissolve", "Darken", "Multiply", "Color Burn", "Classic Color Burn", "Linear Burn",
-  "Darker Color", "Add", "Lighten", "Screen", "Color Dodge", "Classic Color Dodge", "Linear Dodge", "Lighter Color",
-  "Overlay", "Soft Light", "Hard Light", "Linear Light", "Vivid Light", "Pin Light", "Hard Mix", "Difference",
-  "Classic Difference", "Exclusion", "Subtract", "Divide", "Hue", "Saturation", "Color", "Luminosity", "Stencil Alpha",
-  "Stencil Luma", "Silhouette Alpha", "Silhouette Luma", "Alpha Add", "Luminescent Premul",
-];
 export const kebab = (s: string): string => s.trim().toLowerCase().replace(/[\s_]+/g, "-");
 
 export interface PropSpec {
@@ -177,7 +170,7 @@ export const setFlag = (el: HfElement, name: string): PatchOp => attr(el, name, 
 export const setAttr = attr;
 export const setEffects = (el: HfElement, effects: HfElement["vfx_effects"]): PatchOp => attr(el, "data-vfx", JSON.stringify(effects));
 
-function staticOps(el: HfElement, prop: string, value: number | number[]): PatchOp[] {
+export function staticOps(el: HfElement, prop: string, value: number | number[]): PatchOp[] {
   const id = el.id;
   if (typeof value === "number") {
     switch (prop) {

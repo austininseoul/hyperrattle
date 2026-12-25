@@ -3,7 +3,7 @@ import { LABEL_COLORS, flag, labelOf } from "../core/store";
 import type { HfElement, PatchOp } from "../core/types";
 import type { Ctx } from "./axis";
 import {
-  BLEND_MODES, kebab, rowKeys, rowValue, sameTime, setAttr, setEffects, setFlag, setValueOps, stopwatchOps, toggleKeyOps,
+  kebab, rowKeys, rowValue, sameTime, setAttr, setEffects, setFlag, setValueOps, stopwatchOps, toggleKeyOps,
   type PropRow, type Row,
 } from "./model";
 import { closePopover, popover } from "./popover";
@@ -138,9 +138,8 @@ export class LayerTree {
       this.patch(setEffects(cur.el, cur.el.vfx_effects.map((f) => ({ ...f, enabled: !on }))), "Toggle effects");
     });
     fx.append(count);
-    const blend = this.selectBox("Blend mode", BLEND_MODES.map((m) => [kebab(m), m]), (v) => this.patch({ op: "set_blend_mode", element_id: cur.el.id, blend_mode: v }, "Blend mode"));
-    const node = h("div", { class: "tl-row layer", onclick: (e: MouseEvent) => this.select(e, cur.el) },
-      disc.node, swatch, index, kind, name, ...flags.map((f) => f.node), fx, blend);
+    const node = h("div", { class: "tl-row layer", "data-testid": "layer-row", "data-element-id": first.el.id, onclick: (e: MouseEvent) => this.select(e, cur.el) },
+      disc.node, swatch, index, kind, name, fx, ...flags.map((f) => f.node));
     let shown = "";
     return {
       node,
@@ -153,10 +152,9 @@ export class LayerTree {
         name.textContent = name.title = el.name || el.id;
         if (shown !== el.kind) { shown = el.kind; kind.title = el.kind; kind.replaceChildren(icon(KIND_ICON[el.kind], 14)); }
         for (const f of flags) f.set();
-        fx.style.visibility = n ? "" : "hidden";
+        fx.hidden = n === 0;
         fx.setAttribute("aria-pressed", String(el.vfx_effects.some((f) => f.enabled)));
         count.textContent = String(n);
-        blend.value = kebab(el.style.blend_mode ?? "normal");
         node.classList.toggle("selected", this.ctx.store.s.selection.includes(el.id));
         node.classList.toggle("dim", flag(el, "data-hidden"));
       },

@@ -1,9 +1,10 @@
 import "./viewport.css";
+import { addLayers, canSplit, centerSelection, deleteSelection, duplicateSelection, editable, isDrawn, isLightUnder, splitSelection } from "../core/actions";
 import { h, icon, type IconName } from "../core/dom";
-import { timecode, type State, type Store, type Tool } from "../core/store";
+import type { State, Store, Tool } from "../core/store";
 import type { HfElement, PatchOp } from "../core/types";
 import { evaluateElement, type Evaluated } from "./evaluate";
-import { bounds, boxHitsQuad, corners, hitTest, isActive, isLocked, moveAnchor, pickable, resizeBox, rotationFrom, round2, snapAxis, snapTargets, transformOps, zIndex, type Box, type Point } from "./geometry";
+import { bounds, boxHitsQuad, changes, corners, hitTest, isActive, isLocked, moveAnchor, pickable, resizeBox, rotationFrom, round2, snapAxis, snapTargets, transformOps, type Box, type Point } from "./geometry";
 import { drawOverlay, fromScreen, gripAt, toScreen, type View } from "./overlay";
 import { Presenter, type Rgb } from "./present";
 
@@ -17,7 +18,9 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   const split = h("div", { class: "vp-split", role: "separator", "aria-label": "Compare divider" }, h("span", null, "Original"), h("span", null, "Effects"));
   const stage = h("div", { class: "vp-stage", tabindex: "-1", "aria-label": "Composition" });
   const bar = h("div", { class: "vp-bar" });
-  const vp = h("div", { class: "vp empty" }, stage, bar);
+  // Spans exactly the composition, unlike the timeline, which zooms and scrolls.
+  const scrub = h("input", { class: "vp-scrub", type: "range", min: 0, max: 1, step: "any", value: 0, "aria-label": "Time", "data-testid": "timeline-scrubber" });
+  const vp = h("div", { class: "vp empty" }, stage, scrub, bar);
   root.append(vp);
 
   const view: View = { zoom: 1, x: 0, y: 0 };
@@ -48,6 +51,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   readColors();
   new MutationObserver(readColors).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
+  const drawn = (el: HfElement) => isDrawn(store, el);
   const evaluate = (el: HfElement, time: number) => overrides.get(el.id)?.value ?? evaluateElement(el, time);
   const byId = (id: string) => s.doc?.elements.find((e) => e.id === id);
   const frameTime = () => s.doc ? Math.round(s.time * s.doc.fps) / s.doc.fps : 0;
@@ -78,15 +82,22 @@ export function mountViewport(root: HTMLElement, store: Store): void {
     if (drag && lastMove) { const e = lastMove; lastMove = null; drag.move(e); }
     if (fit) refit();
     const doc = s.doc, dpr = window.devicePixelRatio || 1;
-    const x = Math.round(view.x * dpr), y = Math.round(view.y * dpr);
     const wide = (doc?.width ?? 0) * view.zoom, high = (doc?.height ?? 0) * view.zoom;
     const comparing = !!doc && s.compare && !!s.bypassFrame && !!s.frame;
     const pw = Math.max(1, Math.round(width * dpr)), ph = Math.max(1, Math.round(height * dpr));
-    presenter.draw({
-      frame: doc ? s.frame : null, original: comparing ? s.bypassFrame : null,
-      x, y, width: Math.round(wide * dpr), height: Math.round(high * dpr), split: (view.x + wipe * wide) * dpr,
-      nearest: view.zoom > 2, cell: 8 * dpr, stage: colors.stage, checkA: colors.a, checkB: colors.b,
-    }, pw, ph);
+    // The canvas holds the frame pixel for pixel; CSS places and scales it.
+    const frame = doc ? s.frame : null, original = comparing ? s.bypassFrame : null, { canvas } = presenter;
+    canvas.style.display = frame ? "" : "none";
+    if (frame) {
+      canvas.style.transform = `translate(${Math.round(view.x * dpr) / dpr}px, ${Math.round(view.y * dpr) / dpr}px)`;
+      canvas.style.width = `${wide}px`;
+      canvas.style.height = `${high}px`;
+      canvas.style.imageRendering = view.zoom > 2 ? "pixelated" : "";
+      presenter.draw({
+        frame, original, x: 0, y: 0, width: frame.width, height: frame.height, split: wipe * frame.width,
+        nearest: !original || original.width === frame.width, cell: 8 * frame.width / wide, stage: colors.stage, checkA: colors.a, checkB: colors.b,
+      }, frame.width, frame.height);
+    }
     split.style.display = comparing ? "" : "none";
     split.style.transform = `translate(${view.x + wipe * wide}px, ${view.y}px)`;
     split.style.height = `${high}px`;
@@ -130,8 +141,8 @@ export function mountViewport(root: HTMLElement, store: Store): void {
     const base = els.map((e) => evaluate(e, time));
     const area = bounds(base.flatMap(corners));
     const targets = snapTargets(doc, pickable(doc, s.time).filter((e) => !els.includes(e)).map((e) => bounds(corners(evaluate(e, s.time)))), s.safeAreas);
-    const edit = edits("Move layer");
-    let moved = false;
+    const edit = edits("Move layer"), changed = changes();
+    let moved = false, movedX = false, movedY = false;
     return {
       move(e) {
         if (!moved && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) < 3) return;
@@ -141,16 +152,19 @@ export function mountViewport(root: HTMLElement, store: Store): void {
         const lockX = e.shiftKey && Math.abs(dx) < Math.abs(dy), lockY = e.shiftKey && !lockX;
         if (lockX) dx = 0;
         if (lockY) dy = 0;
+        // An axis the pointer has not moved along does not snap either.
+        movedX ||= dx !== 0;
+        movedY ||= dy !== 0;
         guides = { x: [], y: [] };
         if (s.snapping && !e.ctrlKey) {
           const t = 6 / view.zoom, mx = (area.left + area.right) / 2, my = (area.top + area.bottom) / 2;
-          if (!lockX) { const r = snapAxis([area.left, mx, area.right].map((v) => v + dx), targets.x, t); dx += r.offset; guides.x = r.guides; }
-          if (!lockY) { const r = snapAxis([area.top, my, area.bottom].map((v) => v + dy), targets.y, t); dy += r.offset; guides.y = r.guides; }
+          if (!lockX && movedX) { const r = snapAxis([area.left, mx, area.right].map((v) => v + dx), targets.x, t); dx += r.offset; guides.x = r.guides; }
+          if (!lockY && movedY) { const r = snapAxis([area.top, my, area.bottom].map((v) => v + dy), targets.y, t); dy += r.offset; guides.y = r.guides; }
         }
         edit.push(els.flatMap((l, i) => {
-          const b = base[i]!, x = round2(b.x + dx), y = round2(b.y + dy);
-          edit.show(l.id, { ...b, x, y });
-          return transformOps(l, { x, y }, time);
+          const b = base[i]!, next = { ...b, x: round2(b.x + dx), y: round2(b.y + dy) };
+          edit.show(l.id, next);
+          return transformOps(l, changed(b, next, ["x", "y"], l.id), time);
         }));
       },
       up(e) {
@@ -165,14 +179,14 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   function gripDrag(start: PointerEvent, el: HfElement): Drag | null {
     const time = frameTime(), base = evaluate(el, time), grip = gripAt(base, view, screenPoint(start));
     if (!grip) return null;
-    const from = compPoint(start), edit = edits(grip.kind === "resize" ? "Resize layer" : grip.kind === "rotate" ? "Rotate layer" : "Move anchor");
+    const from = compPoint(start), edit = edits(grip.kind === "resize" ? "Resize layer" : grip.kind === "rotate" ? "Rotate layer" : "Move anchor"), changed = changes();
     return {
       move(e) {
         const p = compPoint(e);
         let next: Evaluated, ops: PatchOp[];
         if (grip.kind === "resize") {
           next = resizeBox(base, grip.handle, { x: p.x - from.x, y: p.y - from.y }, e.shiftKey, e.altKey);
-          ops = transformOps(el, { x: next.x, y: next.y, width: next.width, height: next.height }, time);
+          ops = transformOps(el, changed(base, next, ["x", "y", "width", "height"]), time);
         } else if (grip.kind === "rotate") {
           next = { ...base, rotation: rotationFrom(base, from, p, e.shiftKey) };
           ops = transformOps(el, { rotation: next.rotation }, time);
@@ -181,7 +195,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
           ops = [
             { op: "set_style", element_id: el.id, property: "data-anchor-x", value: String(next.anchorX) },
             { op: "set_style", element_id: el.id, property: "data-anchor-y", value: String(next.anchorY) },
-            ...transformOps(el, { x: next.x, y: next.y }, time),
+            ...transformOps(el, changed(base, next, ["x", "y"]), time),
           ];
         }
         edit.show(el.id, next);
@@ -216,19 +230,11 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   }
 
   async function add(kind: "text" | "shape", b: Box): Promise<void> {
-    const doc = s.doc!;
-    let n = 1;
-    while (byId(`${kind}-${n}`) || s.html.includes(`"${kind}-${n}"`)) n++;
-    const id = `${kind}-${n}`, z = Math.max(0, ...doc.elements.map(zIndex));
-    const track = Math.max(-1, ...doc.elements.map((e) => e.track_index)) + 1;
-    const css = `position:absolute;left:${round2(b.left)}px;top:${round2(b.top)}px;width:${round2(b.right - b.left)}px;height:${round2(b.bottom - b.top)}px;${z ? `z-index:${z};` : ""}`
-      + (kind === "text" ? `font-family:Inter;font-size:${Math.round(doc.height / 15)}px;font-weight:600;color:#ffffff` : "background:#4a9eff");
-    store.set({ tool: "select" });
-    await store.patch({ op: "add_element", html_snippet: `<div id="${id}" data-name="${kind === "text" ? "Text" : "Shape"} ${n}" data-kind="${kind}" data-start="0" data-duration="${doc.duration}" data-track-index="${track}" style="${css}">${kind === "text" ? "Text" : ""}</div>` }, undefined, `Add ${kind}`);
-    const el = byId(id);
-    if (!el) return;
-    store.set({ selection: [id] });
-    if (kind === "text") editText(el);
+    const css = kind === "text"
+      ? `font-family:Inter;font-size:${Math.round(s.doc!.height / 15)}px;font-weight:600;color:${isLightUnder(store, b) ? "#16181d" : "#ffffff"};`
+      : "background:#335cff;";
+    const el = await addLayers(store, kind, [{ name: kind === "text" ? "Text" : "Shape", kind, box: b, css, text: kind === "text" ? "Text" : undefined }]);
+    if (el && kind === "text") editText(el);
   }
 
   function editText(el: HfElement): void {
@@ -283,7 +289,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
     } else if (s.tool === "zoom") { zoomTo(view.zoom * (e.altKey ? 0.5 : 2), at); return; }
     else {
       if (s.playing) store.set({ playing: false });
-      const hit = hitTest(s.doc, s.time, p, evaluate);
+      const hit = hitTest(s.doc, s.time, p, evaluate, drawn);
       if (s.tool === "text") {
         e.preventDefault();
         const size = s.doc.height / 15;
@@ -310,7 +316,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   stage.addEventListener("pointermove", (e) => {
     if (drag) { lastMove = e; invalidate(); return; }
     if (!s.doc) return;
-    const id = s.tool === "select" && !space ? hitTest(s.doc, s.time, compPoint(e), evaluate)?.id ?? null : null;
+    const id = s.tool === "select" && !space ? hitTest(s.doc, s.time, compPoint(e), evaluate, drawn)?.id ?? null : null;
     if (id !== hover) { hover = id; invalidate(); }
     const el = handled(), v = el && evaluate(el, s.time), grip = v && gripAt(v, view, screenPoint(e));
     let cursor = space || s.tool === "hand" ? "grab" : s.tool === "zoom" ? "zoom-in" : s.tool === "text" ? "text" : s.tool === "shape" ? "crosshair" : "default";
@@ -335,7 +341,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   stage.addEventListener("pointerenter", () => { inside = true; });
   stage.addEventListener("pointerleave", () => { inside = false; hover = null; invalidate(); });
   stage.addEventListener("dblclick", (e) => {
-    const hit = s.doc && s.tool === "select" ? hitTest(s.doc, s.time, compPoint(e), evaluate) : null;
+    const hit = s.doc && s.tool === "select" ? hitTest(s.doc, s.time, compPoint(e), evaluate, drawn) : null;
     if (hit?.kind === "text") editText(hit);
   });
   stage.addEventListener("wheel", (e) => {
@@ -373,12 +379,32 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   const fitOption = h("option", { value: "fit" }, "Fit"), custom = h("option", { value: "custom", hidden: true }, "100%");
   const zoom = h("select", { class: "select vp-zoom", "aria-label": "Zoom", title: "Zoom" }, fitOption, custom, ...[0.25, 0.5, 1, 2, 4, 8].map((z) => h("option", { value: z }, `${z * 100}%`)));
   zoom.addEventListener("change", () => { if (zoom.value === "fit") { fit = true; invalidate(); } else zoomTo(Number(zoom.value)); zoom.blur(); });
-  const quality = h("select", { class: "select", "aria-label": "Resolution", title: "Resolution" }, ...([[0, "Auto"], [1, "Full"], [0.5, "Half"], [0.25, "Quarter"]] as const).map(([v, t]) => h("option", { value: v }, t)));
+  const quality = h("select", { class: "select", "aria-label": "Preview resolution", title: "Preview resolution" }, ...([[0, "Auto"], [1, "Full"], [0.5, "1/2"], [0.25, "1/4"]] as const).map(([v, t]) => h("option", { value: v }, t)));
   quality.addEventListener("change", () => { store.set({ quality: Number(quality.value) as State["quality"] }); quality.blur(); });
-  const toggles = ([["snapping", "magnet", "Snapping"], ["safeAreas", "safe", "Safe areas"], ["compare", "compare", "Compare original and effects"]] as ["snapping" | "safeAreas" | "compare", IconName, string][])
+  const toggles = ([["snapping", "magnet", "Snap to layers, center and guides"], ["safeAreas", "safe", "Safe-area guides"], ["compare", "compare", "Compare original and effects"]] as ["snapping" | "safeAreas" | "compare", IconName, string][])
     .map(([key, name, label]) => ({ key, el: button(name, label, () => store.set({ [key]: !s[key] })) }));
-  const time = h("span", { class: "vp-read" }), size = h("span", { class: "vp-read vp-size" });
-  bar.append(...tools.map((t) => t.el), h("span", { class: "vp-rule" }), zoom, quality, h("span", { class: "vp-rule" }), ...toggles.map((t) => t.el), h("span", { class: "vp-gap" }), time, size);
+  const size = h("span", { class: "vp-read" });
+  const action = (name: IconName, label: string, title: string, run: () => void) =>
+    h("button", { class: "tbtn", type: "button", title, "aria-label": label, onclick: run }, icon(name), h("span", { class: "vp-label" }, label));
+  const splitAction = action("split", "Split", "Split at playhead (S)", () => void splitSelection(store));
+  const actions = h("div", { class: "vp-actions", role: "group", "aria-label": "Selected layer" },
+    splitAction, action("copy", "Duplicate", "Duplicate (Ctrl+D)", () => void duplicateSelection(store)),
+    button("centerH", "Center horizontally", () => centerSelection(store, "x")), button("centerV", "Center vertically", () => centerSelection(store, "y")),
+    button("trash", "Delete (Del)", () => void deleteSelection(store)));
+  bar.append(...tools.map((t) => t.el), h("span", { class: "vp-rule" }), zoom, quality, h("span", { class: "vp-rule" }), ...toggles.map((t) => t.el), h("span", { class: "vp-gap" }), actions, size);
+
+  scrub.addEventListener("input", () => {
+    if (!s.doc) return;
+    if (s.playing) store.set({ playing: false });
+    store.seek(Math.round(Number(scrub.value) * s.doc.fps) / s.doc.fps);
+  });
+  // While the thumb is held, frames may be previews; the release renders the sharp one.
+  scrub.addEventListener("pointerdown", () => {
+    store.set({ scrubbing: true });
+    const done = () => { removeEventListener("pointerup", done); removeEventListener("pointercancel", done); store.set({ scrubbing: false }); };
+    addEventListener("pointerup", done);
+    addEventListener("pointercancel", done);
+  });
 
   const controls = () => {
     tools.forEach((t) => t.el.setAttribute("aria-pressed", String(s.tool === t.tool)));
@@ -386,17 +412,32 @@ export function mountViewport(root: HTMLElement, store: Store): void {
     quality.value = String(s.quality);
     invalidate();
   };
-  const readout = () => { time.textContent = s.doc ? timecode(s.time, s.doc.fps) : ""; invalidate(); };
+  const readout = () => {
+    if (s.doc) {
+      scrub.value = String(s.time);
+      scrub.style.setProperty("--at", `${(s.time / Math.max(s.doc.duration, 1e-3)) * 100}%`);
+      scrub.setAttribute("aria-valuetext", `${s.time.toFixed(2)} seconds`);
+    }
+    splitAction.disabled = !canSplit(store);
+    invalidate();
+  };
+  const context = () => {
+    actions.hidden = editable(store).length === 0;
+    size.hidden = !actions.hidden;
+    readout();
+  };
   const document_ = () => {
     vp.classList.toggle("empty", !s.doc);
     if (!s.doc) editor?.finish(false);
+    if (s.doc) scrub.max = String(s.doc.duration);
     size.textContent = s.doc ? `${s.doc.width} × ${s.doc.height}` : "";
-    readout();
+    context();
   };
   store.on(["tool", "snapping", "safeAreas", "compare", "quality"], controls);
   store.on(["time"], readout);
   store.on(["doc"], document_);
-  store.on(["frame", "bypassFrame", "selection", "playing"], invalidate);
+  store.on(["selection"], context);
+  store.on(["frame", "bypassFrame", "playing"], invalidate);
   controls();
   document_();
   new ResizeObserver(() => { width = stage.clientWidth; height = stage.clientHeight; invalidate(); }).observe(stage);

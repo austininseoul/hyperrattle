@@ -1,6 +1,7 @@
 import type { EditResult, EffectSpec, EngineClient, Frame, HfDocument, HfElement, PatchOp, PresetSpec } from "./types";
 
 export type Tool = "select" | "hand" | "zoom" | "text" | "shape";
+export type Rail = "elements" | "effects" | "presets";
 export interface AgentEvent { id: number; at: number; source: "local" | "agent" | "server"; title: string; detail: string }
 
 export interface State {
@@ -30,6 +31,10 @@ export interface State {
   safeAreas: boolean;
   graphOpen: boolean;
   drawerOpen: boolean;
+  /** Open tab of the left panel. */
+  rail: Rail;
+  /** Increments to ask the inspector to focus the main field of the selected layer. */
+  inspect: number;
   theme: "dark" | "light";
   effects: EffectSpec[];
   presets: PresetSpec[];
@@ -47,7 +52,7 @@ export class Store {
     doc: null, docId: 0, html: "", revision: 0, canUndo: false, canRedo: false, time: 0, playing: false,
     scrubbing: false, selection: [], tool: "select", quality: 0, frame: null, bypassFrame: null,
     compare: false, cached: new Set(), workArea: [0, 0], snapping: true, safeAreas: false,
-    graphOpen: false, drawerOpen: true, theme: "dark", effects: [], presets: [], connected: false,
+    graphOpen: false, drawerOpen: false, rail: "elements", inspect: 0, theme: "dark", effects: [], presets: [], connected: false,
     feed: [], status: "Starting engine", error: null,
   };
   private subs = new Map<Key, Set<() => void>>();
@@ -55,6 +60,7 @@ export class Store {
   private chain: Promise<unknown> = Promise.resolve();
   /** Status text left by the last command that could not write everything. */
   private notice: string | null = null;
+  private hintTimer = 0;
 
   constructor(readonly engine: EngineClient) {}
 
@@ -161,6 +167,13 @@ export class Store {
     this.set({ feed: [{ id, at: Date.now(), source, title, detail }, ...this.s.feed].slice(0, 200) });
   }
 
+  /** Short-lived status text: why a shortcut did nothing, or what a click acted on. */
+  hint(text: string): void {
+    clearTimeout(this.hintTimer);
+    this.set({ status: text });
+    this.hintTimer = window.setTimeout(() => { if (this.s.status === text) this.set({ status: "Ready" }); }, 5000);
+  }
+
   get selected(): HfElement | null {
     const id = this.s.selection[0];
     return this.s.doc?.elements.find((e) => e.id === id) ?? null;
@@ -192,7 +205,7 @@ export const LABEL_COLORS = [
   "#4aa44c", "#8e2c9a", "#e8920d", "#7f452a", "#f46dd6", "#3fa2a5", "#a89677", "#1e401e",
 ];
 const KIND_LABEL: Record<HfElement["kind"], number> = {
-  video: 3, image: 3, text: 1, audio: 7, shape: 8, svg: 8, lottie: 14, composition: 15,
+  video: 3, image: 3, text: 14, audio: 7, shape: 8, svg: 8, lottie: 10, composition: 15,
   camera: 4, light: 6, adjustment: 5, null: 1,
 };
 export const labelOf = (e: HfElement): number => {

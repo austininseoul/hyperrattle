@@ -1,5 +1,5 @@
 // Effect stack of the selected layer; params are generated from the catalogue spec.
-import { h } from "../core/dom";
+import { h, icon } from "../core/dom";
 import type { EffectParamSpec, HfEffect, HfElement, PatchOp } from "../core/types";
 import { sample, type Target } from "./anim";
 import { check, colorField, iconButton, num, parseColor, row, select, textField, type Rgba, type Syncs } from "./fields";
@@ -24,7 +24,7 @@ function param(t: Target, s: Syncs, index: number, spec: EffectParamSpec): HTMLE
   const update = (v: unknown): PatchOp => ({ op: "update_effect_param", element_id: t.id, effect_index: index, param: spec.id, value: v });
   const put = (v: unknown, key?: string) =>
     t.patch(t.animated(property) ? t.keyOp(property, v as number | number[]) : update(v), key, `Set ${spec.name}`);
-  const watch = () => t.stopwatch(s, spec.name, () => [property], () => value() as number | number[], (_, v) => update(v));
+  const diamond = () => t.keyButton(s, spec.name, () => [property], () => value() as number | number[], (_, v) => update(v));
   const list = (): number[] => { const v = value(); return Array.isArray(v) ? v.map(Number) : []; };
   let controls: HTMLElement[];
   let animatable = false;
@@ -68,13 +68,13 @@ function param(t: Target, s: Syncs, index: number, spec: EffectParamSpec): HTMLE
       controls = [textField(s, { label: spec.name, get: () => String(value() ?? ""), put: (v, key) => put(v, key) })];
   }
   const el = row(spec.name, ...controls);
-  el.prepend(animatable ? watch() : h("span", { class: "i-watch" }));
+  el.append(animatable ? diamond() : h("span", { class: "i-key" }));
   return el;
 }
 
 function build(t: Target, s: Syncs): Node[] {
   const effects = t.el.vfx_effects;
-  if (!effects.length) return [h("div", { class: "i-empty" }, "No effects")];
+  if (!effects.length) return [h("button", { class: "btn i-wide", type: "button", onclick: () => t.store.set({ rail: "effects" }) }, icon("fx", 14), "Browse effects")];
   // Enable and reset have no dedicated op: rewrite the list.
   const writeList = (index: number, change: Partial<HfEffect>, label: string) =>
     t.patch({ op: "set_style", element_id: t.id, property: "data-vfx", value: JSON.stringify(t.el.vfx_effects.map((e, i) => (i === index ? { ...e, ...change } : e))) }, undefined, label);
@@ -91,6 +91,8 @@ function build(t: Target, s: Syncs): Node[] {
       if (body.hidden) collapsed.add(fold); else collapsed.delete(fold);
     });
     const enabled = check(s, `Enable ${name}`, () => t.el.vfx_effects[index]?.enabled ?? false, (v) => writeList(index, { enabled: v }, `${v ? "Enable" : "Disable"} ${name}`));
+    enabled.className = "i-switch";
+    enabled.setAttribute("role", "switch");
     return h("div", { class: "i-fx" },
       h("div", { class: "i-fxhead" }, enabled, head,
         iconButton(`Reset ${name}`, "undo", () => writeList(index, { params: {} }, `Reset ${name}`)),

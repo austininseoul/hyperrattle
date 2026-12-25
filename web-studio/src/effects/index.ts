@@ -1,4 +1,5 @@
-// Effects and presets browser. Rows are built once per catalogue; searching only toggles `hidden`.
+// Effects and presets browser, shown by the left panel's Effects and Presets tabs. Rows are built once per catalogue; searching only toggles `hidden`.
+import { defaultTarget } from "../core/actions";
 import { h, icon } from "../core/dom";
 import type { Store } from "../core/store";
 import { score } from "./search";
@@ -10,7 +11,7 @@ interface Group { name: string; el: HTMLElement; head: HTMLButtonElement; list: 
 type Tab = "effects" | "presets";
 
 const RECENT_KEY = "hyperrattle.recent-effects";
-const RECENT_MAX = 8;
+const RECENT_MAX = 6;
 
 function loadRecent(): string[] {
   try {
@@ -22,26 +23,36 @@ function loadRecent(): string[] {
 }
 
 export function mountEffects(root: HTMLElement, store: Store): void {
-  let tab: Tab = "effects";
+  let tab: Tab = store.s.rail === "presets" ? "presets" : "effects";
+  /** Category picked with a chip; empty shows all. */
+  let only = "";
   let groups: Group[] = [];
   let active: Row | null = null;
   let recent = loadRecent();
   const closed = new Set<string>();
 
-  const search = h("input", { class: "field fx-search", type: "search", placeholder: "Search", "aria-label": "Search effects and presets", title: "Search (Ctrl+F or /)", spellcheck: "false" });
-  const tabButton = (t: Tab, label: string) =>
-    h("button", { class: "fx-tab", type: "button", role: "tab", "aria-selected": String(t === tab), onclick: () => { tab = t; for (const [k, b] of tabs) b.setAttribute("aria-selected", String(k === t)); build(); } }, label);
-  const tabs: [Tab, HTMLButtonElement][] = [["effects", tabButton("effects", "Effects")], ["presets", tabButton("presets", "Presets")]];
-  const hint = h("div", { class: "fx-hint" }, "Select a layer to apply");
+  const search = h("input", { class: "field fx-search", type: "search", "data-testid": "effects-search", title: "Search (Ctrl+F or /)", spellcheck: "false" });
+  const chips = h("div", { class: "fx-chips", role: "group", "aria-label": "Category" });
+  const hint = h("div", { class: "fx-hint" });
   const list = h("div", { class: "fx-list" });
-  const panel = h("div", { class: "fx" },
-    h("div", { class: "fx-tabs", role: "tablist" }, ...tabs.map(([, b]) => b)),
-    h("div", { class: "fx-top" }, icon("search", 14), search), hint, list);
+  const empty = h("div", { class: "fx-empty", hidden: true }, "No matches. Try another word or category.");
+  const info = h("div", { class: "fx-info" });
+  const panel = h("div", { class: "fx" }, h("div", { class: "fx-top" }, icon("search", 14), search), chips, hint, empty, list, info);
   root.append(panel);
 
+  /** The selected layers, or the front visual layer, which then becomes the selection. */
+  function targets(): string[] {
+    if (store.s.selection.length) return store.s.selection;
+    const el = defaultTarget(store);
+    if (!el) { store.hint("Add a layer first, then apply an effect"); return []; }
+    store.set({ selection: [el.id] });
+    return [el.id];
+  }
+
   function apply(item: Item): void {
-    const ids = store.s.selection;
+    const picked = store.s.selection.length > 0, ids = targets();
     if (!ids.length) return;
+    if (!picked) store.hint(`${item.name} applied to ${store.selected?.name ?? ids[0]}`);
     if (tab === "presets") {
       for (const id of ids) void store.applyPreset(id, item.id);
       return;
@@ -54,11 +65,16 @@ export function mountEffects(root: HTMLElement, store: Store): void {
     paintRecent();
   }
 
-  function makeRow(item: Item): Row {
+  function makeRow(item: Item, isRecent = false): Row {
     const row: Row = {
       item,
-      el: h("button", { class: "fx-row", type: "button", tabindex: "-1", title: item.description || item.name, "aria-disabled": String(!store.selected) }, item.name),
+      el: h("button", {
+        class: "fx-row", type: "button", tabindex: "-1",
+        "data-testid": isRecent ? "recent-effect-item" : (tab === "effects" ? "effect-item" : "preset-item"),
+        [tab === "effects" ? "data-effect-id" : "data-preset-id"]: item.id,
+      }, h("span", { class: "fx-name" }, item.name), icon("plus", 14)),
     };
+    row.el.addEventListener("pointerenter", () => showInfo(item));
     row.el.addEventListener("click", () => { setActive(row); apply(item); });
     return row;
   }
@@ -83,6 +99,23 @@ export function mountEffects(root: HTMLElement, store: Store): void {
     g.list.hidden = !open;
   }
 
+  function showInfo(item: Item | null): void {
+    const target = store.selected?.name ?? defaultTarget(store)?.name;
+    info.replaceChildren(...(item ? [
+      h("strong", null, item.name),
+      h("span", null, item.description || item.category),
+    ] : [h("span", null, target ? `Click to apply to ${target}` : "Add a layer to apply effects to")]));
+  }
+  list.addEventListener("pointerleave", () => showInfo(active?.item ?? null));
+
+  function buildChips(): void {
+    const chip = (name: string, label: string) =>
+      h("button", { class: "pill", type: "button", "aria-pressed": String(only === name), onclick: () => { only = name; buildChips(); filter(false); list.scrollTop = 0; } }, label);
+    const at = chips.scrollLeft;
+    chips.replaceChildren(chip("", "All"), ...[...new Set(catalogue().map((i) => i.category))].map((c) => chip(c, c)));
+    chips.scrollLeft = at;
+  }
+
   const catalogue = (): Item[] => (tab === "effects" ? store.s.effects : store.s.presets);
 
   function build(): void {
@@ -91,9 +124,14 @@ export function mountEffects(root: HTMLElement, store: Store): void {
       const items = byCategory.get(item.category);
       if (items) items.push(item); else byCategory.set(item.category, [item]);
     }
-    groups = [...byCategory].map(([name, items]) => makeGroup(name, items.map(makeRow)));
+    groups = [...byCategory].map(([name, items]) => makeGroup(name, items.map((item) => makeRow(item))));
     active = null;
+    only = "";
+    const label = tab === "effects" ? "Search effects" : "Search presets";
+    search.placeholder = label;
+    search.setAttribute("aria-label", label);
     list.replaceChildren(...groups.map((g) => g.el));
+    buildChips();
     paintRecent();
   }
 
@@ -105,7 +143,7 @@ export function mountEffects(root: HTMLElement, store: Store): void {
     if (tab === "effects") {
       const items = recent.flatMap((id) => store.s.effects.find((e) => e.id === id) ?? []);
       if (items.length) {
-        const g = makeGroup("Recently used", items.map(makeRow));
+        const g = makeGroup("Recently used", items.map((item) => makeRow(item, true)));
         groups.unshift(g);
         list.prepend(g.el);
       }
@@ -120,19 +158,24 @@ export function mountEffects(root: HTMLElement, store: Store): void {
     active = row;
     row?.el.classList.add("active");
     row?.el.scrollIntoView({ block: "nearest" });
+    showInfo(row?.item ?? null);
   }
 
   function filter(pickBest: boolean): void {
     const q = search.value.trim();
     let best: Row | null = null;
     let bestScore = -Infinity;
+    // Once a name contains the words, matches on scattered letters or on the category are noise.
+    const scores = new Map(groups.flatMap((g) => g.rows).map((r) => [r, score(q, [r.item.name, r.item.id, r.item.category])]));
+    const terms = q.toLowerCase().split(/\s+/), named = (r: Row) => terms.every((t) => r.item.name.toLowerCase().includes(t));
+    const byName = q !== "" && [...scores.keys()].some(named);
     for (const g of groups) {
       let n = 0;
-      const duplicate = g.name === "Recently used" && q !== "";
+      const recents = g.name === "Recently used", skip = recents ? q !== "" || only !== "" : only !== "" && g.name !== only;
       for (const r of g.rows) {
-        const s = duplicate ? null : score(q, [r.item.name, r.item.id, r.item.category]);
-        r.el.hidden = s === null;
-        if (s === null) continue;
+        const s = scores.get(r) ?? null;
+        r.el.hidden = skip || s === null || (byName && !named(r));
+        if (r.el.hidden || s === null) continue;
         n++;
         if (s > bestScore) { best = r; bestScore = s; }
       }
@@ -141,6 +184,7 @@ export function mountEffects(root: HTMLElement, store: Store): void {
       // A query opens every matching group; clearing it restores the user's folding.
       if (g.list.hidden === (q !== "" || g.open)) paintGroup(g, q !== "" || g.open);
     }
+    empty.hidden = groups.some((g) => !g.el.hidden);
     if (pickBest) setActive(q ? best : null);
   }
 
@@ -170,18 +214,27 @@ export function mountEffects(root: HTMLElement, store: Store): void {
     if (!find && !(e.key === "/" && !typing && !e.ctrlKey && !e.metaKey)) return;
     if (!panel.isConnected) return;
     e.preventDefault();
-    search.focus();
-    search.select();
+    if (store.s.rail === "elements") store.set({ rail: "effects" });
+    // The panel becomes visible when the store has told its subscribers.
+    queueMicrotask(() => { search.focus(); search.select(); });
   });
 
-  function enable(): void {
-    const off = !store.selected;
-    hint.hidden = !off;
-    for (const g of groups) for (const r of g.rows) r.el.setAttribute("aria-disabled", String(off));
+  function syncTarget(): void {
+    const target = store.selected ? null : defaultTarget(store);
+    hint.hidden = target === null;
+    if (target) hint.textContent = `No layer selected. A click applies to ${target.name}.`;
+    if (!active) showInfo(null);
   }
-
   store.on(["effects", "presets"], build);
-  store.on(["selection", "doc"], () => { if (hint.hidden === !store.selected) enable(); });
+  store.on(["rail"], () => {
+    const { rail } = store.s;
+    if (rail === "elements" || rail === tab) return;
+    tab = rail;
+    search.value = "";
+    build();
+  });
+  store.on(["selection", "doc", "frame"], () => { if (store.s.rail !== "elements" && !store.s.playing) syncTarget(); });
+  store.on(["rail"], syncTarget);
   build();
-  enable();
+  syncTarget();
 }

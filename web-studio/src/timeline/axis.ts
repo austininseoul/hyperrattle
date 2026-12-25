@@ -16,7 +16,7 @@ export interface Ctx {
   menu(x: number, y: number): void;
 }
 
-const TOKENS = ["chrome", "panel", "raised", "line", "line-strong", "text", "text2", "text3", "accent", "accent-text", "selection", "hover", "ok", "warn", "keyframe", "axis-x", "axis-y", "axis-z", "on-primary"] as const;
+const TOKENS = ["chrome", "panel", "raised", "line", "line-strong", "text", "text2", "text3", "accent", "accent-text", "lane", "selection", "hover", "ok", "warn", "keyframe", "axis-x", "axis-y", "axis-z", "on-primary"] as const;
 export type Palette = Record<(typeof TOKENS)[number], string>;
 
 export class Surface {
@@ -87,21 +87,23 @@ export class Surface {
     g.fillRect(0, 0, w, RULER);
     const a = this.x(workArea[0]), b = this.x(workArea[1]);
     g.fillStyle = pal["line-strong"];
-    g.fillRect(a, 0, b - a, 6);
+    g.fillRect(a, 0, b - a, 4);
     g.fillStyle = pal.accent;
-    g.fillRect(a, 0, 3, 6);
-    g.fillRect(b - 3, 0, 3, 6);
+    g.fillRect(a, 0, 3, 5);
+    g.fillRect(b - 3, 0, 3, 5);
     const { major, minor } = tickStep(this.ctx.view.pps, doc.fps), step = major / minor;
     const last = Math.round(doc.duration * doc.fps);
     g.font = "11px 'JetBrains Mono', monospace";
     g.textAlign = "left";
+    const cap = this.x(this.ctx.store.s.time), labelWidth = g.measureText(timecode(0, doc.fps)).width;
     for (let n = Math.max(0, Math.floor((this.t(0) * doc.fps) / step)); ; n++) {
       const f = n * step, x = Math.round(this.x(f / doc.fps)) + 0.5;
       if (x > w || f > last) break;
       const big = n % minor === 0;
       g.fillStyle = big ? pal.text3 : pal["line-strong"];
-      g.fillRect(x - 0.5, big ? 9 : RULER - 7, 1, big ? RULER - 11 : 5);
-      if (big) g.fillText(timecode(f / doc.fps, doc.fps), x + 4, 15);
+      g.fillRect(x - 0.5, RULER - (big ? 9 : 5), 1, big ? 8 : 4);
+      // The playhead cap needs room: a label it would touch gives way to it, as does one the edge would cut.
+      if (big && x + 4 + labelWidth <= w && (cap < x - 9 || cap > x + 11 + labelWidth)) g.fillText(timecode(f / doc.fps, doc.fps), x + 4, 14);
     }
     if (cached.size) {
       g.fillStyle = pal.ok;
@@ -120,10 +122,9 @@ export class Surface {
     const { g, pal } = this, x = Math.round(this.x(this.ctx.store.s.time)) + 0.5;
     if (x < -8 || x > this.w + 8) return;
     g.fillStyle = pal.accent;
-    g.fillRect(x - 0.5, 14, 1, this.h - 14);
+    g.fillRect(x - 0.75, 12, 1.5, this.h - 12);
     g.beginPath();
-    g.moveTo(x - 5, 8); g.lineTo(x + 5, 8); g.lineTo(x + 5, 14); g.lineTo(x, 19); g.lineTo(x - 5, 14);
-    g.closePath();
+    g.roundRect(x - 5, 7, 10, 13, [3, 3, 5, 5]);
     g.fill();
   }
 

@@ -1,0 +1,26 @@
+.rail { display: flex; flex-direction: column; height: 100%; }
+.rail-tabs { flex: none; margin: 10px; }
+.rail-page { flex: 1; min-height: 0; }
+.rail-page[hidden] { display: none; }
+.el-panel { height: 100%; overflow: auto; padding: 0 10px 12px; }
+.el-title { margin: 12px 2px 6px; color: var(--text2); font-size: 11px; font-weight: 600; line-height: 16px; }
+.el-title:first-child { margin-top: 2px; }
+.el-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.card-btn { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text2); font-size: 11px; font-weight: 500; text-align: left; overflow: hidden; cursor: default; }
+.card-btn:hover { border-color: var(--accent); color: var(--text); }
+.card-btn:active { background: var(--control-hover); }
+.card-btn > span:last-child { padding: 5px 8px 6px; }
+.card-art { display: grid; place-items: center; height: 56px; background: var(--stage); color: var(--text); }
+.art-heading { font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+.art-subtitle { color: var(--text2); font-size: 12px; font-weight: 400; }
+.art-caption { padding: 4px 11px; border-radius: 12px; background: #101114; color: #f4f5f7; font-size: 11px; font-weight: 600; box-shadow: 0 0 0 1px var(--line-strong); }
+.art-badge { padding: 2px 9px; border-radius: 10px; background: var(--primary); color: var(--on-primary); font-size: 10px; font-weight: 600; }
+.art-rectangle { width: 44px; height: 28px; background: var(--primary); }
+.art-card { width: 48px; height: 30px; border-radius: 6px; background: var(--text); }
+.art-circle { width: 32px; height: 32px; border-radius: 50%; background: var(--primary); }
+.art-bar { width: 48px; height: 4px; border-radius: 2px; background: var(--primary); }
+.card-wide { flex-direction: row; align-items: center; gap: 4px; width: 100%; margin-bottom: 8px; padding-left: 12px; }
+.card-wide > span:last-child { padding: 7px 8px; }
+.card-wide strong, .card-wide small { display: block; font-size: 11px; line-height: 15px; }
+.card-wide strong { color: var(--text); font-weight: 500; }
+.card-wide small { color: var(--text3); font-weight: 400; }

@@ -2,27 +2,18 @@ import { h, icon } from "../core/dom";
 import type { IconName } from "../core/dom";
 import type { Store } from "../core/store";
 import { demos } from "../demos/index";
+import { TEMPLATES, insertTemplate } from "../elements/templates";
 import { openExport } from "../export/index";
 import { BLANK_HTML, acceptDrops, filePicker } from "./files";
 import type { OpenDocument } from "./files";
 
-const NS = "http://www.w3.org/2000/svg";
-function drawerIcon(): SVGSVGElement {
-  const svg = document.createElementNS(NS, "svg");
-  for (const [k, v] of Object.entries({ viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", class: "icon" })) svg.setAttribute(k, v);
-  const p = document.createElementNS(NS, "path");
-  for (const [k, v] of Object.entries({ d: "M2.5 3.500h11v9h-11zM9.500 3.500v9", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linejoin": "round" })) p.setAttribute(k, v);
-  svg.append(p);
-  return svg;
-}
-
-const iconButton = (name: IconName | null, label: string, onclick: () => void) =>
-  h("button", { class: "ibtn", type: "button", "aria-label": label, title: label, onclick }, name ? icon(name) : drawerIcon());
+const iconButton = (name: IconName, label: string, onclick: () => void, testid?: string) =>
+  h("button", { class: "ibtn", type: "button", "aria-label": label, title: label, "data-testid": testid, onclick }, icon(name));
 
 /** `title` names the document shown in the switcher. */
-export function titlebar(app: HTMLElement, store: Store, open: OpenDocument): { el: HTMLElement; setTitle(title: string): void } {
+export function titlebar(app: HTMLElement, store: Store, open: OpenDocument, pickImage: () => void): { el: HTMLElement; setTitle(title: string): void } {
   const other = h("option", { value: "", hidden: true });
-  const select = h("select", { class: "select doc-select", "aria-label": "Composition", title: "Composition" },
+  const select = h("select", { class: "select doc-select", "aria-label": "Composition", title: "Composition", "data-testid": "demo-select" },
     other, ...demos.map((d) => h("option", { value: d.id }, d.name)));
   select.addEventListener("change", () => {
     const demo = demos.find((d) => d.id === select.value);
@@ -44,19 +35,30 @@ export function titlebar(app: HTMLElement, store: Store, open: OpenDocument): { 
     const next = store.s.theme === "dark" ? "light" : "dark";
     localStorage.setItem("hr.theme", next);
     store.set({ theme: next });
-  });
-  const drawer = iconButton(null, "Toggle drawer", () => store.set({ drawerOpen: !store.s.drawerOpen }));
+  }, "theme-toggle");
+  const drawer = h("button", {
+    class: "tbtn", type: "button", "aria-label": "HTML source", title: "HTML, frame.md and activity", "data-testid": "html-drawer-toggle",
+    onclick: () => store.set({ drawerOpen: !store.s.drawerOpen }),
+  }, icon("code"), "HTML");
   const link = h("span", { class: "link-state" }, h("span", { class: "link-dot" }), h("span", { class: "link-text" }));
-  const exportButton = h("button", { class: "btn primary", type: "button", title: "Export", onclick: () => openExport(store) }, icon("download"), "Export");
+  const exportButton = h("button", { class: "btn primary", type: "button", title: "Export", "data-testid": "export-menu", onclick: () => openExport(store) }, icon("download"), "Export");
+
+  const add = (label: string, glyph: IconName, title: string, run: () => void) =>
+    h("button", { class: "tbtn", type: "button", title, "aria-label": title, onclick: run }, icon(glyph), label);
+  const quick = (["heading", "rectangle", "card"] as const).map((id) => {
+    const t = TEMPLATES.find((x) => x.id === id)!;
+    return add({ heading: "Text", rectangle: "Shape", card: "Card" }[id], t.icon, `Add ${t.name.toLowerCase()} at the playhead`, () => void insertTemplate(store, t));
+  });
+  quick.push(add("Image", "image", "Add an image at the playhead", pickImage));
 
   const sync = () => {
     const { s } = store;
     undo.disabled = !s.canUndo;
     redo.disabled = !s.canRedo;
-    exportButton.disabled = !s.doc;
+    for (const b of [exportButton, ...quick]) b.disabled = !s.doc;
     drawer.setAttribute("aria-pressed", String(s.drawerOpen));
     link.classList.toggle("on", s.connected);
-    link.lastElementChild!.textContent = s.connected ? "Connected" : "Local";
+    link.lastElementChild!.textContent = s.connected ? "Live" : "Local";
     link.title = s.connected ? "Connected to hyperframes-server" : "Running in this browser only";
   };
   const syncTheme = () => {
@@ -73,9 +75,10 @@ export function titlebar(app: HTMLElement, store: Store, open: OpenDocument): { 
   syncTheme();
 
   const el = h("header", { class: "titlebar" },
-    h("span", { class: "wordmark" }, "HyperRattle"), select,
-    h("button", { class: "tbtn", type: "button", title: "New composition", onclick: () => void open("Untitled", BLANK_HTML) }, "New"),
-    h("button", { class: "tbtn", type: "button", title: "Open HTML file", onclick: pick }, "Open"),
-    h("span", { class: "tsep" }), undo, redo, h("span", { class: "tspace" }), link, theme, drawer, exportButton);
+    h("div", { class: "tgroup" }, h("span", { class: "wordmark" }, "HyperRattle"), select,
+      iconButton("file", "New composition", () => void open("Untitled", BLANK_HTML)), iconButton("folder", "Open HTML file", pick),
+      h("span", { class: "tsep" }), undo, redo),
+    h("div", { class: "quick-add", role: "group", "aria-label": "Quick add" }, ...quick),
+    h("div", { class: "tgroup" }, link, drawer, theme, exportButton));
   return { el, setTitle };
 }

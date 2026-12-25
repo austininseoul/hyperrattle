@@ -5,10 +5,10 @@ export interface Scene {
   frame: Frame | null;
   /** Drawn left of `split` when set. */
   original: Frame | null;
-  /** Composition rectangle and split position in device pixels. */
+  /** Composition rectangle and split position in canvas pixels. */
   x: number; y: number; width: number; height: number; split: number;
   nearest: boolean;
-  /** Checker cell in device pixels. */
+  /** Checker cell in canvas pixels. */
   cell: number;
   /** sRGB 0..1. */
   stage: Rgb; checkA: Rgb; checkB: Rgb;
@@ -280,6 +280,7 @@ export class Presenter {
   private create(): HTMLCanvasElement {
     const c = document.createElement("canvas");
     c.id = "viewport-canvas";
+    c.dataset.testid = "viewport-canvas";
     return c;
   }
   /** A canvas is locked to its first context type, so each further attempt needs a new one. */

@@ -12,11 +12,6 @@ type Hit =
   | { kind: "cti" }
   | { kind: "empty"; row: Row | undefined };
 
-const luminance = (hex: string): number => {
-  const n = parseInt(hex.slice(1), 16);
-  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-};
-
 export class TrackCanvas {
   readonly surface: Surface;
   private marquee: [number, number, number, number] | null = null;
@@ -165,14 +160,59 @@ export class TrackCanvas {
     });
   }
 
+  /** One clip pill: tinted body, vivid edge, name, trim grips when selected, and its keyframes. */
+  private clip(el: HfElement, color: string, start: number, left: number, right: number, y: number, on: boolean, shift: number): void {
+    const { surface: s } = this, { g, pal } = s, top = y + 3, height = ROW - 7, width = Math.max(3, right - left), middle = top + height / 2;
+    g.save();
+    g.globalAlpha = flag(el, "data-hidden") ? 0.4 : locked(el) ? 0.65 : 1;
+    g.beginPath();
+    g.roundRect(left, top, width, height, 5);
+    g.fillStyle = pal.panel;
+    g.fill();
+    g.save();
+    g.clip();
+    const alpha = g.globalAlpha;
+    g.globalAlpha = alpha * (on ? 0.34 : 0.22);
+    g.fillStyle = color;
+    g.fillRect(left, top, width, height);
+    g.globalAlpha = alpha;
+    g.fillRect(left, top, 3, height);
+    // One marker per moment, whatever the number of properties keyed there.
+    const marks = width > 12 ? [...new Set(el.keyframes.map((k) => Math.round(s.x(k.time + shift))))].filter((x) => x >= left - 4 && x <= right + 4) : [];
+    if (width > 28) {
+      const from = Math.max(start, 0) + 10, name = el.name || el.id;
+      g.font = "500 11px Inter, sans-serif";
+      g.textAlign = "left";
+      g.fillStyle = pal.text;
+      g.save();
+      g.beginPath();
+      g.rect(from, top, Math.max(0, right - from - (on ? 10 : 6)), height);
+      g.clip();
+      g.fillText(name, from, marks.length ? top + 7.5 : middle + 0.5);
+      g.restore();
+    }
+    g.fillStyle = pal.keyframe;
+    for (const x of marks) { diamond(g, Math.min(right - 4, Math.max(left + 6, x)), top + height - 5, 3); g.fill(); }
+    if (on && width > 24 && !locked(el)) {
+      g.fillStyle = pal.text;
+      for (const x of [left + 5, right - 6]) { g.beginPath(); g.roundRect(x, middle - 4, 1.5, 8, 1); g.fill(); }
+    }
+    g.restore();
+    g.beginPath();
+    g.roundRect(left + 0.5, top + 0.5, width - 1, height - 1, 4.5);
+    g.strokeStyle = on ? pal.accent : pal["line-strong"];
+    g.lineWidth = on ? 1.5 : 1;
+    g.stroke();
+    g.restore();
+  }
+
   draw(): void {
     const s = this.surface;
     if (!s.begin()) return;
     const { g, pal, w, h } = s, { store, view, rows } = this.ctx, d = store.s.doc;
-    g.fillStyle = pal.panel;
+    g.fillStyle = pal.lane;
     g.fillRect(0, 0, w, h);
     if (!d) return;
-    const dark = store.s.theme === "dark", light = dark ? pal.text : pal["on-primary"], ink = dark ? pal["on-primary"] : pal.text;
     const selected = new Set(store.s.selection);
     const first = Math.max(0, Math.floor(view.scrollY / ROW)), last = Math.min(rows.length, Math.ceil((view.scrollY + h - RULER) / ROW));
     for (let i = first; i < last; i++) {
@@ -184,24 +224,7 @@ export class TrackCanvas {
       if (row.type === "layer") {
         const color = LABEL_COLORS[labelOf(el)]!, left = Math.max(a, -4), right = Math.min(b, w + 4);
         if (right <= left) continue;
-        g.globalAlpha = flag(el, "data-hidden") ? 0.35 : locked(el) ? 0.6 : 1;
-        g.fillStyle = color;
-        g.beginPath();
-        g.roundRect(left, y + 3, Math.max(2, right - left), ROW - 7, 3);
-        g.fill();
-        if (selected.has(el.id)) { g.strokeStyle = pal.text; g.lineWidth = 1; g.stroke(); }
-        if (right - left > 28) {
-          g.save();
-          g.beginPath();
-          g.rect(left, y, right - left - 6, ROW);
-          g.clip();
-          g.fillStyle = luminance(color) > 0.5 ? ink : light;
-          g.font = "500 11px Inter, sans-serif";
-          g.textAlign = "left";
-          g.fillText(el.name || el.id, Math.max(a, 0) + 8, y + ROW / 2 - 0.5);
-          g.restore();
-        }
-        g.globalAlpha = 1;
+        this.clip(el, color, a, left, right, y, selected.has(el.id), clip?.shift ?? 0);
       } else {
         g.fillStyle = pal.hover;
         g.fillRect(Math.max(0, a), y, Math.max(0, Math.min(w, b) - Math.max(0, a)), ROW - 1);

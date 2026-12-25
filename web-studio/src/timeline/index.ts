@@ -1,9 +1,10 @@
 import "./timeline.css";
+import { canSplit, editable, splitSelection, toggleKeyframe } from "../core/actions";
 import { h, icon, type IconName } from "../core/dom";
 import { timecode, type Store } from "../core/store";
 import type { Ctx } from "./axis";
 import { GraphEditor } from "./graph";
-import { buildRows, deleteKeyOps, easingOps, parseTimecode, selectedKeys, splitOps, type Reveal, type View } from "./model";
+import { buildRows, deleteKeyOps, easingOps, parseTimecode, selectedKeys, type Reveal, type View } from "./model";
 import { closePopover, popover } from "./popover";
 import { TrackCanvas } from "./track-canvas";
 import { LayerTree, glyph } from "./tree";
@@ -59,7 +60,7 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
   };
 
   // ---- header ----
-  const code = h("input", { class: "tl-code mono", type: "text", spellcheck: "false", "aria-label": "Current time", title: "Current time" });
+  const code = h("input", { class: "tl-code mono", type: "text", spellcheck: "false", "aria-label": "Timecode", title: "Click to type a time", "data-testid": "timecode" });
   const frame = h("span", { class: "tl-frame mono", title: "Frame" });
   code.addEventListener("focus", () => code.select());
   code.addEventListener("keydown", (e) => {
@@ -72,11 +73,16 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
   });
   code.addEventListener("blur", () => showTime());
   const play = button("play", "Play (Space)", () => store.set({ playing: !store.s.playing }));
+  play.classList.add("tl-play");
+  play.dataset.testid = "play-toggle";
   const loop = button("loop", "Loop work area", () => {
     loop.setAttribute("aria-pressed", String(loop.getAttribute("aria-pressed") !== "true"));
   });
   loop.setAttribute("aria-pressed", "true");
   const graphBtn = button("graph", "Graph editor", () => store.set({ graphOpen: !store.s.graphOpen }));
+  graphBtn.dataset.testid = "graph-editor-toggle";
+  const splitBtn = h("button", { class: "tbtn", type: "button", title: "Split the selected clip at the playhead (S)", onclick: () => void splitSelection(store) }, icon("split"), "Split");
+  const keyBtn = h("button", { class: "tbtn tl-addkey", type: "button", title: "Add or remove keyframes of the selected layer at the playhead", onclick: () => toggleKeyframe(store) }, icon("key"), "Keyframe");
   const snap = button("magnet", "Snapping", () => store.set({ snapping: !store.s.snapping }));
   const easeButtons = EASINGS.map(([id, label, key, path]) => {
     const text = key ? `${label} (${key})` : label;
@@ -92,35 +98,37 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
   const fit = () => { view.pps = surface().fitPps; view.scrollX = 0; ctx.redraw(); };
   const sep = () => h("span", { class: "tl-sep" });
   const header = h("div", { class: "tl-head" },
-    code, frame, sep(),
     button("start", "Go to start (Home)", () => { store.set({ playing: false }); store.seek(0); }),
     button("prev", "Previous frame (Page Up)", () => step(-1)), play,
     button("next", "Next frame (Page Down)", () => step(1)),
     button("end", "Go to end (End)", () => { store.set({ playing: false }); store.seek(store.s.doc?.duration ?? 0); }), loop,
-    h("span", { class: "tl-gap" }), ...easeButtons, sep(), graphBtn, snap, sep(), slider, button("fit", "Zoom to fit", fit));
+    code, frame, sep(), splitBtn, keyBtn, sep(),
+    h("div", { class: "tl-ease", role: "group", "aria-label": "Easing of the selected keyframes" }, ...easeButtons),
+    h("span", { class: "tl-gap" }), graphBtn, snap, sep(), slider, button("fit", "Zoom to fit", fit));
 
   // ---- body ----
   const tree = h("div", { class: "tl-tree" });
   const trackEl = h("canvas", { class: "tl-canvas", "aria-label": "Timeline tracks" });
-  const graphEl = h("canvas", { class: "tl-canvas", "aria-label": "Graph editor", hidden: true });
+  const graphEl = h("canvas", { class: "tl-canvas", "aria-label": "Graph editor", "data-testid": "graph-canvas", hidden: true });
   const grip = h("div", { class: "tl-grip", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize layer list" });
   const stage = h("div", { class: "tl-stage" }, trackEl, graphEl);
-  const left = h("div", { class: "tl-left" }, h("div", { class: "tl-cols" }, h("span", { class: "tl-name" }, "Layer"), h("span", { class: "tl-mode" }, "Mode")), tree);
+  const left = h("div", { class: "tl-left" }, h("div", { class: "tl-cols" }, h("span", { class: "tl-name" }, "Layer")), tree);
   const body = h("div", { class: "tl-body" }, left, grip, stage);
   root.replaceChildren(h("div", { class: "tl" }, header, body));
   const layers = new LayerTree(tree, ctx), track = new TrackCanvas(trackEl, ctx), graph = new GraphEditor(graphEl, ctx);
+  stage.append(graph.empty);
 
   tree.addEventListener("scroll", () => ctx.redraw(), { passive: true });
   grip.addEventListener("pointerdown", (e) => {
     grip.setPointerCapture(e.pointerId);
     const x0 = e.clientX, w0 = left.offsetWidth;
-    const move = (m: PointerEvent) => { left.style.width = `${Math.max(300, Math.min(body.clientWidth - 200, w0 + m.clientX - x0))}px`; };
+    const move = (m: PointerEvent) => { left.style.width = `${Math.max(260, Math.min(body.clientWidth - 200, w0 + m.clientX - x0))}px`; };
     const up = () => { grip.removeEventListener("pointermove", move); grip.removeEventListener("lostpointercapture", up); };
     grip.addEventListener("pointermove", move);
     grip.addEventListener("lostpointercapture", up);
   });
 
-  let fitted = "", wasFit = true, width = 0;
+  let fitted = "", wasFit = true, width = 0, fitPps = 0;
   const layout = () => {
     const d = store.s.doc, s = surface(), w = stage.clientWidth;
     if (!d || !w) return;
@@ -128,19 +136,23 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
     if (id !== fitted || (wasFit && w !== width)) { fitted = id; fit(); }
     else if (view.pps < s.fitPps) fit();
     width = w;
+    fitPps = s.fitPps;
     s.clampScroll();
     ctx.redraw();
   };
-  new ResizeObserver(() => { wasFit = view.scrollX === 0 && zoomToSlider() < 0.02 || width === 0; layout(); }).observe(stage);
+  // A timeline that showed the whole composition keeps showing it when the panel is resized.
+  new ResizeObserver(() => { wasFit = width === 0 || view.pps <= fitPps * 1.001; layout(); }).observe(stage);
 
   // ---- store ----
   const showTime = () => {
     const d = store.s.doc, fps = d?.fps ?? 30;
     if (document.activeElement !== code) code.value = timecode(store.s.time, fps);
-    frame.textContent = String(Math.round(store.s.time * fps));
+    frame.textContent = `${Math.round(store.s.time * fps)} f`;
+    splitBtn.disabled = !canSplit(store);
+    keyBtn.disabled = editable(store).length === 0;
   };
   store.on(["doc"], () => { ctx.refresh(); ctx.keysChanged(); showTime(); layout(); });
-  store.on(["selection"], () => ctx.refresh());
+  store.on(["selection"], () => { ctx.refresh(); showTime(); });
   // The engine always wraps at the work area end; with looping off, the wrap stops playback on the last frame.
   let lastTime = -1;
   store.on(["playing"], () => { lastTime = -1; });
@@ -170,6 +182,7 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
     snap.setAttribute("aria-pressed", String(snapping));
     trackEl.hidden = graphOpen;
     graphEl.hidden = !graphOpen;
+    if (!graphOpen) graph.empty.hidden = true;
     ctx.redraw();
   };
   store.on(["playing", "graphOpen", "snapping"], toggles);
@@ -189,12 +202,6 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
     const times = els.flatMap((e) => e.keyframes.map((k) => k.time)).filter((t) => (dir > 0 ? t > time + half : t < time - half));
     if (times.length) store.seek(dir > 0 ? Math.min(...times) : Math.max(...times));
   };
-  const split = () => {
-    const { doc, selection, time } = store.s;
-    if (!doc) return;
-    const { ops, ids } = splitOps(store, doc.elements.filter((e) => selection.includes(e.id)), time);
-    if (ops.length) void store.patch(ops, undefined, "Split layer").then((r) => { if (r) store.set({ selection: ids }); });
-  };
   // Capture phase: Delete must be claimed before the global delete-layer shortcut sees it.
   window.addEventListener("keydown", (e) => {
     const t = e.target;
@@ -206,7 +213,7 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
     else if (e.code === "KeyS" && e.altKey && !ctrl && !e.shiftKey) run = () => reveal("scale");
     else if (plain) {
       switch (e.code) {
-        case "KeyS": run = split; break;
+        case "KeyS": run = () => void splitSelection(store); break;
         case "KeyJ": run = () => jump(-1); break;
         case "KeyK": run = () => jump(1); break;
         case "KeyP": run = () => reveal("position"); break;

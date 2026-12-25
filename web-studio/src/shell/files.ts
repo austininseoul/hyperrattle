@@ -1,3 +1,4 @@
+import { addImage } from "../core/actions";
 import { h } from "../core/dom";
 import type { Store } from "../core/store";
 
@@ -10,11 +11,14 @@ export const BLANK_HTML = `<!doctype html>
 </html>
 `;
 
+const IMAGES = "image/png,image/jpeg,image/webp,image/gif,image/svg+xml";
+
 export type OpenDocument = (title: string, html: string) => Promise<void>;
 
 async function openFile(store: Store, file: File, open: OpenDocument): Promise<void> {
+  if (IMAGES.split(",").includes(file.type)) return addImage(store, file);
   if (!/\.html?$/i.test(file.name) && file.type !== "text/html") {
-    store.set({ error: `${file.name} is not an HTML file` });
+    store.set({ error: `${file.name} is not an HTML file or an image` });
     return;
   }
   try {
@@ -24,17 +28,22 @@ async function openFile(store: Store, file: File, open: OpenDocument): Promise<v
   }
 }
 
-/** Returns the action behind the Open button. */
-export function filePicker(store: Store, open: OpenDocument): () => void {
-  const input = h("input", { type: "file", accept: ".html,.htm,text/html", hidden: true, "aria-label": "Open HTML file" });
+/** Returns an action that asks for one file. */
+function picker(label: string, accept: string, use: (file: File) => void): () => void {
+  const input = h("input", { type: "file", accept, hidden: true, "aria-label": label });
   input.addEventListener("change", () => {
     const file = input.files?.[0];
     input.value = "";
-    if (file) void openFile(store, file, open);
+    if (file) use(file);
   });
   document.body.append(input);
   return () => input.click();
 }
+/** The action behind the Open button. */
+export const filePicker = (store: Store, open: OpenDocument): (() => void) =>
+  picker("Open HTML file", ".html,.htm,text/html", (file) => void openFile(store, file, open));
+/** The action behind every "Image" button. */
+export const imagePicker = (store: Store): (() => void) => picker("Add image", IMAGES, (file) => void addImage(store, file));
 
 export function acceptDrops(target: HTMLElement, store: Store, open: OpenDocument): void {
   const hasFile = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;

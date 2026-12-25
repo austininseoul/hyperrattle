@@ -189,7 +189,12 @@ export class FrameScheduler {
       if (s.scrubbing) {
         if (!this.ready(at, bypass, 0)) return { frame: at, scale: preview, bypass, target: true };
       } else if (!this.ready(at, bypass, this.full)) {
-        const first = preview < this.full && !this.ready(at, bypass, 0) && (this.estimate(this.full) ?? 0) > PROGRESSIVE_MS;
+        // When the same paused timestamp is already on screen at full resolution, render the updated
+        // frame directly at full resolution so single-click edits never flash a coarse 1/4-res blur.
+        const keepSharp = !bypass && s.frame !== null
+          && Math.round(s.frame.time * this.fps) === at
+          && s.frame.width >= Math.round(s.doc.width * this.full) - 1;
+        const first = !keepSharp && preview < this.full && !this.ready(at, bypass, 0) && (this.estimate(this.full) ?? 0) > PROGRESSIVE_MS;
         return { frame: at, scale: first ? preview : this.full, bypass, target: true };
       }
     }
