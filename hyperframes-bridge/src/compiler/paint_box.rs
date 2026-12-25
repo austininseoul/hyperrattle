@@ -327,6 +327,17 @@ pub(super) fn paint(cx: &mut PaintCx<'_>, el: &HfElement, style: &ComputedStyle)
     if !run.is_empty() {
         flush(cx, el, &geom, &mut run, &mut out);
     }
+    if style.outline_width > 0.0 && style.outline_color[3] > 0.0 {
+        let mut out_run = Vec::new();
+        uids(cx.project, |uid| outline_stroke(uid, style, &geom, &mut out_run));
+        if !out_run.is_empty() {
+            let pad = style.outline_width + style.outline_offset.max(0.0) + 2.0;
+            let b = geom.bounds();
+            let expanded = [b[0] - pad, b[1] - pad, b[2] + 2.0 * pad, b[3] + 2.0 * pad];
+            let items: Vec<ShapeItem> = out_run.into_iter().rev().collect();
+            out.push(shape_layer(cx, el, &format!("{}/outline", el.id), items, Some(expanded)));
+        }
+    }
     shadows(cx, el, style, &geom, opaque, &mut out);
     out
 }
@@ -572,6 +583,68 @@ fn gradient_cell(
         }
         BgImage::Url(_) => {}
     }
+}
+
+
+fn outline_stroke(uid: &mut u64, style: &ComputedStyle, geom: &Geom, run: &mut Vec<ShapeItem>) {
+    let width = style.outline_width;
+    let color = style.outline_color;
+    let line = style.outline_style.as_str();
+    let dash = match line {
+        "dashed" => vec![width * 3.0, width * 3.0],
+        "dotted" => vec![0.01, width * 2.0],
+        _ => Vec::new(),
+    };
+    let stroke = ShapeItem::Stroke {
+        uid: next(uid),
+        name: "Outline".into(),
+        enabled: true,
+        blend_mode: BlendMode::Normal,
+        color: prop(uid, "Color", PropValue::Color(color)),
+        opacity: scalar(uid, "Opacity", 100.0),
+        width: scalar(uid, "Stroke Width", width),
+        line_cap: if line == "dotted" { LineCap::Round } else { LineCap::Butt },
+        line_join: LineJoin::Miter,
+        miter_limit: scalar(uid, "Miter Limit", 4.0),
+        dashes: dash.into_iter().map(|d| scalar(uid, "Dash", d)).collect(),
+        dash_offset: scalar(uid, "Offset", 0.0),
+    };
+    let outset = width / 2.0 + style.outline_offset;
+    let [x, y, w, h] = geom.r;
+    let radii = geom.radii.map(|r| if r > 0.0 { (r + outset).max(0.0) } else { 0.0 });
+    let shape = if radii.iter().all(|r| (*r - radii[0]).abs() < 0.01) {
+        rect(uid, [x - outset, y - outset, (w + 2.0 * outset).max(0.0), (h + 2.0 * outset).max(0.0)], radii[0])
+    } else {
+        path_item(uid, rounded_rect_path(x - outset, y - outset, (w + 2.0 * outset).max(0.0), (h + 2.0 * outset).max(0.0), radii))
+    };
+    run.push(group(uid, "Outline", vec![shape, stroke]));
+}
+
+/// Paints a CSS `mask-image` gradient as a standalone shape layer for Alpha Track Matte compositing.
+pub(crate) fn paint_gradient_mask_layer(
+    cx: &mut PaintCx<'_>,
+    el: &HfElement,
+    style: &ComputedStyle,
+    image: &BgImage,
+) -> Option<Layer> {
+    let geom = Geom::new(el, style);
+    let b = geom.bounds();
+    if b[2] <= 0.0 || b[3] <= 0.0 {
+        return None;
+    }
+    let layer = BgLayer {
+        image: image.clone(),
+        position: [LenPct::ZERO; 2],
+        size: "auto".to_string(),
+        repeat: false,
+    };
+    let mut run = Vec::new();
+    let mut out = Vec::new();
+    background(cx, el, &layer, &geom, &mut run, &mut out);
+    if !run.is_empty() {
+        flush(cx, el, &geom, &mut run, &mut out);
+    }
+    out.into_iter().next()
 }
 
 fn border(uid: &mut u64, el: &HfElement, style: &ComputedStyle, geom: &Geom, run: &mut Vec<ShapeItem>) {

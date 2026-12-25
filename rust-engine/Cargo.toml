@@ -16,7 +16,7 @@ path = "src/bin/rattlefx_cli.rs"
 [features]
 default = ["gpu", "craft-codecs", "embedded-fonts"]
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
-craft-codecs = ["dep:craft-media", "dep:craft-video", "dep:craft-audio"]
+craft-codecs = ["dep:craft-media", "dep:craft-video", "dep:craft-audio", "dep:rusty_vp9"]
 embedded-fonts = []
 
 [dependencies]
@@ -33,6 +33,7 @@ bytemuck = { version = "1", features = ["derive"], optional = true }
 craft-media = { git = "https://github.com/storytold/craft-libs", rev = "a754ce614e68eaa6f767c8ede383085666f89264", default-features = false, features = ["isobmff"], optional = true }
 craft-video = { git = "https://github.com/storytold/craft-libs", rev = "a754ce614e68eaa6f767c8ede383085666f89264", default-features = false, features = ["h264-decode", "h264-encode", "hevc-encode", "vp9-encode", "av1", "prores", "threads"], optional = true }
 craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "a754ce614e68eaa6f767c8ede383085666f89264", default-features = false, features = ["aac-decode", "aac-encode", "opus-encode"], optional = true }
+rusty_vp9 = { version = "0.4", optional = true }
 
 [profile.release]
 opt-level = 3

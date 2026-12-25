@@ -327,7 +327,7 @@ pub struct SnapshotArgs {
     pub comp: Option<String>,
     /// Comma-separated seconds
     // `allow_negative_numbers` does not know lists such as `-1,0`.
-    #[arg(long, value_delimiter = ',', value_parser = seconds, allow_hyphen_values = true, conflicts_with = "count")]
+    #[arg(long, visible_alias = "time", value_delimiter = ',', value_parser = seconds, allow_hyphen_values = true, conflicts_with = "count")]
     pub at: Vec<f64>,
     /// Number of evenly spread frames (default 5)
     #[arg(long, visible_alias = "frames", value_parser = clap::value_parser!(u32).range(1..=100))]

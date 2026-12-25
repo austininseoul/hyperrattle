@@ -39,6 +39,15 @@ type Tracks<'a> = BTreeMap<&'a str, Vec<HfKeyframeSpec>>;
 
 /// Compiles a document; the diagnostics describe degraded features (missing assets, no video codec, ...).
 pub fn compile(doc: &CompositionDocument) -> Result<(Project, Vec<HfDiagnostic>), BridgeError> {
+    compile_with_cache(doc, None, 2.0)
+}
+
+/// Compiles a document using an optional shared [`crate::frame_stream::MediaCache`] and SVG raster scale.
+pub fn compile_with_cache(
+    doc: &CompositionDocument,
+    media_cache: Option<&crate::frame_stream::MediaCache>,
+    svg_scale: f64,
+) -> Result<(Project, Vec<HfDiagnostic>), BridgeError> {
     if doc.width == 0 || doc.height == 0 {
         return Err(BridgeError::new("invalid-size", "composition width and height must be positive"));
     }
@@ -60,6 +69,8 @@ pub fn compile(doc: &CompositionDocument) -> Result<(Project, Vec<HfDiagnostic>)
     }
     let mut c = Compiler {
         doc,
+        media_cache,
+        svg_scale,
         project,
         diags: Vec::new(),
         styles: doc.elements.iter().map(|e| computed_from_raw(&e.style.css_raw, viewport)).collect(),
@@ -110,6 +121,8 @@ struct Scope {
 
 struct Compiler<'a> {
     doc: &'a CompositionDocument,
+    media_cache: Option<&'a crate::frame_stream::MediaCache>,
+    svg_scale: f64,
     project: Project,
     diags: Vec<HfDiagnostic>,
     styles: Vec<ComputedStyle>,
@@ -252,6 +265,7 @@ fn is_context(el: &HfElement, s: &ComputedStyle) -> bool {
         || !s.filter.is_empty()
         || !s.backdrop_filter.is_empty()
         || s.clip_path.is_some()
+        || s.mask_image.is_some()
         || (s.mix_blend_mode != "normal" && !s.mix_blend_mode.is_empty())
         || (s.z_index.is_some() && s.position != Position::Static)
         || el.keyframes.iter().any(|k| matches!(k.property.as_str(), "opacity" | "filter" | "clipPath"))
@@ -442,8 +456,54 @@ impl Compiler<'_> {
             project: &mut self.project,
             base_dir: self.doc.base_dir.as_deref().map(Path::new),
             diagnostics: &mut self.diags,
+            svg_scale: self.svg_scale,
+            media_cache: self.media_cache,
         };
         paint_element(&mut cx, el, style)
+    }
+
+    fn has_own_visual(el: &HfElement, s: &ComputedStyle) -> bool {
+        if matches!(
+            el.kind,
+            HfElementKind::Image
+                | HfElementKind::Video
+                | HfElementKind::Svg
+                | HfElementKind::Lottie
+                | HfElementKind::Adjustment
+        ) {
+            return true;
+        }
+        if !el.lines.is_empty()
+            || s.background_color[3] > 0.0
+            || !s.background_layers.is_empty()
+            || s.border_width.iter().any(|&w| w > 0.0)
+            || s.outline_width > 0.0
+            || !s.box_shadow.is_empty()
+        {
+            return true;
+        }
+        false
+    }
+
+    fn effective_stacking_key(&self, i: usize, flex: bool, depth: usize) -> (i8, i32) {
+        let (Some(el), Some(s)) = (self.doc.elements.get(i), self.styles.get(i)) else {
+            return (0, 0);
+        };
+        let own = stacking_key(el, s, flex);
+        if own != (0, 0) || is_context(el, s) || Self::has_own_visual(el, s) || depth >= 16 {
+            return own;
+        }
+        let child_flex = matches!(
+            s.display,
+            Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+        );
+        self.children
+            .get(&Some(i))
+            .into_iter()
+            .flatten()
+            .map(|&c| self.effective_stacking_key(c, child_flex, depth + 1))
+            .max()
+            .unwrap_or(own)
     }
 
     fn sorted_children(&self, parent: Option<usize>) -> Vec<(usize, (i8, i32))> {
@@ -455,7 +515,10 @@ impl Compiler<'_> {
             .get(&parent)
             .into_iter()
             .flatten()
-            .filter_map(|&i| Some((i, stacking_key(self.doc.elements.get(i)?, self.styles.get(i)?, flex))))
+            .filter_map(|&i| {
+                let _ = self.doc.elements.get(i)?;
+                Some((i, self.effective_stacking_key(i, flex, 0)))
+            })
             .collect();
         out.sort_by_key(|(_, k)| *k);
         out
@@ -797,6 +860,33 @@ impl Compiler<'_> {
                     p.masks.push(m);
                     layers = vec![p];
                 }
+            }
+        }
+
+        // CSS `mask-image` / `-webkit-mask` gradient alpha matte (moves with element transform).
+        if let Some(ref mask_bg) = s.mask_image
+            && !layers.is_empty()
+        {
+            let mut cx = PaintCx {
+                doc: self.doc,
+                project: &mut self.project,
+                base_dir: self.doc.base_dir.as_deref().map(Path::new),
+                diagnostics: &mut self.diags,
+                svg_scale: self.svg_scale,
+                media_cache: self.media_cache,
+            };
+            if let Some(mut mask_layer) = paint::paint_gradient_mask(&mut cx, el, s, mask_bg) {
+                let mut target = if sole(&layers) {
+                    layers.remove(0)
+                } else {
+                    self.wrap(layers, &format!("{}/mask-target", el.id), bounds, None)
+                };
+                mask_layer.in_point = target.in_point;
+                mask_layer.out_point = target.out_point;
+                mask_layer.enabled = false;
+                target.track_matte = TrackMatteType::Alpha;
+                target.track_matte_layer_id = Some(mask_layer.uid);
+                layers = vec![self.wrap(vec![target, mask_layer], &format!("{}/masked", el.id), bounds, None)];
             }
         }
 

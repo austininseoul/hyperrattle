@@ -42,7 +42,7 @@ pub fn engine_font_family(css_family: &str) -> String {
         if norm == "jetbrainsmono" {
             return MONO.to_string();
         }
-        if global_font_library().loaded_faces().any(|(family, _)| family == norm) {
+        if global_font_library().has_family(&norm) {
             return name.to_string();
         }
         if is_monospace(&norm) {
@@ -88,11 +88,8 @@ pub fn embolden(style: &ComputedStyle) -> Option<Embolden> {
 
 fn heaviest_face(family: &str) -> u32 {
     global_font_library()
-        .loaded_faces()
-        .filter(|(f, _)| *f == family)
-        .map(|(_, w)| u32::from(w))
-        .max()
-        .unwrap_or(400)
+        .heaviest_weight(family)
+        .map_or(400, u32::from)
 }
 
 /// Advance width in px, incl. kerning and letter-spacing. Weights without a loaded face continue the per-glyph
@@ -104,7 +101,10 @@ pub fn measure_text(text: &str, style: &ComputedStyle) -> f64 {
     }
     let px = style.font_size.clamp(1.0, 4096.0);
     let run = ADVANCES.with(|cache| cache.borrow_mut().measure(text, style));
-    run.css * px + style.letter_spacing * run.count.saturating_sub(1) as f64
+    let spaces = if style.word_spacing != 0.0 { text.bytes().filter(|&b| b == b' ').count() } else { 0 };
+    run.css * px
+        + style.letter_spacing * run.count.saturating_sub(1) as f64
+        + style.word_spacing * spaces as f64
 }
 
 /// Tracking and offset for a run set at `scale` times the CSS font size, `char_extra` px of which the engine adds
@@ -176,6 +176,7 @@ struct RunWidth {
 
 #[derive(Default)]
 struct AdvanceCache {
+    generation: u64,
     faces: Vec<FaceCache>,
 }
 
@@ -185,6 +186,11 @@ thread_local! {
 
 impl AdvanceCache {
     fn face(&mut self, style: &ComputedStyle) -> &mut FaceCache {
+        let font_gen = global_font_library().font_generation();
+        if self.generation != font_gen {
+            self.faces.clear();
+            self.generation = font_gen;
+        }
         let found = self.faces.iter().position(|f| {
             f.weight == style.font_weight && f.italic == style.italic && f.css_family == style.font_family
         });

@@ -60,7 +60,7 @@ pub(super) fn image(
     position: [LenPct; 2],
     radii: [f64; 4],
 ) -> Option<Layer> {
-    let asset = match assets::import_image(cx.project, src, cx.base_dir) {
+    let asset = match import_image_cached(cx, src) {
         Ok(a) => a,
         Err(e) => {
             warn(cx, el, "asset-missing", e);
@@ -69,14 +69,68 @@ pub(super) fn image(
     };
     report(cx, el, &asset);
     let mut l = source_layer(cx, el, name, &asset);
-    // SVG files are rasterised above their natural size.
-    let natural = if asset.is_comp { None } else { assets::natural_size(src, cx.base_dir) };
+    // Only SVG files are rasterised above their natural size; raster images already report natural dims.
+    let is_svg = src.to_ascii_lowercase().contains(".svg") || src.starts_with("data:image/svg");
+    let natural = if asset.is_comp || !is_svg { None } else { assets::natural_size(src, cx.base_dir) };
     let (w, h) = natural.unwrap_or((asset.width, asset.height));
     if asset.is_comp {
         play(cx, &mut l, el.start, 0.0, 1.0, el.start + el.duration, asset.duration, true);
     }
     place(cx, el, &mut l, [asset.width, asset.height], [w, h], area, fit, position, radii);
     Some(l)
+}
+
+
+fn import_image_cached(cx: &mut PaintCx<'_>, src: &str) -> Result<Imported, String> {
+    if let Some(cache) = cx.media_cache
+        && let Ok(path) = assets::resolve_src(src, cx.base_dir)
+        && let Some(img) = cache.get_image(&path)
+    {
+        let (w, h) = (img.width, img.height);
+        let id = cx.project.alloc_uid();
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut item = rattlefx_engine::model::FootageItem::new(id, name, path, rattlefx_engine::model::FootageKind::Still);
+        item.width = w;
+        item.height = h;
+        item.cached_image = Some((*img).clone());
+        cx.project.add_item(rattlefx_engine::model::ProjectItem::Footage(item));
+        return Ok(Imported {
+            item_id: id,
+            is_comp: false,
+            width: f64::from(w),
+            height: f64::from(h),
+            duration: None,
+            warnings: Vec::new(),
+        });
+    }
+    assets::import_image(cx.project, src, cx.base_dir)
+}
+
+fn import_video_cached(cx: &mut PaintCx<'_>, src: &str) -> Result<Imported, String> {
+    if let Some(cache) = cx.media_cache
+        && let Ok(path) = assets::resolve_src(src, cx.base_dir)
+        && let Some(vid) = cache.get_video(&path)
+    {
+        let (w, h, dur, fps) = (vid.width, vid.height, vid.duration, vid.fps);
+        let id = cx.project.alloc_uid();
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut item = rattlefx_engine::model::FootageItem::new(id, name, path, rattlefx_engine::model::FootageKind::Video);
+        item.width = w;
+        item.height = h;
+        item.duration = dur;
+        item.frame_rate = rattlefx_engine::model::FrameRate::from_f64(fps);
+        item.cached_video = Some(vid);
+        cx.project.add_item(rattlefx_engine::model::ProjectItem::Footage(item));
+        return Ok(Imported {
+            item_id: id,
+            is_comp: false,
+            width: f64::from(w),
+            height: f64::from(h),
+            duration: Some(dur),
+            warnings: Vec::new(),
+        });
+    }
+    assets::import_video(cx.project, src, cx.base_dir)
 }
 
 fn source(el: &HfElement, attr: &str, extensions: &[&str]) -> Option<String> {
@@ -254,12 +308,33 @@ fn nested(cx: &mut PaintCx<'_>, el: &HfElement, style: &ComputedStyle, src: &str
 fn video(cx: &mut PaintCx<'_>, el: &HfElement, style: &ComputedStyle) -> Vec<Layer> {
     let (area, radii) = content_box(el, style);
     let src = el.src.as_deref().unwrap_or_default();
-    let error = match assets::import_video(cx.project, src, cx.base_dir) {
+    let error = match import_video_cached(cx, src) {
         Ok(asset) => {
             report(cx, el, &asset);
             let mut l = source_layer(cx, el, &format!("{}/video", el.id), &asset);
             let looped = flag(el, &["loop", "data-loop"]);
-            play(cx, &mut l, el.start, el.trim_start, el.playback_rate, el.start + el.duration, asset.duration, looped);
+            if let Some(sample_t) = el
+                .attrs
+                .get("data-time")
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .filter(|t| t.is_finite())
+            {
+                let total = asset.duration.filter(|d| d.is_finite() && *d > 2.0 * END_GAP);
+                let resolved = match total {
+                    Some(dur) if looped => sample_t.rem_euclid(dur).min(dur - END_GAP),
+                    Some(dur) => sample_t.clamp(0.0, dur - END_GAP),
+                    None => sample_t.max(0.0),
+                };
+                l.start_time = 0.0;
+                l.time_remap = Some(Property::new(
+                    cx.project.alloc_uid(),
+                    "Time Remap",
+                    "ADBE Time Remapping",
+                    PropValue::Scalar(resolved),
+                ));
+            } else {
+                play(cx, &mut l, el.start, el.trim_start, el.playback_rate, el.start + el.duration, asset.duration, looped);
+            }
             let size = [asset.width, asset.height];
             place(cx, el, &mut l, size, size, area, video_fit(style), style.object_position, radii);
             return vec![l];

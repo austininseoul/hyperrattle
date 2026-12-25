@@ -386,7 +386,7 @@ fn layout_and_evaluate(doc: &TextDocument, time: f64, lib: &FontLibrary) -> Vec<
             } else {
                 0.0
             };
-            let space_extra = if sc.is_space { extra_per_space } else { 0.0 };
+            let space_extra = if sc.is_space { extra_per_space + doc.word_spacing } else { 0.0 };
             let step = glyph_adv + trailing_extra + space_extra;
 
             let char_idx = total_chars;
@@ -851,6 +851,9 @@ fn measure_slice_width(
             * h_scale
             + faux_bold_adv;
         w += adv;
+        if sc.is_space {
+            w += doc.word_spacing;
+        }
         if i + 1 < chars.len() {
             w += doc_tracking_px;
         }

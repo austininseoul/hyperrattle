@@ -1,0 +1,563 @@
+//! CSS `@font-face` registration (shared across RattleFX `FontLibrary` and `resvg`'s `FontResolver`)
+//! and high-fidelity pure-Rust inline `<svg>` rasterization via `resvg`.
+
+#![forbid(unsafe_code)]
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock, RwLock};
+
+use rattlefx_engine::model::ImageF32;
+use rattlefx_engine::text::global_font_library;
+use resvg::tiny_skia;
+use resvg::usvg::{self, FontData, FontFamily, FontKey, FontResolver, FontStyle, FontdbResolver};
+
+use crate::css::color::{format_color, parse_color};
+use crate::css::values::{UnitCtx, parse_filters};
+use crate::css::FilterFn;
+
+const MAX_SVG_PIXMAP_DIM: u32 = 4096;
+const CUSTOM_KEY_BASE: u64 = 1u64 << 48;
+
+#[derive(Clone)]
+struct AliasFace {
+    alias_norm: String,
+    weight: u16,
+    italic: bool,
+    data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+}
+
+struct AliasFontResolver {
+    custom: Vec<AliasFace>,
+    system: &'static FontdbResolver,
+}
+
+static SYSTEM_RESOLVER: OnceLock<FontdbResolver> = OnceLock::new();
+static CUSTOM_FACES: OnceLock<RwLock<Vec<AliasFace>>> = OnceLock::new();
+
+fn system_resolver() -> &'static FontdbResolver {
+    SYSTEM_RESOLVER.get_or_init(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            FontdbResolver::system()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            FontdbResolver::default()
+        }
+    })
+}
+
+fn custom_faces() -> &'static RwLock<Vec<AliasFace>> {
+    CUSTOM_FACES.get_or_init(|| RwLock::new(Vec::new()))
+}
+
+fn normalize_alias(s: &str) -> String {
+    s.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+impl FontResolver for AliasFontResolver {
+    fn select_font(&self, font: &usvg::Font) -> Option<FontKey> {
+        let want_italic = !matches!(font.style(), FontStyle::Normal);
+        for fam in font.families() {
+            if let FontFamily::Named(name) = fam {
+                let norm = normalize_alias(name.as_str());
+                if norm.is_empty() {
+                    continue;
+                }
+                let mut best: Option<(usize, u32)> = None;
+                for (idx, face) in self.custom.iter().enumerate() {
+                    if face.alias_norm != norm {
+                        continue;
+                    }
+                    let italic_pen = if face.italic == want_italic { 0 } else { 500 };
+                    let weight_diff = (i32::from(face.weight) - i32::from(font.weight())).unsigned_abs();
+                    let score = italic_pen + weight_diff;
+                    if best.is_none_or(|(_, b)| score < b) {
+                        best = Some((idx, score));
+                    }
+                }
+                if let Some((idx, _)) = best {
+                    return Some(FontKey(CUSTOM_KEY_BASE + idx as u64));
+                }
+            }
+        }
+        self.system.select_font(font)
+    }
+
+    fn select_fallback(&self, c: char, font: &usvg::Font, used: &[FontKey]) -> Option<FontKey> {
+        let sys_used: Vec<FontKey> = used.iter().copied().filter(|k| k.0 < CUSTOM_KEY_BASE).collect();
+        if let Some(k) = self.system.select_fallback(c, font, &sys_used) {
+            return Some(k);
+        }
+        self.custom
+            .iter()
+            .enumerate()
+            .find_map(|(idx, _)| {
+                let k = FontKey(CUSTOM_KEY_BASE + idx as u64);
+                (!used.contains(&k)).then_some(k)
+            })
+    }
+
+    fn load(&self, key: FontKey) -> Option<FontData> {
+        if key.0 >= CUSTOM_KEY_BASE {
+            let idx = usize::try_from(key.0 - CUSTOM_KEY_BASE).ok()?;
+            let face = self.custom.get(idx)?;
+            return Some(FontData {
+                data: Arc::clone(&face.data),
+                index: 0,
+            });
+        }
+        self.system.load(key)
+    }
+}
+
+/// Registers raw TrueType/OpenType font bytes under `alias` in both RattleFX's `FontLibrary`
+/// and `resvg`'s custom `@font-face` `FontResolver`.
+pub fn register_font_face_bytes(
+    alias: &str,
+    bytes: &[u8],
+    weight: Option<u16>,
+    italic: Option<bool>,
+) -> bool {
+    let ok_engine = global_font_library().register_font_alias(alias, bytes, weight, italic);
+    let key = normalize_alias(alias);
+    if key.is_empty() {
+        return ok_engine;
+    }
+    let w = weight.unwrap_or(400);
+    let it = italic.unwrap_or(false);
+    if let Ok(guard) = custom_faces().read()
+        && guard.iter().any(|f| f.alias_norm == key && f.weight == w && f.italic == it)
+    {
+        return ok_engine;
+    }
+    if let Ok(mut guard) = custom_faces().write() {
+        let data: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes.to_vec());
+        if let Some(slot) = guard
+            .iter_mut()
+            .find(|f| f.alias_norm == key && f.weight == w && f.italic == it)
+        {
+            slot.data = data;
+        } else {
+            guard.push(AliasFace {
+                alias_norm: key,
+                weight: w,
+                italic: it,
+                data,
+            });
+        }
+    }
+    ok_engine
+}
+
+/// Loads a font file from disk and registers it under `alias`.
+pub fn register_font_face_file(
+    alias: &str,
+    path: &Path,
+    weight: Option<u16>,
+    italic: Option<bool>,
+) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    register_font_face_bytes(alias, &bytes, weight, italic)
+}
+
+/// Resolves and registers all `(family, url)` entries parsed from `@font-face` rules.
+pub fn register_stylesheet_font_faces(font_faces: &[(String, String)], base_dir: Option<&Path>) {
+    for (family, url) in font_faces {
+        let trimmed = url.trim().trim_matches(['"', '\'']);
+        if trimmed.is_empty() || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("data:") {
+            if let Some((meta, payload)) = rest.split_once(',')
+                && meta.contains("base64")
+                && let Some(bytes) = decode_base64_simple(payload)
+            {
+                let _ = register_font_face_bytes(family, &bytes, None, None);
+            }
+            continue;
+        }
+        let path_str = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+        let p = Path::new(path_str);
+        let candidate = if p.is_absolute() && p.is_file() {
+            Some(p.to_path_buf())
+        } else if let Some(base) = base_dir {
+            let rel = base.join(path_str);
+            if rel.is_file() {
+                Some(rel)
+            } else {
+                let stripped = base.join(path_str.trim_start_matches('/'));
+                stripped.is_file().then_some(stripped)
+            }
+        } else {
+            p.is_file().then(|| p.to_path_buf())
+        };
+        if let Some(font_path) = candidate {
+            let _ = register_font_face_file(family, &font_path, None, None);
+        }
+    }
+}
+
+fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u32;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Replaces `color-mix(...)` occurrences with concrete `#rrggbb[aa]` hex strings so `usvg` parses them.
+fn rewrite_color_mix(svg: &str) -> String {
+    if !svg.contains("color-mix(") {
+        return svg.to_string();
+    }
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(pos) = rest.find("color-mix(") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        let mut depth = 0i32;
+        let mut end = None;
+        for (i, ch) in after.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(end_idx) = end {
+            let expr = &after[..end_idx];
+            if let Some(rgba) = parse_color(expr) {
+                out.push_str(&format_color(rgba));
+            } else {
+                out.push_str(expr);
+            }
+            rest = &after[end_idx..];
+        } else {
+            out.push_str(after);
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Converts inline CSS `style="...filter:drop-shadow(...)..."` on SVG elements into standard
+/// SVG `<defs><filter><feDropShadow .../></filter></defs>` so `resvg` renders inner SVG glows.
+fn rewrite_inline_drop_shadows(svg: &str) -> String {
+    if !svg.contains("drop-shadow(") {
+        return svg.to_string();
+    }
+    let Some(svg_open_end) = svg.find("<svg").and_then(|s| svg[s..].find('>').map(|e| s + e + 1)) else {
+        return svg.to_string();
+    };
+    let mut defs = String::new();
+    let mut counter = 0usize;
+    let body = &svg[svg_open_end..];
+    let mut out_body = String::with_capacity(body.len());
+    let mut pos = 0usize;
+
+    while let Some(rel) = body[pos..].find("drop-shadow(") {
+        let ds_pos = pos + rel;
+        let before = &body[pos..ds_pos];
+        let Some(style_rel) = before.rfind("style=") else {
+            out_body.push_str(&body[pos..ds_pos + 12]);
+            pos = ds_pos + 12;
+            continue;
+        };
+        let style_start = pos + style_rel;
+        let quote_pos = style_start + 6;
+        let Some(q) = body.as_bytes().get(quote_pos).copied().filter(|&b| b == b'"' || b == b'\'') else {
+            out_body.push_str(&body[pos..ds_pos + 12]);
+            pos = ds_pos + 12;
+            continue;
+        };
+        let Some(end_rel) = body[quote_pos + 1..].find(q as char) else {
+            break;
+        };
+        let style_end = quote_pos + 1 + end_rel;
+        let style_val = &body[quote_pos + 1..style_end];
+        let mut kept = Vec::new();
+        let mut filter_id = None;
+        for decl in style_val.split(';') {
+            let trimmed = decl.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = trimmed.split_once(':')
+                && k.trim().eq_ignore_ascii_case("filter")
+                && v.contains("drop-shadow(")
+            {
+                let fns = parse_filters(v, &UnitCtx::default());
+                let mut fe_chain = String::new();
+                for f in fns {
+                    if let FilterFn::DropShadow(sh) = f {
+                        let c = sh.color;
+                        let hex = format!(
+                            "#{:02x}{:02x}{:02x}",
+                            (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                            (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                            (c[2].clamp(0.0, 1.0) * 255.0).round() as u8
+                        );
+                        let op = c[3].clamp(0.0, 1.0);
+                        let std_dev = (sh.blur / 2.0).max(0.0);
+                        fe_chain.push_str(&format!(
+                            "<feDropShadow dx=\"{:.2}\" dy=\"{:.2}\" stdDeviation=\"{:.2}\" flood-color=\"{hex}\" flood-opacity=\"{op:.3}\"/>",
+                            sh.dx, sh.dy, std_dev
+                        ));
+                    }
+                }
+                if !fe_chain.is_empty() {
+                    counter += 1;
+                    let id = format!("__hf_ds_{counter}");
+                    defs.push_str(&format!(
+                        "<filter id=\"{id}\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\">{fe_chain}</filter>"
+                    ));
+                    filter_id = Some(id);
+                    continue;
+                }
+            }
+            kept.push(trimmed);
+        }
+        out_body.push_str(&body[pos..style_start]);
+        if !kept.is_empty() {
+            out_body.push_str("style=");
+            out_body.push(q as char);
+            out_body.push_str(&kept.join(";"));
+            out_body.push(q as char);
+        }
+        if let Some(id) = filter_id {
+            out_body.push_str(&format!(" filter=\"url(#{id})\""));
+        }
+        pos = style_end + 1;
+    }
+    out_body.push_str(&body[pos..]);
+    if defs.is_empty() {
+        return svg.to_string();
+    }
+    let mut full = String::with_capacity(svg.len() + defs.len() + 16);
+    full.push_str(&svg[..svg_open_end]);
+    full.push_str("<defs>");
+    full.push_str(&defs);
+    full.push_str("</defs>");
+    full.push_str(&out_body);
+    full
+}
+
+fn ensure_svg_root(svg: &str, css_w: f64, css_h: f64, current_color: [f64; 4]) -> String {
+    let Some(start) = svg.find("<svg") else {
+        return svg.to_string();
+    };
+    let Some(end_rel) = svg[start..].find('>') else {
+        return svg.to_string();
+    };
+    let tag_end = start + end_rel;
+    let self_closing = svg[..tag_end].ends_with('/');
+    let insert_at = if self_closing { tag_end - 1 } else { tag_end };
+    let open_tag = &svg[start..insert_at];
+
+    let mut inject = String::new();
+    if !open_tag.contains("xmlns=") {
+        inject.push_str(r#" xmlns="http://www.w3.org/2000/svg""#);
+    }
+    if !open_tag.contains("width=") && css_w > 0.0 {
+        inject.push_str(&format!(" width=\"{css_w:.2}\""));
+    }
+    if !open_tag.contains("height=") && css_h > 0.0 {
+        inject.push_str(&format!(" height=\"{css_h:.2}\""));
+    }
+    if !open_tag.contains("color=") && !open_tag.contains("color:") {
+        let hex = format_color([current_color[0], current_color[1], current_color[2], 1.0]);
+        inject.push_str(&format!(" color=\"{hex}\""));
+    }
+    if inject.is_empty() {
+        return svg.to_string();
+    }
+    let mut out = String::with_capacity(svg.len() + inject.len());
+    out.push_str(&svg[..insert_at]);
+    out.push_str(&inject);
+    out.push_str(&svg[insert_at..]);
+    out
+}
+
+fn strip_root_container_css(svg: &str) -> String {
+    let Some(start) = svg.find("<svg") else { return svg.to_string() };
+    let Some(end_rel) = svg[start..].find('>') else { return svg.to_string() };
+    let open = &svg[start..start + end_rel];
+    let Some(s_rel) = open.find("style=") else { return svg.to_string() };
+    let q_pos = start + s_rel + 6;
+    let Some(q) = svg.as_bytes().get(q_pos).copied().filter(|&b| b == b'"' || b == b'\'') else {
+        return svg.to_string();
+    };
+    let Some(close_rel) = svg[q_pos + 1..start + end_rel].find(q as char) else {
+        return svg.to_string();
+    };
+    let style_val = &svg[q_pos + 1..q_pos + 1 + close_rel];
+    let mut kept = Vec::new();
+    for decl in style_val.split(';') {
+        let trimmed = decl.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((k, _)) = trimmed.split_once(':') else { continue };
+        let key = k.trim().to_ascii_lowercase();
+        if matches!(
+            key.as_str(),
+            "position"
+                | "left"
+                | "top"
+                | "right"
+                | "bottom"
+                | "inset"
+                | "width"
+                | "height"
+                | "margin"
+                | "margin-left"
+                | "margin-top"
+                | "margin-right"
+                | "margin-bottom"
+                | "opacity"
+                | "filter"
+                | "transform"
+                | "transform-origin"
+                | "mix-blend-mode"
+                | "z-index"
+                | "display"
+                | "overflow"
+                | "overflow-x"
+                | "overflow-y"
+                | "clip-path"
+                | "mask"
+                | "mask-image"
+                | "-webkit-mask"
+                | "-webkit-mask-image"
+        ) {
+            continue;
+        }
+        kept.push(trimmed);
+    }
+    let mut out = String::with_capacity(svg.len());
+    out.push_str(&svg[..q_pos + 1]);
+    out.push_str(&kept.join(";"));
+    out.push_str(&svg[q_pos + 1 + close_rel..]);
+    out
+}
+
+/// Rasterizes inline SVG markup via `resvg` into a straight-alpha [`ImageF32`] plus its top-left offset
+/// in CSS pixels relative to the `<svg>` box.
+pub fn rasterize_svg_resvg(
+    markup: &str,
+    css_w: f64,
+    css_h: f64,
+    scale: f64,
+    overflow_visible: bool,
+    current_color: [f64; 4],
+) -> Result<(ImageF32, [f64; 2]), String> {
+    let custom = custom_faces()
+        .read()
+        .map_err(|_| "resvg font registry lock poisoned".to_string())?
+        .clone();
+    let resolver = AliasFontResolver {
+        custom,
+        system: system_resolver(),
+    };
+
+    let s1 = strip_root_container_css(markup);
+    let s2 = ensure_svg_root(&s1, css_w, css_h, current_color);
+    let s3 = rewrite_color_mix(&s2);
+    let prepared = rewrite_inline_drop_shadows(&s3);
+
+    let default_size = usvg::Size::from_wh((css_w as f32).max(1.0), (css_h as f32).max(1.0))
+        .unwrap_or_else(|| usvg::Options::default().default_size);
+    let opt = usvg::Options {
+        font_family: "Inter".to_string(),
+        default_size,
+        ..usvg::Options::default()
+    };
+
+    let resolvers = usvg::Resolvers {
+        font: &resolver,
+        ..usvg::Resolvers::default()
+    };
+
+    let tree = usvg::Tree::from_str(&prepared, &opt, &resolvers)
+        .map_err(|e| format!("resvg parse failed: {e}"))?;
+    let tree_size = tree.size();
+    let tw = f64::from(tree_size.width()).max(1.0);
+    let th = f64::from(tree_size.height()).max(1.0);
+
+    let box_w = if css_w > 0.0 { css_w } else { tw };
+    let box_h = if css_h > 0.0 { css_h } else { th };
+    let sx = box_w / tw;
+    let sy = box_h / th;
+
+    let (min_x, min_y, max_x, max_y) = if overflow_visible
+        && let Some(bbox) = tree.root().abs_layer_bounding_box()
+    {
+        let x0 = (f64::from(bbox.left()) * sx - 4.0).min(0.0).max(-box_w);
+        let y0 = (f64::from(bbox.top()) * sy - 4.0).min(0.0).max(-box_h);
+        let x1 = (f64::from(bbox.right()) * sx + 4.0).max(box_w).min(box_w * 2.0);
+        let y1 = (f64::from(bbox.bottom()) * sy + 4.0).max(box_h).min(box_h * 2.0);
+        (x0, y0, x1, y1)
+    } else {
+        (0.0, 0.0, box_w, box_h)
+    };
+
+    let span_w = (max_x - min_x).max(1.0);
+    let span_h = (max_y - min_y).max(1.0);
+    let max_scale = f64::from(MAX_SVG_PIXMAP_DIM) / span_w.max(span_h);
+    let eff_scale = scale.clamp(0.25, 4.0).min(max_scale);
+    let pw = (span_w * eff_scale).ceil().clamp(1.0, f64::from(MAX_SVG_PIXMAP_DIM)) as u32;
+    let ph = (span_h * eff_scale).ceil().clamp(1.0, f64::from(MAX_SVG_PIXMAP_DIM)) as u32;
+
+    let mut pixmap = tiny_skia::Pixmap::new(pw, ph)
+        .ok_or_else(|| format!("resvg pixmap allocation failed ({pw}x{ph})"))?;
+
+    let transform = tiny_skia::Transform::from_scale((sx * eff_scale) as f32, (sy * eff_scale) as f32)
+        .post_translate((-min_x * eff_scale) as f32, (-min_y * eff_scale) as f32);
+
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    let mut img = ImageF32::new(pw, ph);
+    let src = pixmap.data();
+    let dst = &mut img.data;
+    for (s, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
+        let a = f32::from(s[3]) / 255.0;
+        if a > 1e-6 {
+            let inv = 1.0 / (255.0 * a);
+            d[0] = (f32::from(s[0]) * inv).clamp(0.0, 1.0);
+            d[1] = (f32::from(s[1]) * inv).clamp(0.0, 1.0);
+            d[2] = (f32::from(s[2]) * inv).clamp(0.0, 1.0);
+            d[3] = a;
+        }
+    }
+
+    Ok((img, [min_x, min_y]))
+}

@@ -654,6 +654,8 @@ pub struct Yuv420Frame {
     pub y: Vec<u8>,
     pub u: Vec<u8>,
     pub v: Vec<u8>,
+    /// Optional full-resolution 8-bit alpha plane (`width * height`), used by WebM VP9+alpha (`alpha_mode=1`).
+    pub a: Option<Vec<u8>>,
     pub pts_secs: f64,
     pub bt601: bool,
 }
@@ -677,12 +679,14 @@ impl Yuv420Frame {
         };
         let inv_y = 1.0_f32 / 219.0_f32;
         let inv_c = 1.0_f32 / 224.0_f32;
+        let alpha = self.a.as_deref().filter(|a| a.len() >= w * h);
         let dst = &mut out.data;
         for row in 0..h {
             let cy = (row / 2).min(ch - 1);
             let y_row = &self.y[row * w..(row + 1) * w];
             let u_row = &self.u[cy * cw..(cy + 1) * cw];
             let v_row = &self.v[cy * cw..(cy + 1) * cw];
+            let a_row = alpha.map(|a| &a[row * w..(row + 1) * w]);
             let d_row = &mut dst[row * w * 4..(row + 1) * w * 4];
             for x in 0..w {
                 let cx = (x / 2).min(cw - 1);
@@ -696,7 +700,7 @@ impl Yuv420Frame {
                 d_row[o] = r;
                 d_row[o + 1] = g;
                 d_row[o + 2] = b;
-                d_row[o + 3] = 1.0;
+                d_row[o + 3] = a_row.map_or(1.0, |ar| f32::from(ar[x]) / 255.0);
             }
         }
         out

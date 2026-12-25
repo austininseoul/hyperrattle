@@ -347,6 +347,7 @@ const SHORTHANDS: &[(&str, &[&str])] = &[
     ("border-right", &["border-right-width", "border-right-style", "border-right-color"]),
     ("border-bottom", &["border-bottom-width", "border-bottom-style", "border-bottom-color"]),
     ("border-left", &["border-left-width", "border-left-style", "border-left-color"]),
+    ("outline", &["outline-width", "outline-style", "outline-color"]),
     (
         "border-inline",
         &[
@@ -725,7 +726,7 @@ fn expand(name: &str, value: &str) -> Option<Vec<String>> {
         "border-inline" | "border-block" => {
             border_parts(value).map(|p| p.iter().flat_map(|v| vec![v.clone(); 2]).collect())
         }
-        "border-top" | "border-right" | "border-bottom" | "border-left" => border_parts(value).map(Vec::from),
+        "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" => border_parts(value).map(Vec::from),
         "flex" => expand_flex(value),
         "flex-flow" => {
             let (wrap, direction): (Vec<_>, Vec<_>) =
@@ -1647,6 +1648,22 @@ fn typed(raw: Raw, viewport: (f64, f64)) -> ComputedStyle {
             let radii = split_top_level(get(n).unwrap_or(""), ' ');
             radii.first().and_then(|v| parse_len(v, &ctx)).unwrap_or_default()
         }),
+        outline_width: {
+            let ostyle = word("outline-style");
+            if matches!(ostyle.as_str(), "" | "none" | "hidden") {
+                0.0
+            } else {
+                match word("outline-width").as_str() {
+                    "thin" => 1.0,
+                    "medium" | "" => 3.0,
+                    "thick" => 5.0,
+                    w => parse_len(w, &ctx).map_or(0.0, |l| l.px.max(0.0)),
+                }
+            }
+        },
+        outline_color: color("outline-color").unwrap_or(ctx.current_color),
+        outline_style: word("outline-style"),
+        outline_offset: len("outline-offset").map_or(0.0, |l| l.px),
         flex_direction: match word("flex-direction").as_str() {
             "row-reverse" => FlexDirection::RowReverse,
             "column" => FlexDirection::Column,
@@ -1700,6 +1717,8 @@ fn typed(raw: Raw, viewport: (f64, f64)) -> ComputedStyle {
             None => 1.2 * font_size,
         },
         letter_spacing: len("letter-spacing").map_or(0.0, |l| l.resolve(font_size)),
+        word_spacing: len("word-spacing").map_or(0.0, |l| l.resolve(font_size)),
+        float_right: matches!(word("float").as_str(), "right" | "inline-end"),
         text_align: match word("text-align").as_str() {
             "center" | "-webkit-center" => TextAlignCss::Center,
             "right" | "end" => TextAlignCss::Right,
@@ -1732,6 +1751,20 @@ fn typed(raw: Raw, viewport: (f64, f64)) -> ComputedStyle {
         filter: get("filter").map_or_else(Vec::new, |v| parse_filters(v, &ctx)),
         backdrop_filter: get("backdrop-filter").map_or_else(Vec::new, |v| parse_filters(v, &ctx)),
         clip_path: get("clip-path").filter(|v| *v != "none").map(str::to_string),
+        mask_image: ["mask-image", "-webkit-mask-image", "mask", "-webkit-mask"]
+            .into_iter()
+            .find_map(|k| {
+                let raw_val = get(k)?.trim();
+                if raw_val.is_empty() || raw_val.eq_ignore_ascii_case("none") {
+                    return None;
+                }
+                for tok in split_top_level(raw_val, ' ') {
+                    if let Some(img) = parse_bg_image(&tok, &ctx) {
+                        return Some(img);
+                    }
+                }
+                parse_bg_image(raw_val, &ctx)
+            }),
         transform: parse_transform(&transform_list(get), &ctx),
         transform_origin: origin("transform-origin"),
         mix_blend_mode: get("mix-blend-mode").unwrap_or("normal").to_ascii_lowercase(),

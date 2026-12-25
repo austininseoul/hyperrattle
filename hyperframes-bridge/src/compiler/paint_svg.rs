@@ -22,9 +22,65 @@ const TRANSFORMS: [&str; 8] = ["x", "y", "xPercent", "yPercent", "scaleX", "scal
 type Track = Vec<HfKeyframeSpec>;
 type Inner<'a> = HashMap<&'a str, &'a HfElement>;
 
+fn has_animated_svg_descendants(doc: &crate::api::CompositionDocument, root_id: &str) -> bool {
+    let mut stack = vec![root_id];
+    let mut visited = 0usize;
+    while let Some(pid) = stack.pop() {
+        visited += 1;
+        if visited > 512 {
+            break;
+        }
+        for e in &doc.elements {
+            if e.parent.as_deref() == Some(pid) {
+                if !e.keyframes.is_empty() || !e.expressions.is_empty() {
+                    return true;
+                }
+                stack.push(e.id.as_str());
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn paint(cx: &mut PaintCx<'_>, el: &HfElement, style: &ComputedStyle) -> Vec<Layer> {
     let Some(markup) = &el.svg_markup else { return Vec::new() };
     let markup = styled_markup(cx, el, markup).unwrap_or_else(|| markup.clone());
+    if !has_animated_svg_descendants(cx.doc, &el.id) {
+        let overflow_visible = style
+            .raw
+            .get("overflow")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("visible"));
+        let scale = cx.svg_scale.max(1.5);
+        if let Ok((img, offset)) = crate::media::resvg_render::rasterize_svg_resvg(
+            &markup,
+            el.rect.width,
+            el.rect.height,
+            scale,
+            overflow_visible,
+            style.color,
+        ) {
+            let (pw, ph) = (img.width, img.height);
+            let foot_id = cx.project.alloc_uid();
+            let mut item = rattlefx_engine::model::FootageItem::new(
+                foot_id,
+                format!("{}/svg", el.id),
+                std::path::PathBuf::new(),
+                rattlefx_engine::model::FootageKind::Still,
+            );
+            item.width = pw;
+            item.height = ph;
+            item.cached_image = Some(img);
+            cx.project.add_item(rattlefx_engine::model::ProjectItem::Footage(item));
+            let layer_uid = cx.project.alloc_uid();
+            let mut l = Layer::new_footage(layer_uid, format!("{}/svg", el.id), foot_id, pw, ph, timeline(cx));
+            l.transform.anchor_point.value = PropValue::Vec3([0.0, 0.0, 0.0]);
+            l.transform.position.value = PropValue::Vec3([el.rect.x + offset[0], el.rect.y + offset[1], 0.0]);
+            let inv_pct = 100.0 / scale;
+            l.transform.scale.value = PropValue::Vec3([inv_pct, inv_pct, 100.0]);
+            finish(&mut l, el);
+            return vec![l];
+        }
+    }
     let parsed = uids(cx.project, |uid| parse_svg(&markup, el.rect.width, el.rect.height, style.color, uid));
     let scene = match parsed {
         Ok(s) => s,
@@ -541,7 +597,7 @@ impl Texts<'_, '_, '_> {
         style.font_size *= sx;
         style.letter_spacing *= sx;
         style.line_height = style.font_size * 1.2;
-        let mut doc = text::document(&r.text.text, &style);
+        let (mut doc, emboldened) = text::document(&r.text.text, &style);
         doc.align = match r.align {
             a if a > 0.9 => TextAlign::Right,
             a if a > 0.1 => TextAlign::Center,
@@ -568,7 +624,7 @@ impl Texts<'_, '_, '_> {
         }
         let origin = apply(matrix, [r.text.x, r.text.y + baseline_shift(&r.text)]);
         let name = format!("{}/text{}", self.el.id, self.out.len());
-        let mut l = text::layer(self.cx, self.el, &name, doc, origin);
+        let mut l = text::layer(self.cx, self.el, &name, doc, origin, emboldened);
         if parent.is_some() {
             l.transform.position.value = PropValue::Vec3([origin[0], origin[1], 0.0]);
         }

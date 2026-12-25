@@ -12,6 +12,7 @@ pub mod lint;
 pub mod media;
 pub mod parser;
 pub mod patch;
+pub mod frame_stream;
 pub mod render;
 pub mod vfx;
 

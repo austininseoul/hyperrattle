@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 use fontdue::{Font, FontSettings};
@@ -59,6 +60,8 @@ struct FontFace {
 /// and graceful fallback to built-in crisp 8x12 procedural ASCII glyphs.
 pub struct FontLibrary {
     faces: Vec<FontFace>,
+    custom_faces: RwLock<Vec<FontFace>>,
+    generation: AtomicU64,
     cache: RwLock<HashMap<GlyphCacheKey, GlyphBitmap>>,
 }
 
@@ -91,6 +94,8 @@ impl FontLibrary {
     pub fn empty() -> Self {
         Self {
             faces: Vec::new(),
+            custom_faces: RwLock::new(Vec::new()),
+            generation: AtomicU64::new(0),
             cache: RwLock::new(HashMap::new()),
         }
     }
@@ -326,19 +331,130 @@ impl FontLibrary {
         true
     }
 
+    /// Monotonically incremented whenever a dynamic `@font-face` alias is added or replaced.
+    pub fn font_generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    /// Thread-safely registers raw TrueType/OpenType bytes under an exact CSS `@font-face` alias
+    /// (e.g. `"BrandDisplay"`, `"HeadlineBold"`). Dynamic aliases take priority over system faces.
+    pub fn register_font_alias(
+        &self,
+        alias: &str,
+        bytes: &[u8],
+        weight: Option<u16>,
+        italic: Option<bool>,
+    ) -> bool {
+        let alias_norm = normalize_family(alias);
+        if alias_norm.is_empty() {
+            return false;
+        }
+        let (_, _, ot_weight, ot_italic) = extract_opentype_metadata(bytes);
+        let weight = weight.or(ot_weight).unwrap_or(400);
+        let italic = italic.or(ot_italic).unwrap_or(false);
+        if let Ok(guard) = self.custom_faces.read()
+            && guard.iter().any(|f| f.family_norm == alias_norm && f.weight == weight && f.italic == italic)
+        {
+            return true;
+        }
+        let settings = FontSettings {
+            collection_index: 0,
+            scale: 64.0,
+            ..FontSettings::default()
+        };
+        let Ok(font) = Font::from_bytes(bytes, settings) else {
+            return false;
+        };
+        if let Ok(mut guard) = self.custom_faces.write() {
+            if let Some(slot) = guard
+                .iter_mut()
+                .find(|f| f.family_norm == alias_norm && f.weight == weight && f.italic == italic)
+            {
+                slot.font = font;
+                if let Ok(mut cache) = self.cache.write() {
+                    cache.clear();
+                }
+            } else {
+                guard.push(FontFace {
+                    family_norm: alias_norm.clone(),
+                    face_aliases: vec![alias_norm],
+                    family_aliases: Vec::new(),
+                    weight,
+                    italic,
+                    font,
+                });
+            }
+            self.generation.fetch_add(1, Ordering::Release);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Loads a TrueType/OpenType font file and registers it under `alias`.
+    pub fn register_font_alias_file(
+        &self,
+        alias: &str,
+        path: &Path,
+        weight: Option<u16>,
+        italic: Option<bool>,
+    ) -> bool {
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        self.register_font_alias(alias, &bytes, weight, italic)
+    }
+
+    /// Returns true if a static or dynamically registered `@font-face` matches `family`.
+    pub fn has_family(&self, family: &str) -> bool {
+        let norm = normalize_family(family);
+        if norm.is_empty() {
+            return false;
+        }
+        if let Ok(guard) = self.custom_faces.read()
+            && guard.iter().any(|f| f.family_norm == norm)
+        {
+            return true;
+        }
+        self.faces.iter().any(|f| f.family_norm == norm)
+    }
+
+    /// Returns the heaviest loaded weight for `family` (checking dynamic `@font-face` aliases first).
+    pub fn heaviest_weight(&self, family: &str) -> Option<u16> {
+        let norm = normalize_family(family);
+        if norm.is_empty() {
+            return None;
+        }
+        if let Ok(guard) = self.custom_faces.read()
+            && let Some(w) = guard.iter().filter(|f| f.family_norm == norm).map(|f| f.weight).max()
+        {
+            return Some(w);
+        }
+        self.faces.iter().filter(|f| f.family_norm == norm).map(|f| f.weight).max()
+    }
+
     /// Returns the number of loaded TrueType/OpenType font faces.
     pub fn loaded_font_count(&self) -> usize {
-        self.faces.len()
+        self.faces.len() + self.custom_faces.read().map_or(0, |g| g.len())
     }
 
     /// Returns true if at least one TrueType/OpenType font face is loaded.
     pub fn has_loaded_fonts(&self) -> bool {
-        !self.faces.is_empty()
+        !self.faces.is_empty() || self.custom_faces.read().is_ok_and(|g| !g.is_empty())
     }
 
-    /// Iterates over loaded `(normalized_family, weight)` pairs.
+    /// Iterates over loaded static `(normalized_family, weight)` pairs.
     pub fn loaded_faces(&self) -> impl Iterator<Item = (&str, u16)> + '_ {
         self.faces.iter().map(|f| (f.family_norm.as_str(), f.weight))
+    }
+
+    fn with_face<R>(&self, face_idx: usize, f: impl FnOnce(&FontFace) -> R) -> Option<R> {
+        if let Some(face) = self.faces.get(face_idx) {
+            return Some(f(face));
+        }
+        let custom_idx = face_idx.checked_sub(self.faces.len())?;
+        let guard = self.custom_faces.read().ok()?;
+        guard.get(custom_idx).map(f)
     }
 
     /// Rasterizes `ch` at `px_size` pixels using the closest loaded font face or procedural fallback.
@@ -362,19 +478,25 @@ impl FontLibrary {
                 return cached.clone();
             }
 
-            let face = &self.faces[face_idx];
-            // If glyph is missing in the primary face and is printable ASCII, try fallback face or procedural.
-            let bitmap = if face.font.lookup_glyph_index(ch) != 0 || ch.is_whitespace() {
-                let (metrics, raw) = face.font.rasterize(ch, px);
-                let coverage = raw.into_iter().map(|b| b as f32 / 255.0).collect();
-                GlyphBitmap {
-                    width: metrics.width,
-                    height: metrics.height,
-                    xmin: metrics.xmin,
-                    ymin: metrics.ymin,
-                    advance_width: metrics.advance_width,
-                    coverage,
+            let primary = self.with_face(face_idx, |face| {
+                if face.font.lookup_glyph_index(ch) != 0 || ch.is_whitespace() {
+                    let (metrics, raw) = face.font.rasterize(ch, px);
+                    let coverage = raw.into_iter().map(|b| b as f32 / 255.0).collect();
+                    Some(GlyphBitmap {
+                        width: metrics.width,
+                        height: metrics.height,
+                        xmin: metrics.xmin,
+                        ymin: metrics.ymin,
+                        advance_width: metrics.advance_width,
+                        coverage,
+                    })
+                } else {
+                    None
                 }
+            }).flatten();
+
+            let bitmap = if let Some(bmp) = primary {
+                bmp
             } else if let Some(alt_idx) = self
                 .faces
                 .iter()
@@ -413,7 +535,7 @@ impl FontLibrary {
     pub fn line_metrics(&self, family: &str, style: &str, px_size: f32) -> (f32, f32, f32) {
         let px = px_size.max(1.0);
         if let Some(face_idx) = self.resolve_face_index(family, style)
-            && let Some(m) = self.faces[face_idx].font.horizontal_line_metrics(px)
+            && let Some(Some(m)) = self.with_face(face_idx, |face| face.font.horizontal_line_metrics(px))
         {
             return (m.ascent, m.descent, m.line_gap);
         }
@@ -424,21 +546,43 @@ impl FontLibrary {
     pub fn kern(&self, family: &str, style: &str, a: char, b: char, px_size: f32) -> f32 {
         let px = px_size.max(1.0);
         if let Some(face_idx) = self.resolve_face_index(family, style) {
-            return self.faces[face_idx]
-                .font
-                .horizontal_kern(a, b, px)
+            return self
+                .with_face(face_idx, |face| face.font.horizontal_kern(a, b, px).unwrap_or(0.0))
                 .unwrap_or(0.0);
         }
         0.0
     }
 
     fn resolve_face_index(&self, family: &str, style: &str) -> Option<usize> {
-        if self.faces.is_empty() {
-            return None;
-        }
         let raw_family = normalize_family(family);
         let target_family = canonical_family_alias(family);
         let (target_weight, target_italic) = parse_style(style);
+
+        // 0. Exact match on dynamically registered `@font-face` aliases (always takes priority).
+        if !raw_family.is_empty()
+            && let Ok(guard) = self.custom_faces.read()
+            && !guard.is_empty()
+        {
+            let mut best: Option<(usize, u32)> = None;
+            for (idx, face) in guard.iter().enumerate() {
+                if face.family_norm != raw_family {
+                    continue;
+                }
+                let italic_pen = if face.italic == target_italic { 0 } else { 500 };
+                let weight_diff = (face.weight as i32 - target_weight as i32).unsigned_abs();
+                let score = italic_pen + weight_diff;
+                if best.is_none_or(|(_, best_score)| score < best_score) {
+                    best = Some((idx, score));
+                }
+            }
+            if let Some((idx, _)) = best {
+                return Some(self.faces.len() + idx);
+            }
+        }
+
+        if self.faces.is_empty() {
+            return None;
+        }
 
         // 1. Exact match on face-specific PostScript/full/stem name (e.g. `IKS-Mont600`, `Coolvetica-Regular`).
         if !raw_family.is_empty()

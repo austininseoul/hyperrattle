@@ -801,6 +801,7 @@ mod inner {
                 y: copy_plane_tight(&pic.y, pic.y_stride, w, h),
                 u: copy_plane_tight(&pic.u, pic.uv_stride, cw, ch),
                 v: copy_plane_tight(&pic.v, pic.uv_stride, cw, ch),
+                a: None,
                 pts_secs,
                 bt601,
             });
@@ -965,5 +966,52 @@ pub fn encode_mp4_av1_with_config(
     {
         let _ = cfg;
         crate::export::video::encode_mp4_av1(frames, audio, fps)
+    }
+}
+
+/// Feature-agnostic encoded H.264 GOP chunk for streaming parallel MP4 muxing.
+pub struct EncodedGopChunk {
+    #[cfg(feature = "craft-codecs")]
+    inner: EncodedGop,
+}
+
+/// Encodes one GOP of BT.709 YUV 4:2:0 frames to H.264 using `craft-codecs` when available.
+pub fn encode_h264_gop_native(
+    w: u32,
+    h: u32,
+    fps: f64,
+    cfg: &VideoEncodeConfig,
+    threads: usize,
+    yuv_frames: &[Yuv420Planes],
+) -> Result<EncodedGopChunk, String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        let inner = encode_h264_gop(w, h, fps, cfg, threads, yuv_frames)?;
+        Ok(EncodedGopChunk { inner })
+    }
+    #[cfg(not(feature = "craft-codecs"))]
+    {
+        let _ = (w, h, fps, cfg, threads, yuv_frames);
+        Err("video-codec-unavailable: built without craft-codecs feature".to_string())
+    }
+}
+
+/// Muxes encoded H.264 GOP chunks and optional stereo audio into a compressed MP4 container.
+pub fn mux_h264_gops_native(
+    w: u32,
+    h: u32,
+    fps: f64,
+    gops: Vec<EncodedGopChunk>,
+    audio: Option<&AudioClip>,
+) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "craft-codecs")]
+    {
+        let inner_gops: Vec<EncodedGop> = gops.into_iter().map(|g| g.inner).collect();
+        mux_h264_gops(w, h, fps, &inner_gops, audio)
+    }
+    #[cfg(not(feature = "craft-codecs"))]
+    {
+        let _ = (w, h, fps, gops, audio);
+        Err("video-codec-unavailable: built without craft-codecs feature".to_string())
     }
 }
