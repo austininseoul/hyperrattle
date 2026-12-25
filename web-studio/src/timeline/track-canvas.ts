@@ -1,6 +1,7 @@
-import { LABEL_COLORS, flag, labelOf } from "../core/store";
+import { flag } from "../core/store";
 import type { HfElement, HfKeyframe } from "../core/types";
 import { Surface, diamond, type Ctx } from "./axis";
+import { BarLane, LANE } from "./lane";
 import {
   ROW, RULER, clipOps, dragClip, keyId, locked, moveKeyOps, rowKeys, selectedKeys, snapCandidates, snapTo,
   type ClipDrag, type Row,
@@ -14,10 +15,12 @@ type Hit =
 
 export class TrackCanvas {
   readonly surface: Surface;
+  readonly lane: BarLane;
   private marquee: [number, number, number, number] | null = null;
 
   constructor(canvas: HTMLCanvasElement, private readonly ctx: Ctx) {
     this.surface = new Surface(canvas, ctx);
+    this.lane = new BarLane(ctx.store, () => ctx.redraw());
     canvas.addEventListener("pointerdown", (e) => this.down(e));
     canvas.addEventListener("pointermove", (e) => { if (!e.buttons) this.hover(e); });
     canvas.addEventListener("dblclick", (e) => {
@@ -26,7 +29,7 @@ export class TrackCanvas {
     });
     canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      const [x, y] = this.surface.point(e), hit = y < RULER ? null : this.hit(x, y);
+      const [x, y] = this.surface.point(e), hit = y < RULER || this.onLane(y) ? null : this.hit(x, y);
       if (hit?.kind !== "key" || locked(hit.el)) return;
       const ids = hit.keys.map((k) => keyId(hit.el, k));
       if (!ids.every((id) => ctx.view.keys.has(id))) { ctx.view.keys = new Set(ids); ctx.keysChanged(); }
@@ -34,6 +37,7 @@ export class TrackCanvas {
     });
   }
 
+  private onLane(y: number): boolean { return y >= this.surface.canvas.clientHeight - LANE; }
   private rowAt(y: number): Row | undefined { return this.ctx.rows[Math.floor((y - RULER + this.ctx.view.scrollY) / ROW)]; }
 
   private hit(x: number, y: number): Hit {
@@ -62,7 +66,7 @@ export class TrackCanvas {
     const [x, y] = this.surface.point(e);
     let cursor = "default";
     if (y < RULER) { const p = this.surface.workPart(x, y); cursor = p === "in" || p === "out" ? "ew-resize" : p ? "grab" : "default"; }
-    else { const h = this.hit(x, y); if (h.kind === "cti" || (h.kind === "clip" && h.mode !== "move")) cursor = "ew-resize"; }
+    else if (!this.onLane(y)) { const h = this.hit(x, y); if (h.kind === "cti" || (h.kind === "clip" && h.mode !== "move")) cursor = "ew-resize"; }
     if (this.surface.canvas.style.cursor !== cursor) this.surface.canvas.style.cursor = cursor;
   }
 
@@ -70,6 +74,7 @@ export class TrackCanvas {
     if (e.button !== 0 || !this.ctx.store.s.doc) return;
     const [x, y] = this.surface.point(e);
     if (y < RULER) return this.surface.rulerDown(e);
+    if (this.onLane(y)) return this.surface.scrub(e);
     const hit = this.hit(x, y);
     if (hit.kind === "cti") this.surface.scrub(e);
     else if (hit.kind === "key") this.keyDown(e, hit.el, hit.keys);
@@ -160,49 +165,27 @@ export class TrackCanvas {
     });
   }
 
-  /** One clip pill: tinted body, vivid edge, name, trim grips when selected, and its keyframes. */
-  private clip(el: HfElement, color: string, start: number, left: number, right: number, y: number, on: boolean, shift: number): void {
-    const { surface: s } = this, { g, pal } = s, top = y + 3, height = ROW - 7, width = Math.max(3, right - left), middle = top + height / 2;
+  /** One clip bar with its keyframes. Its name is in the layer list beside it. */
+  private clip(el: HfElement, left: number, right: number, y: number, on: boolean, shift: number): void {
+    const { surface: s } = this, { g, pal } = s, top = y + 3, height = ROW - 6, width = Math.max(3, right - left), middle = top + height / 2;
     g.save();
     g.globalAlpha = flag(el, "data-hidden") ? 0.4 : locked(el) ? 0.65 : 1;
     g.beginPath();
-    g.roundRect(left, top, width, height, 5);
-    g.fillStyle = pal.panel;
+    g.roundRect(left + 0.5, top + 0.5, width - 1, height - 1, 4);
+    g.fillStyle = on ? pal["clip-on"] : pal.clip;
     g.fill();
-    g.save();
-    g.clip();
-    const alpha = g.globalAlpha;
-    g.globalAlpha = alpha * (on ? 0.34 : 0.22);
-    g.fillStyle = color;
-    g.fillRect(left, top, width, height);
-    g.globalAlpha = alpha;
-    g.fillRect(left, top, 3, height);
-    // One marker per moment, whatever the number of properties keyed there.
-    const marks = width > 12 ? [...new Set(el.keyframes.map((k) => Math.round(s.x(k.time + shift))))].filter((x) => x >= left - 4 && x <= right + 4) : [];
-    if (width > 28) {
-      const from = Math.max(start, 0) + 10, name = el.name || el.id;
-      g.font = "500 11px Inter, sans-serif";
-      g.textAlign = "left";
-      g.fillStyle = pal.text;
-      g.save();
-      g.beginPath();
-      g.rect(from, top, Math.max(0, right - from - (on ? 10 : 6)), height);
-      g.clip();
-      g.fillText(name, from, marks.length ? top + 7.5 : middle + 0.5);
-      g.restore();
-    }
-    g.fillStyle = pal.keyframe;
-    for (const x of marks) { diamond(g, Math.min(right - 4, Math.max(left + 6, x)), top + height - 5, 3); g.fill(); }
-    if (on && width > 24 && !locked(el)) {
-      g.fillStyle = pal.text;
-      for (const x of [left + 5, right - 6]) { g.beginPath(); g.roundRect(x, middle - 4, 1.5, 8, 1); g.fill(); }
-    }
-    g.restore();
-    g.beginPath();
-    g.roundRect(left + 0.5, top + 0.5, width - 1, height - 1, 4.5);
-    g.strokeStyle = on ? pal.accent : pal["line-strong"];
-    g.lineWidth = on ? 1.5 : 1;
+    g.strokeStyle = on ? pal["clip-on-line"] : pal["clip-line"];
+    g.lineWidth = 1;
     g.stroke();
+    if (on && width > 40 && !locked(el)) {
+      g.fillStyle = pal["on-primary"];
+      g.globalAlpha *= 0.55;
+      for (const x of [left + 5, right - 7]) { g.beginPath(); g.roundRect(x, middle - 4, 2, 8, 1); g.fill(); }
+      g.globalAlpha /= 0.55;
+    }
+    // One marker per moment, whatever the number of properties keyed there.
+    g.fillStyle = pal.keyframe;
+    for (const x of new Set(el.keyframes.map((k) => Math.round(s.x(k.time + shift))))) if (x >= left - 4 && x <= right + 4) { diamond(g, x, middle, 5.5); g.fill(); }
     g.restore();
   }
 
@@ -217,14 +200,11 @@ export class TrackCanvas {
     const first = Math.max(0, Math.floor(view.scrollY / ROW)), last = Math.min(rows.length, Math.ceil((view.scrollY + h - RULER) / ROW));
     for (let i = first; i < last; i++) {
       const row = rows[i]!, y = RULER + i * ROW - view.scrollY, el = row.el, clip = view.clips.get(el.id);
-      if (row.type === "layer" && selected.has(el.id)) { g.fillStyle = pal.selection; g.fillRect(0, y, w, ROW); }
-      g.fillStyle = pal.line;
-      g.fillRect(0, y + ROW - 1, w, 1);
       const a = s.x(clip?.start ?? el.start), b = s.x((clip?.start ?? el.start) + (clip?.duration ?? el.duration));
       if (row.type === "layer") {
-        const color = LABEL_COLORS[labelOf(el)]!, left = Math.max(a, -4), right = Math.min(b, w + 4);
+        const left = Math.max(a, -8), right = Math.min(b, w + 8);
         if (right <= left) continue;
-        this.clip(el, color, a, left, right, y, selected.has(el.id), clip?.shift ?? 0);
+        this.clip(el, left, right, y, selected.has(el.id), clip?.shift ?? 0);
       } else {
         g.fillStyle = pal.hover;
         g.fillRect(Math.max(0, a), y, Math.max(0, Math.min(w, b) - Math.max(0, a)), ROW - 1);
@@ -233,9 +213,9 @@ export class TrackCanvas {
           const on = view.keys.has(keyId(el, k)), x = s.x(k.time + (clip?.shift ?? 0) + (on && !locked(el) ? view.keyShift : 0));
           if (x < -6 || x > w + 6) continue;
           if (k.easing === "hold") { g.beginPath(); g.rect(x - 4, y + ROW / 2 - 4.5, 8, 8); } else diamond(g, x, y + ROW / 2 - 0.5);
-          g.fillStyle = on ? pal.accent : pal.keyframe;
+          g.fillStyle = pal.keyframe;
           g.fill();
-          if (on) { g.strokeStyle = pal.text; g.lineWidth = 1; g.stroke(); }
+          if (on) { g.strokeStyle = pal.text; g.lineWidth = 2; g.stroke(); }
         }
       }
     }
@@ -247,6 +227,7 @@ export class TrackCanvas {
       g.lineWidth = 1;
       g.strokeRect(mx + 0.5, my + 0.5, mw, mh);
     }
+    this.lane.draw(s);
     s.ruler();
     s.cti();
   }

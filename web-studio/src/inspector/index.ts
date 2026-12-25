@@ -4,11 +4,12 @@ import { flag, type Store } from "../core/store";
 import { Target } from "./anim";
 import { EFFECTS_SECTION } from "./applied";
 import { buildComposition, compositionKey } from "./composition";
+import type { HfElement } from "../core/types";
 import { textField, iconButton, type Syncs } from "./fields";
 import { sectionsFor, type Section } from "./sections";
 import "./inspector.css";
 
-interface Mounted { el: HTMLElement; body: HTMLElement; key: string | null; syncs: Syncs }
+interface Mounted { el: HTMLElement; body: HTMLElement; key: string | null; syncs: Syncs; paint(): void }
 
 export function mountInspector(root: HTMLElement, store: Store): void {
   const panel = h("div", { class: "insp" });
@@ -30,28 +31,28 @@ export function mountInspector(root: HTMLElement, store: Store): void {
     if (a instanceof HTMLElement && el.contains(a)) a.blur();
   };
 
-  function mountSection(section: Section): Mounted {
+  function mountSection(section: Section, el: HfElement): Mounted {
     const body = h("div", { class: "i-body" });
     const head = h("button", { class: "i-title", type: "button" });
     const paint = () => {
-      const open = !(folds.get(section.title) ?? section.folded ?? false);
-      head.replaceChildren(icon(open ? "chevronDown" : "chevronRight", 12), section.title);
+      const open = !(folds.get(section.title) ?? section.folded?.(target?.el ?? el) ?? false);
+      head.replaceChildren(section.title, icon(open ? "minus" : "plus", 13));
       head.setAttribute("aria-expanded", String(open));
       body.hidden = !open;
     };
     head.addEventListener("click", () => {
-      folds.set(section.title, !(folds.get(section.title) ?? section.folded ?? false));
+      folds.set(section.title, !(folds.get(section.title) ?? section.folded?.(target?.el ?? el) ?? false));
       paint();
     });
     paint();
-    return { el: h("section", { class: "i-sec", "data-section": section.title }, head, body), body, key: null, syncs: [] };
+    return { el: h("section", { class: section.bare ? "i-sec i-quick" : "i-sec", "data-section": section.title }, section.bare ? null : head, body), body, key: null, syncs: [], paint };
   }
 
   /** Layer name, kind and the switches that apply to the whole layer. */
   function header(t: Target, syncs: Syncs): HTMLElement {
     const name = textField(syncs, { label: "Layer name", get: () => t.el.name || t.el.id, put: (v) => (v.trim() ? renameLayer(store, t.el, v.trim()) : false) });
     name.classList.add("i-name");
-    const more = h("span", { class: "i-more" });
+    const more = h("span", { class: "i-more" }), about = h("div", { class: "i-about" });
     const hide = iconButton("Hide layer", "eye", () => toggleFlag(store, t.el, "data-hidden", hide.title));
     const lock = iconButton("Lock layer", "unlock", () => toggleFlag(store, t.el, "data-locked", lock.title));
     const paint = (b: HTMLButtonElement, on: boolean, glyph: "eye" | "eyeOff" | "lock" | "unlock", label: string) => {
@@ -67,18 +68,24 @@ export function mountInspector(root: HTMLElement, store: Store): void {
       paint(hide, hidden, hidden ? "eyeOff" : "eye", hidden ? "Show layer" : "Hide layer");
       paint(lock, locked, locked ? "lock" : "unlock", locked ? "Unlock layer" : "Lock layer");
       remove.disabled = locked && others < 1;
+      const { kind, is_3d, start, duration } = t.el, what = `${is_3d ? "3D " : ""}${kind} layer`;
+      about.textContent = `${what[0]!.toUpperCase()}${what.slice(1)}, ${start.toFixed(1)} to ${(start + duration).toFixed(1)} s`;
       more.textContent = others > 0 ? `+${others}` : "";
       more.title = others > 0 ? `${others} more selected. Fields edit this layer.` : "";
     };
     sync();
     syncs.push(sync);
-    return h("div", { class: "i-head" }, name, more, h("span", { class: "i-kind" }, t.el.kind), hide, lock,
-      iconButton("Duplicate layer", "copy", () => void duplicateSelection(store)), remove);
+    return h("div", { class: "i-head" }, h("div", { class: "i-top" }, name, more, hide, lock,
+      iconButton("Duplicate layer", "copy", () => void duplicateSelection(store)), remove), about);
   }
+
+  const footer = (): HTMLElement => h("div", { class: "i-foot" },
+    h("button", { class: "tbtn", type: "button", onclick: () => void duplicateSelection(store) }, icon("copy", 15), "Duplicate"),
+    h("button", { class: "tbtn", type: "button", onclick: () => void deleteSelection(store) }, icon("trash", 15), "Delete"));
 
   /** Puts the cursor in the field a new layer is most likely to need. */
   function focusMain(): void {
-    const field = panel.querySelector<HTMLElement>("[data-section='Text']:not([hidden]) textarea, [data-section='Fill and stroke']:first-of-type .i-swatch");
+    const field = panel.querySelector<HTMLElement>("[data-section='Transform'] textarea, [data-section='Transform'] .i-swatch");
     if (!field) return;
     panel.scrollTop = 0;
     field.focus({ preventScroll: true });
@@ -101,10 +108,11 @@ export function mountInspector(root: HTMLElement, store: Store): void {
       panel.replaceChildren();
       panel.scrollTop = 0;
       if (target) {
-        sections = sectionsFor(el!, EFFECTS_SECTION);
-        mounted = sections.map(mountSection);
+        sections = sectionsFor(EFFECTS_SECTION);
+        mounted = sections.map((section) => mountSection(section, el!));
         headSyncs = [];
         panel.append(header(target, headSyncs), ...mounted.map((m) => m.el));
+        mounted[1]!.el.after(footer());
       }
     }
     if (id === null) return;
@@ -126,6 +134,7 @@ export function mountInspector(root: HTMLElement, store: Store): void {
       if (key !== m.key || (specsChanged && section === EFFECTS_SECTION)) {
         release(m.body);
         m.key = key;
+        m.paint();
         m.syncs = [];
         m.body.replaceChildren(...(key === null ? [] : section.build(target!, m.syncs)));
       } else for (const sync of m.syncs) sync();

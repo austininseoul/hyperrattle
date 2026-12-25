@@ -4,7 +4,8 @@ import { h, icon, type IconName } from "../core/dom";
 import type { State, Store, Tool } from "../core/store";
 import type { HfElement, PatchOp } from "../core/types";
 import { evaluateElement, type Evaluated } from "./evaluate";
-import { bounds, boxHitsQuad, changes, corners, hitTest, isActive, isLocked, moveAnchor, pickable, resizeBox, rotationFrom, round2, snapAxis, snapTargets, transformOps, type Box, type Point } from "./geometry";
+import { bounds, boxHitsQuad, changes, hitTest, isActive, isLocked, moveAnchor, pickable, resizeBox, rotationFrom, round2, seenCorners, snapAxis, snapTargets, transformOps, unseen, type Box, type Point } from "./geometry";
+import { lensOf } from "./lens";
 import { drawOverlay, fromScreen, gripAt, toScreen, type View } from "./overlay";
 import { Presenter, type Rgb } from "./present";
 
@@ -20,7 +21,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   const bar = h("div", { class: "vp-bar" });
   // Spans exactly the composition, unlike the timeline, which zooms and scrolls.
   const scrub = h("input", { class: "vp-scrub", type: "range", min: 0, max: 1, step: "any", value: 0, "aria-label": "Time", "data-testid": "timeline-scrubber" });
-  const vp = h("div", { class: "vp empty" }, stage, scrub, bar);
+  const vp = h("div", { class: "vp empty" }, stage, bar, scrub);
   root.append(vp);
 
   const view: View = { zoom: 1, x: 0, y: 0 };
@@ -52,7 +53,13 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   new MutationObserver(readColors).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
   const drawn = (el: HfElement) => isDrawn(store, el);
-  const evaluate = (el: HfElement, time: number) => overrides.get(el.id)?.value ?? evaluateElement(el, time);
+  // A drag keeps the lens it began with, so the box stays under the pointer while frames catch up.
+  const evaluate = (el: HfElement, time: number): Evaluated => {
+    const held = overrides.get(el.id)?.value;
+    if (held) return held;
+    const e = evaluateElement(el, time);
+    return el.is_3d && s.frame ? { ...e, lens: lensOf(evaluateElement(el, s.frame.time), s.frame.layers[el.id]) } : e;
+  };
   const byId = (id: string) => s.doc?.elements.find((e) => e.id === id);
   const frameTime = () => s.doc ? Math.round(s.time * s.doc.fps) / s.doc.fps : 0;
   const screenPoint = (e: MouseEvent): Point => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -65,7 +72,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
 
   function refit(): void {
     if (!s.doc || !width || !height) return;
-    view.zoom = Math.max(0.01, Math.min((width - 32) / s.doc.width, (height - 32) / s.doc.height));
+    view.zoom = Math.max(0.01, Math.min((width - 28) / s.doc.width, (height - 22) / s.doc.height));
     view.x = (width - s.doc.width * view.zoom) / 2;
     view.y = (height - s.doc.height * view.zoom) / 2;
   }
@@ -139,8 +146,8 @@ export function mountViewport(root: HTMLElement, store: Store): void {
     const from = compPoint(start), time = frameTime(), doc = s.doc!;
     const els = s.selection.map(byId).filter((e): e is HfElement => !!e && !isLocked(e) && isActive(e, s.time));
     const base = els.map((e) => evaluate(e, time));
-    const area = bounds(base.flatMap(corners));
-    const targets = snapTargets(doc, pickable(doc, s.time).filter((e) => !els.includes(e)).map((e) => bounds(corners(evaluate(e, s.time)))), s.safeAreas);
+    const area = bounds(base.flatMap(seenCorners));
+    const targets = snapTargets(doc, pickable(doc, s.time).filter((e) => !els.includes(e)).map((e) => bounds(seenCorners(evaluate(e, s.time)))), s.safeAreas);
     const edit = edits("Move layer"), changed = changes();
     let moved = false, movedX = false, movedY = false;
     return {
@@ -162,7 +169,8 @@ export function mountViewport(root: HTMLElement, store: Store): void {
           if (!lockY && movedY) { const r = snapAxis([area.top, my, area.bottom].map((v) => v + dy), targets.y, t); dy += r.offset; guides.y = r.guides; }
         }
         edit.push(els.flatMap((l, i) => {
-          const b = base[i]!, next = { ...b, x: round2(b.x + dx), y: round2(b.y + dy) };
+          const b = base[i]!, a = unseen(b, from), z = unseen(b, { x: from.x + dx, y: from.y + dy });
+          const next = { ...b, x: round2(b.x + z.x - a.x), y: round2(b.y + z.y - a.y) };
           edit.show(l.id, next);
           return transformOps(l, changed(b, next, ["x", "y"], l.id), time);
         }));
@@ -179,10 +187,10 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   function gripDrag(start: PointerEvent, el: HfElement): Drag | null {
     const time = frameTime(), base = evaluate(el, time), grip = gripAt(base, view, screenPoint(start));
     if (!grip) return null;
-    const from = compPoint(start), edit = edits(grip.kind === "resize" ? "Resize layer" : grip.kind === "rotate" ? "Rotate layer" : "Move anchor"), changed = changes();
+    const from = unseen(base, compPoint(start)), edit = edits(grip.kind === "resize" ? "Resize layer" : grip.kind === "rotate" ? "Rotate layer" : "Move anchor"), changed = changes();
     return {
       move(e) {
-        const p = compPoint(e);
+        const p = unseen(base, compPoint(e));
         let next: Evaluated, ops: PatchOp[];
         if (grip.kind === "resize") {
           next = resizeBox(base, grip.handle, { x: p.x - from.x, y: p.y - from.y }, e.shiftKey, e.altKey);
@@ -217,7 +225,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
       move(e) {
         if (shape) { draft = at(e); return; }
         const b = marquee = at(e);
-        const hits = pickable(s.doc!, s.time).filter((l) => boxHitsQuad(b, corners(evaluate(l, s.time)))).map((l) => l.id);
+        const hits = pickable(s.doc!, s.time).filter((l) => boxHitsQuad(b, seenCorners(evaluate(l, s.time)))).map((l) => l.id);
         store.set({ selection: [...new Set([...keep, ...hits])] });
       },
       up(e) {
@@ -373,7 +381,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
     wipe = Math.min(1, Math.max(0, compPoint(e).x / s.doc.width)); invalidate();
   });
 
-  const button = (name: IconName, label: string, onclick: () => void) => h("button", { class: "ibtn", type: "button", "aria-label": label, title: label, onclick }, icon(name));
+  const button = (name: IconName, label: string, onclick: () => void) => h("button", { class: "ibtn", type: "button", "aria-label": label, title: label, onclick }, icon(name, 14));
   const tools = ([["select", "cursor", "Selection (V)"], ["hand", "hand", "Hand (H)"], ["zoom", "zoom", "Zoom (Z)"], ["text", "text", "Type (Ctrl+T)"], ["shape", "rect", "Rectangle (Q)"]] as [Tool, IconName, string][])
     .map(([tool, name, label]) => ({ tool, el: button(name, label, () => store.set({ tool })) }));
   const fitOption = h("option", { value: "fit" }, "Fit"), custom = h("option", { value: "custom", hidden: true }, "100%");
@@ -385,7 +393,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
     .map(([key, name, label]) => ({ key, el: button(name, label, () => store.set({ [key]: !s[key] })) }));
   const size = h("span", { class: "vp-read" });
   const action = (name: IconName, label: string, title: string, run: () => void) =>
-    h("button", { class: "tbtn", type: "button", title, "aria-label": label, onclick: run }, icon(name), h("span", { class: "vp-label" }, label));
+    h("button", { class: "ibtn", type: "button", title, "aria-label": label, onclick: run }, icon(name, 14));
   const splitAction = action("split", "Split", "Split at playhead (S)", () => void splitSelection(store));
   const actions = h("div", { class: "vp-actions", role: "group", "aria-label": "Selected layer" },
     splitAction, action("copy", "Duplicate", "Duplicate (Ctrl+D)", () => void duplicateSelection(store)),

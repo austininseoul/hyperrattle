@@ -7,6 +7,7 @@ import { GraphEditor } from "./graph";
 import { buildRows, deleteKeyOps, easingOps, parseTimecode, selectedKeys, type Reveal, type View } from "./model";
 import { closePopover, popover } from "./popover";
 import { TrackCanvas } from "./track-canvas";
+import { LANE } from "./lane";
 import { LayerTree, glyph } from "./tree";
 
 const EASINGS: [id: string, label: string, key: string, path: string][] = [
@@ -36,6 +37,7 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
     keysChanged() {
       const n = selectedKeys(store.s.doc, view.keys).length;
       for (const b of easeButtons) b.disabled = n === 0;
+      ease.hidden = n === 0;
       ctx.redraw();
     },
     scrollRows(dy) { tree.scrollTop += dy; },
@@ -60,8 +62,10 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
   };
 
   // ---- header ----
+  // The field holds HH:MM:SS:FF; the hours only show while typing, or once there are any.
   const code = h("input", { class: "tl-code mono", type: "text", spellcheck: "false", "aria-label": "Timecode", title: "Click to type a time", "data-testid": "timecode" });
-  const frame = h("span", { class: "tl-frame mono", title: "Frame" });
+  const short = h("span", { class: "tl-short mono", "aria-hidden": "true" }), length = h("span", { class: "tl-length mono", title: "Duration" });
+  const brief = (text: string) => text.replace(/^00:/, "");
   code.addEventListener("focus", () => code.select());
   code.addEventListener("keydown", (e) => {
     e.stopPropagation();
@@ -79,9 +83,7 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
     loop.setAttribute("aria-pressed", String(loop.getAttribute("aria-pressed") !== "true"));
   });
   loop.setAttribute("aria-pressed", "true");
-  const graphBtn = button("graph", "Graph editor", () => store.set({ graphOpen: !store.s.graphOpen }));
-  graphBtn.dataset.testid = "graph-editor-toggle";
-  const splitBtn = h("button", { class: "tbtn", type: "button", title: "Split the selected clip at the playhead (S)", onclick: () => void splitSelection(store) }, icon("split"), "Split");
+  const splitBtn = h("button", { class: "tbtn tl-split", type: "button", "aria-label": "Split", title: "Split the selected clip at the playhead (S)", "data-testid": "split-clip", onclick: () => void splitSelection(store) }, icon("split"), "Split", h("kbd", null, "S"));
   const keyBtn = h("button", { class: "tbtn tl-addkey", type: "button", title: "Add or remove keyframes of the selected layer at the playhead", onclick: () => toggleKeyframe(store) }, icon("key"), "Keyframe");
   const snap = button("magnet", "Snapping", () => store.set({ snapping: !store.s.snapping }));
   const easeButtons = EASINGS.map(([id, label, key, path]) => {
@@ -96,15 +98,12 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
     s.zoom(s.fitPps * (s.maxPps / s.fitPps) ** Number(slider.value), x >= 0 && x <= s.w ? x : s.w / 2);
   });
   const fit = () => { view.pps = surface().fitPps; view.scrollX = 0; ctx.redraw(); };
-  const sep = () => h("span", { class: "tl-sep" });
+  const ease = h("div", { class: "tl-ease", role: "group", "aria-label": "Easing of the selected keyframes", hidden: true }, ...easeButtons);
+  const prev = button("prevFrame", "Previous frame (Page Up)", () => step(-1)), next = button("play", "Next frame (Page Down)", () => step(1));
   const header = h("div", { class: "tl-head" },
-    button("start", "Go to start (Home)", () => { store.set({ playing: false }); store.seek(0); }),
-    button("prev", "Previous frame (Page Up)", () => step(-1)), play,
-    button("next", "Next frame (Page Down)", () => step(1)),
-    button("end", "Go to end (End)", () => { store.set({ playing: false }); store.seek(store.s.doc?.duration ?? 0); }), loop,
-    code, frame, sep(), splitBtn, keyBtn, sep(),
-    h("div", { class: "tl-ease", role: "group", "aria-label": "Easing of the selected keyframes" }, ...easeButtons),
-    h("span", { class: "tl-gap" }), graphBtn, snap, sep(), slider, button("fit", "Zoom to fit", fit));
+    h("div", { class: "tl-side" }, splitBtn, keyBtn, ease),
+    h("div", { class: "tl-transport" }, h("label", { class: "tl-time" }, short, code), prev, play, next, length),
+    h("div", { class: "tl-side tl-right" }, loop, snap, slider, button("fit", "Zoom to fit", fit)));
 
   // ---- body ----
   const tree = h("div", { class: "tl-tree" });
@@ -112,7 +111,8 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
   const graphEl = h("canvas", { class: "tl-canvas", "aria-label": "Graph editor", "data-testid": "graph-canvas", hidden: true });
   const grip = h("div", { class: "tl-grip", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize layer list" });
   const stage = h("div", { class: "tl-stage" }, trackEl, graphEl);
-  const left = h("div", { class: "tl-left" }, h("div", { class: "tl-cols" }, h("span", { class: "tl-name" }, "Layer")), tree);
+  const laneName = h("div", { class: "tl-lane", style: `height:${LANE}px` });
+  const left = h("div", { class: "tl-left" }, h("div", { class: "tl-cols" }), tree, laneName);
   const body = h("div", { class: "tl-body" }, left, grip, stage);
   root.replaceChildren(h("div", { class: "tl" }, header, body));
   const layers = new LayerTree(tree, ctx), track = new TrackCanvas(trackEl, ctx), graph = new GraphEditor(graphEl, ctx);
@@ -122,7 +122,7 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
   grip.addEventListener("pointerdown", (e) => {
     grip.setPointerCapture(e.pointerId);
     const x0 = e.clientX, w0 = left.offsetWidth;
-    const move = (m: PointerEvent) => { left.style.width = `${Math.max(260, Math.min(body.clientWidth - 200, w0 + m.clientX - x0))}px`; };
+    const move = (m: PointerEvent) => { left.style.width = `${Math.max(150, Math.min(body.clientWidth - 200, w0 + m.clientX - x0))}px`; };
     const up = () => { grip.removeEventListener("pointermove", move); grip.removeEventListener("lostpointercapture", up); };
     grip.addEventListener("pointermove", move);
     grip.addEventListener("lostpointercapture", up);
@@ -146,12 +146,14 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
   // ---- store ----
   const showTime = () => {
     const d = store.s.doc, fps = d?.fps ?? 30;
-    if (document.activeElement !== code) code.value = timecode(store.s.time, fps);
-    frame.textContent = `${Math.round(store.s.time * fps)} f`;
+    const text = timecode(store.s.time, fps);
+    if (document.activeElement !== code) code.value = text;
+    short.textContent = brief(text);
+    length.textContent = brief(timecode(d?.duration ?? 0, fps));
     splitBtn.disabled = !canSplit(store);
     keyBtn.disabled = editable(store).length === 0;
   };
-  store.on(["doc"], () => { ctx.refresh(); ctx.keysChanged(); showTime(); layout(); });
+  store.on(["doc"], () => { laneName.textContent = track.lane.label; ctx.refresh(); ctx.keysChanged(); showTime(); layout(); });
   store.on(["selection"], () => { ctx.refresh(); showTime(); });
   // The engine always wraps at the work area end; with looping off, the wrap stops playback on the last frame.
   let lastTime = -1;
@@ -175,10 +177,10 @@ export function mountTimeline(root: HTMLElement, store: Store): void {
   store.on(["cached", "workArea"], () => ctx.redraw());
   const toggles = () => {
     const { playing, graphOpen, snapping } = store.s;
-    play.replaceChildren(icon(playing ? "pause" : "play"));
+    play.replaceChildren(icon(playing ? "pause" : "play", 18));
     play.title = playing ? "Pause (Space)" : "Play (Space)";
     play.setAttribute("aria-label", play.title);
-    graphBtn.setAttribute("aria-pressed", String(graphOpen));
+    laneName.hidden = graphOpen;
     snap.setAttribute("aria-pressed", String(snapping));
     trackEl.hidden = graphOpen;
     graphEl.hidden = !graphOpen;

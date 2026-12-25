@@ -16,7 +16,7 @@ export interface Ctx {
   menu(x: number, y: number): void;
 }
 
-const TOKENS = ["chrome", "panel", "raised", "line", "line-strong", "text", "text2", "text3", "accent", "accent-text", "lane", "selection", "hover", "ok", "warn", "keyframe", "axis-x", "axis-y", "axis-z", "on-primary"] as const;
+const TOKENS = ["chrome", "panel", "raised", "line", "line-strong", "text", "text2", "text3", "accent", "accent-text", "lane", "selection", "hover", "ok", "warn", "keyframe", "playhead", "clip", "clip-line", "clip-on", "clip-on-line", "wave", "wave-bg", "curve", "fill-grip", "axis-x", "axis-y", "axis-z", "on-primary"] as const;
 export type Palette = Record<(typeof TOKENS)[number], string>;
 
 export class Surface {
@@ -86,45 +86,53 @@ export class Surface {
     g.fillStyle = pal.chrome;
     g.fillRect(0, 0, w, RULER);
     const a = this.x(workArea[0]), b = this.x(workArea[1]);
-    g.fillStyle = pal["line-strong"];
-    g.fillRect(a, 0, b - a, 4);
-    g.fillStyle = pal.accent;
-    g.fillRect(a, 0, 3, 5);
-    g.fillRect(b - 3, 0, 3, 5);
-    const { major, minor } = tickStep(this.ctx.view.pps, doc.fps), step = major / minor;
+    // The work area only shows once it is narrower than the composition; its ends can be dragged either way.
+    if (workArea[0] > 0 || workArea[1] < doc.duration - 1e-6) {
+      g.fillStyle = pal["clip-line"];
+      g.fillRect(a, 0, b - a, 3);
+      g.fillStyle = pal.accent;
+      g.fillRect(a, 0, 3, 5);
+      g.fillRect(b - 3, 0, 3, 5);
+    }
+    const { major, minor } = tickStep(this.ctx.view.pps, doc.fps, 120), step = major / minor;
     const last = Math.round(doc.duration * doc.fps);
     g.font = "11px 'JetBrains Mono', monospace";
     g.textAlign = "left";
-    const cap = this.x(this.ctx.store.s.time), labelWidth = g.measureText(timecode(0, doc.fps)).width;
+    const rate = Math.max(1, Math.round(doc.fps)), seconds = major % rate === 0;
+    const label = (f: number) => (seconds ? `${f / rate}s` : timecode(f / doc.fps, doc.fps).slice(3));
+    const cap = this.x(this.ctx.store.s.time);
+    let used = -Infinity;
     for (let n = Math.max(0, Math.floor((this.t(0) * doc.fps) / step)); ; n++) {
       const f = n * step, x = Math.round(this.x(f / doc.fps)) + 0.5;
       if (x > w || f > last) break;
       const big = n % minor === 0;
-      g.fillStyle = big ? pal.text3 : pal["line-strong"];
-      g.fillRect(x - 0.5, RULER - (big ? 9 : 5), 1, big ? 8 : 4);
-      // The playhead cap needs room: a label it would touch gives way to it, as does one the edge would cut.
-      if (big && x + 4 + labelWidth <= w && (cap < x - 9 || cap > x + 11 + labelWidth)) g.fillText(timecode(f / doc.fps, doc.fps), x + 4, 14);
+      if (!big) { g.fillStyle = pal["line-strong"]; g.fillRect(x - 0.5, RULER - 6, 1, 3); continue; }
+      // The last label ends at its mark. One the playhead cap would touch gives way to it.
+      const text = label(f), wide = g.measureText(text).width, left = Math.min(x - 0.5, w - PAD - wide);
+      g.fillStyle = pal.text3;
+      if (left < used) continue;
+      used = left + wide + 10;
+      if (cap < left - 8 || cap > left + wide + 8) g.fillText(text, left, 14);
     }
     if (cached.size) {
-      g.fillStyle = pal.ok;
+      g.fillStyle = pal.wave;
       const f1 = Math.min(last, Math.ceil(this.t(w) * doc.fps));
       let run = -1;
       for (let f = Math.max(0, Math.floor(this.t(0) * doc.fps)); f <= f1 + 1; f++) {
         const hit = f <= f1 && cached.has(f);
         if (hit && run < 0) run = f;
-        else if (!hit && run >= 0) { g.fillRect(this.x(run / doc.fps), RULER - 3, ((f - run) / doc.fps) * this.ctx.view.pps, 2); run = -1; }
+        else if (!hit && run >= 0) { g.fillRect(this.x(run / doc.fps), RULER - 2, ((f - run) / doc.fps) * this.ctx.view.pps, 1); run = -1; }
       }
     }
-    g.fillStyle = pal.line;
-    g.fillRect(0, RULER - 1, w, 1);
   }
   cti(): void {
     const { g, pal } = this, x = Math.round(this.x(this.ctx.store.s.time)) + 0.5;
     if (x < -8 || x > this.w + 8) return;
-    g.fillStyle = pal.accent;
-    g.fillRect(x - 0.75, 12, 1.5, this.h - 12);
+    g.fillStyle = pal.playhead;
+    g.fillRect(x - 0.5, 8, 1, this.h - 8);
     g.beginPath();
-    g.roundRect(x - 5, 7, 10, 13, [3, 3, 5, 5]);
+    g.moveTo(x - 6, 5); g.lineTo(x + 6, 5); g.lineTo(x, 16);
+    g.closePath();
     g.fill();
   }
 

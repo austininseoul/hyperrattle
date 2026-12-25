@@ -4,7 +4,7 @@ import type { HfDocument, HfElement, HfKeyframe, PatchOp } from "../core/types";
 
 export const ROW = 28;
 export const RULER = 28;
-export const PAD = 10;
+export const PAD = 12;
 
 export const kebab = (s: string): string => s.trim().toLowerCase().replace(/[\s_]+/g, "-");
 

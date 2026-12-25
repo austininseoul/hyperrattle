@@ -25,7 +25,7 @@ function colorOf(prop: string, comp: number, multi: boolean, pal: Palette): stri
   if (prop === "x" || prop.endsWith("_x")) return pal["axis-x"];
   if (prop === "y" || prop.endsWith("_y")) return pal["axis-y"];
   if (prop === "z" || prop === "rotation") return pal["axis-z"];
-  return prop === "scale" ? pal.keyframe : prop === "opacity" ? pal.ok : pal.warn;
+  return prop === "scale" ? pal.curve : prop === "opacity" ? pal.ok : pal.warn;
 }
 function niceStep(range: number, count: number): number {
   const raw = range / Math.max(1, count), mag = 10 ** Math.floor(Math.log10(raw)), n = raw / mag;
@@ -244,13 +244,15 @@ export class GraphEditor {
       for (const k of c.keys) {
         diamond(g, s.x(k.time), Y(k.value));
         const on = view.keys.has(keyId(el, k));
-        g.fillStyle = on ? pal.accent : c.color;
+        g.fillStyle = pal.keyframe;
         g.fill();
-        if (on) { g.strokeStyle = pal.text; g.lineWidth = 1; g.stroke(); }
+        g.strokeStyle = on ? pal.text : pal.lane;
+        g.lineWidth = on ? 2 : 1;
+        g.stroke();
       }
     }
     let lx = w - 10;
-    g.font = "11px Inter, sans-serif";
+    g.font = "550 12px 'Instrument Sans', sans-serif";
     g.textAlign = "right";
     for (const c of [...curves].reverse()) {
       g.fillStyle = c.color;

@@ -67,7 +67,7 @@ export async function insertTemplate(store: Store, template: Template): Promise<
   const { doc } = store.s;
   if (!doc || !(await addLayers(store, template.name, template.make(store, doc)))) return;
   if (template.id === "adjustment") {
-    store.set({ rail: "effects" });
+    store.set({ rail: "effects", railOpen: true });
     store.hint("Effects on an adjustment layer change every layer below it");
   } else store.set({ inspect: store.s.inspect + 1 });
 }

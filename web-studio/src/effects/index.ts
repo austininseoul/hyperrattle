@@ -1,6 +1,6 @@
-// Effects and presets browser, shown by the left panel's Effects and Presets tabs. Rows are built once per catalogue; searching only toggles `hidden`.
+// Effects and presets browser, shown in the left drawer. Rows are built once per catalogue; searching only toggles `hidden`.
 import { defaultTarget } from "../core/actions";
-import { h, icon } from "../core/dom";
+import { h, icon, type IconName } from "../core/dom";
 import type { Store } from "../core/store";
 import { score } from "./search";
 import "./effects.css";
@@ -9,6 +9,23 @@ interface Item { id: string; name: string; category: string; description: string
 interface Row { item: Item; el: HTMLButtonElement }
 interface Group { name: string; el: HTMLElement; head: HTMLButtonElement; list: HTMLElement; count: HTMLElement; rows: Row[]; open: boolean }
 type Tab = "effects" | "presets";
+
+/** First match wins; the engine names categories the way After Effects does. */
+const GLYPHS: [RegExp, IconName][] = [
+  [/recent/i, "clock"], [/blur|sharp/i, "focus"], [/colou?r|grade|look/i, "tone"], [/distort|warp/i, "wave"], [/generat/i, "grid"], [/noise|grain/i, "dots"],
+  [/perspective|3d/i, "cube"], [/simulat|particle/i, "spark"], [/time/i, "clock"], [/transition/i, "split"], [/key|matte/i, "safe"], [/text/i, "text"], [/motion|anim/i, "curve"], [/styl/i, "sun"],
+];
+const glyph = (category: string): IconName => GLYPHS.find(([re]) => re.test(category))?.[1] ?? "fx";
+
+/** Miniature of what a preset does, from its name: three stages of the move, or one treated sample. */
+function presetArt(item: Item): HTMLElement {
+  const name = `${item.name} ${item.id}`.toLowerCase();
+  const kind = /typ(e|ing)|word|letter|decod|scrambl/.test(name) ? "type" : /blur|dream|soft/.test(name) ? "blur" : /glow|neon|bloom|light/.test(name) ? "glow"
+    : /spin|rotat|flip|swing/.test(name) ? "spin" : /pop|scale|zoom|bounce|punch|elastic|pulse/.test(name) ? "grow" : /rise|slide|up|drift|drop|fly|push|kinetic/.test(name) ? "move"
+    : /grade|cinema|film|colou?r|tone|look|vhs|retro/.test(name) ? "tone" : /fade|dissolve/.test(name) ? "fade" : "move";
+  const sample = ["type", "blur", "glow"].includes(kind);
+  return h("span", { class: `pre-art pre-${kind}` }, ...(sample ? [h("b", null, "Aa")] : [h("i", null), h("i", null), h("i", null)]));
+}
 
 const RECENT_KEY = "hyperrattle.recent-effects";
 const RECENT_MAX = 6;
@@ -32,6 +49,8 @@ export function mountEffects(root: HTMLElement, store: Store): void {
   const closed = new Set<string>();
 
   const search = h("input", { class: "field fx-search", type: "search", "data-testid": "effects-search", title: "Search (Ctrl+F or /)", spellcheck: "false" });
+  /** The drawer shows this browser: open, and on one of its two tabs. */
+  const shown = () => store.s.railOpen && store.s.rail !== "elements";
   const chips = h("div", { class: "fx-chips", role: "group", "aria-label": "Category" });
   const hint = h("div", { class: "fx-hint" });
   const list = h("div", { class: "fx-list" });
@@ -69,10 +88,10 @@ export function mountEffects(root: HTMLElement, store: Store): void {
     const row: Row = {
       item,
       el: h("button", {
-        class: "fx-row", type: "button", tabindex: "-1",
+        class: tab === "presets" ? "fx-row pre-card" : "fx-row", type: "button", tabindex: "-1",
         "data-testid": isRecent ? "recent-effect-item" : (tab === "effects" ? "effect-item" : "preset-item"),
         [tab === "effects" ? "data-effect-id" : "data-preset-id"]: item.id,
-      }, h("span", { class: "fx-name" }, item.name), icon("plus", 14)),
+      }, tab === "presets" ? presetArt(item) : null, h("span", { class: "fx-name" }, item.name), icon("plus", 14)),
     };
     row.el.addEventListener("pointerenter", () => showInfo(item));
     row.el.addEventListener("click", () => { setActive(row); apply(item); });
@@ -82,7 +101,7 @@ export function mountEffects(root: HTMLElement, store: Store): void {
   function makeGroup(name: string, rows: Row[]): Group {
     const count = h("span", { class: "fx-count" }, String(rows.length));
     const head = h("button", { class: "fx-cat", type: "button" });
-    const box = h("div", null, ...rows.map((r) => r.el));
+    const box = h("div", { class: tab === "presets" ? "pre-grid" : null }, ...rows.map((r) => r.el));
     const g: Group = { name, el: h("div", { class: "fx-group" }, head, box), head, list: box, count, rows, open: !closed.has(`${tab}:${name}`) };
     head.addEventListener("click", () => {
       g.open = !g.open;
@@ -94,7 +113,7 @@ export function mountEffects(root: HTMLElement, store: Store): void {
   }
 
   function paintGroup(g: Group, open: boolean): void {
-    g.head.replaceChildren(icon(open ? "chevronDown" : "chevronRight", 12), h("span", null, g.name), g.count);
+    g.head.replaceChildren(h("span", { class: "fx-glyph" }, icon(glyph(g.name), 15)), h("span", null, g.name), g.count, icon(open ? "chevronDown" : "chevronRight", 12));
     g.head.setAttribute("aria-expanded", String(open));
     g.list.hidden = !open;
   }
@@ -214,7 +233,7 @@ export function mountEffects(root: HTMLElement, store: Store): void {
     if (!find && !(e.key === "/" && !typing && !e.ctrlKey && !e.metaKey)) return;
     if (!panel.isConnected) return;
     e.preventDefault();
-    if (store.s.rail === "elements") store.set({ rail: "effects" });
+    store.set({ railOpen: true, ...(store.s.rail === "elements" ? { rail: "effects" as const } : {}) });
     // The panel becomes visible when the store has told its subscribers.
     queueMicrotask(() => { search.focus(); search.select(); });
   });
@@ -233,8 +252,8 @@ export function mountEffects(root: HTMLElement, store: Store): void {
     search.value = "";
     build();
   });
-  store.on(["selection", "doc", "frame"], () => { if (store.s.rail !== "elements" && !store.s.playing) syncTarget(); });
-  store.on(["rail"], syncTarget);
+  store.on(["selection", "doc", "frame"], () => { if (shown() && !store.s.playing) syncTarget(); });
+  store.on(["rail", "railOpen"], syncTarget);
   build();
   syncTarget();
 }

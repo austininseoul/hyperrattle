@@ -244,10 +244,10 @@ export function toggleKeyframe(store: Store): void {
 
 // ---- motion presets ----
 
-export type Motion = "fade-in" | "slide-up" | "pop" | "slide-left" | "fade-out";
+export type Motion = "fade-in" | "slide-up" | "pop" | "slide-left" | "fade-out" | "kinetic";
 export const MOTIONS: readonly { id: Motion; label: string }[] = [
-  { id: "fade-in", label: "Fade In" }, { id: "slide-up", label: "Slide Up" }, { id: "pop", label: "Pop Scale" },
-  { id: "slide-left", label: "Slide Left" }, { id: "fade-out", label: "Fade Out" },
+  { id: "fade-in", label: "Fade In" }, { id: "pop", label: "Pop Scale" }, { id: "slide-up", label: "Slide Up" },
+  { id: "kinetic", label: "Kinetic Beat" }, { id: "fade-out", label: "Fade Out" }, { id: "slide-left", label: "Slide Left" },
 ];
 const SETTLE = "cubic-bezier(0.16,1,0.3,1)";
 const SCALES = ["scale", "scale_x", "scale_y"];
@@ -288,14 +288,34 @@ export function motionOps(doc: HfDocument, el: HfElement, motion: Motion, second
     case "fade-out": ops = set("opacity", [0, (v) => v, "easeIn"], [1, () => 0, "linear"]); break;
     case "slide-up": ops = [...set("y", [0, (v) => v + doc.height * 0.1, SETTLE], [1, (v) => v, "linear"]), ...fadeIn(0.5)]; break;
     case "slide-left": ops = [...set("x", [0, (v) => v + doc.width * 0.1, SETTLE], [1, (v) => v, "linear"]), ...fadeIn(0.5)]; break;
-    case "pop": {
+    case "pop": case "kinetic": {
       const keyed = SCALES.filter((p) => el.keyframes.some((k) => k.property === p));
       const uneven = (el.style.scale_x ?? 1) !== (el.style.scale_y ?? 1);
       const props = keyed.length ? keyed : uneven ? ["scale_x", "scale_y"] : ["scale"];
-      ops = [...props.flatMap((p) => set(p, [0, (v) => v * 0.5, "easeOut"], [0.65, (v) => v * 1.06, "ease"], [1, (v) => v, "linear"])), ...fadeIn(0.5)];
+      ops = motion === "pop"
+        ? [...props.flatMap((p) => set(p, [0, (v) => v * 0.5, "easeOut"], [0.65, (v) => v * 1.06, "ease"], [1, (v) => v, "linear"])), ...fadeIn(0.5)]
+        : props.flatMap((p) => set(p, [0, (v) => v, "easeOut"], [0.15, (v) => v * 1.14, "ease"], [0.45, (v) => v, "easeOut"], [0.6, (v) => v * 1.08, "ease"], [1, (v) => v, "linear"]));
     }
   }
   return { ops, from, to };
+}
+
+/** Motions the layer's keyframes amount to, whoever wrote them: read from the shape of each curve, not its timing. */
+export function activeMotions(el: HfElement): Set<Motion> {
+  const curve = (...props: string[]): number[] => {
+    const property = props.find((p) => el.keyframes.some((k) => k.property === p));
+    return property ? keysOf(el, property).map((k) => (typeof k.value === "number" ? k.value : k.value[0] ?? 0)) : [];
+  };
+  const on = new Set<Motion>(), scale = curve(...SCALES), x = curve("x"), y = curve("y"), opacity = curve("opacity");
+  if (scale.length > 3 && scale[0]! < scale[1]! && scale[0] === scale.at(-1)) on.add("kinetic");
+  else if (scale.length > 1 && scale[0]! < scale[1]!) on.add("pop");
+  if (y.length > 1 && y[0]! > y[1]!) on.add("slide-up");
+  if (x.length > 1 && x[0]! > x[1]!) on.add("slide-left");
+  if (opacity.length > 1) {
+    if (opacity[0]! < 0.01 && !on.size) on.add("fade-in");
+    if (opacity.at(-1)! < 0.01 && opacity.at(-2)! > 0.01) on.add("fade-out");
+  }
+  return on;
 }
 
 let stopPreview: (() => void) | null = null;

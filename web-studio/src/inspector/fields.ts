@@ -192,6 +192,24 @@ export function colorField(
   return h("div", { class: "i-color" }, swatch, hex, alpha);
 }
 
+const PALETTE: [color: string, name: string][] = [
+  ["#ffffff", "White"], ["#15171e", "Ink"], ["#dc4617", "Vermilion"], ["#c2216a", "Magenta"], ["#0f7f74", "Teal"], ["#335cff", "Cobalt"], ["#ffae3b", "Amber"],
+];
+/** One click sets the layer's main colour. Alpha is kept. */
+export function swatches(syncs: Syncs, o: { label: string; get: () => string; put: (css: string, coalesce: string) => Put }): HTMLElement {
+  return h("div", { class: "i-dots", role: "group", "aria-label": o.label }, ...PALETTE.map(([color, name]) => {
+    const dot = h("button", { class: "i-dot", type: "button", style: `--c:${color}`, title: name, "aria-label": name, onclick: () => {
+      const next = parseColor(color)!;
+      next[3] = parseColor(o.get())?.[3] || 1;
+      o.put(toCss(next), newKey());
+    } });
+    const sync = () => { const c = parseColor(o.get()); dot.setAttribute("aria-pressed", String(!!c && toHex(c) === color)); };
+    sync();
+    syncs.push(sync);
+    return dot;
+  }));
+}
+
 export function iconButton(label: string, name: Parameters<typeof icon>[0], onclick: () => void): HTMLButtonElement {
   return h("button", { class: "ibtn i-btn", type: "button", "aria-label": label, title: label, onclick }, icon(name, 14));
 }

@@ -1,6 +1,6 @@
-// Left panel: insertable elements, effects and presets behind one tab bar.
+// The drawer beside the icon rail: insertable elements, or the effects and presets browser.
 import { h, icon } from "../core/dom";
-import type { Rail, Store } from "../core/store";
+import type { Store } from "../core/store";
 import { mountEffects } from "../effects/index";
 import { TEMPLATES, insertTemplate, type TemplateId } from "./templates";
 import "./elements.css";
@@ -29,35 +29,22 @@ function elementsPanel(store: Store, pickImage: () => void): HTMLElement {
     wide("compare", "Adjustment Layer", "Effects for everything below it", () => void insertTemplate(store, adjustment), "adjustment"));
 }
 
-export function mountRail(root: HTMLElement, store: Store, pickImage: () => void): void {
-  const tab = (id: Rail, label: string) =>
-    h("button", { type: "button", role: "tab", id: `rail-${id}`, "aria-controls": id === "elements" ? "rail-create" : "rail-browse", "data-testid": `${id}-tab`, onclick: () => store.set({ rail: id }) }, label);
-  const tabs: [Rail, HTMLButtonElement][] = [["elements", tab("elements", "Elements")], ["effects", tab("effects", "Effects")], ["presets", tab("presets", "Presets")]];
-  const bar = h("div", { class: "seg rail-tabs", role: "tablist", "aria-label": "Create and effects" }, ...tabs.map(([, b]) => b));
-  bar.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    e.stopPropagation();
-    const at = tabs.findIndex(([id]) => id === store.s.rail);
-    const [id, button] = tabs[(at + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length]!;
-    store.set({ rail: id });
-    button.focus();
-  });
-  const create = h("div", { class: "rail-page", id: "rail-create", role: "tabpanel" }, elementsPanel(store, pickImage));
+const TITLES = { elements: "Elements", effects: "Effects", presets: "Presets" } as const;
+
+export function mountPanel(root: HTMLElement, store: Store, pickImage: () => void): void {
+  const title = h("h2", null);
+  const close = h("button", { class: "ibtn", type: "button", "aria-label": "Close panel", title: "Close panel", onclick: () => store.set({ railOpen: false }) }, icon("close", 14));
+  const create = h("div", { class: "rail-page", id: "rail-create", role: "tabpanel", "aria-labelledby": "rail-elements" }, elementsPanel(store, pickImage));
   const browse = h("div", { class: "rail-page", id: "rail-browse", role: "tabpanel" });
-  root.append(h("div", { class: "rail" }, bar, create, browse));
+  root.append(h("div", { class: "rail" }, h("header", { class: "rail-head" }, title, close), create, browse));
 
   const sync = () => {
     const { rail } = store.s;
-    for (const [id, b] of tabs) {
-      b.setAttribute("aria-selected", String(id === rail));
-      b.tabIndex = id === rail ? 0 : -1;
-    }
+    title.textContent = TITLES[rail];
     create.hidden = rail !== "elements";
     browse.hidden = rail === "elements";
     browse.setAttribute("aria-labelledby", `rail-${rail}`);
   };
-  create.setAttribute("aria-labelledby", "rail-elements");
   store.on(["rail"], sync);
   sync();
   mountEffects(browse, store);

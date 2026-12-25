@@ -1,5 +1,6 @@
 // Nothing selected: composition settings, CSS variables and lint diagnostics.
 import { h, icon } from "../core/dom";
+import { ASPECTS, resizeComposition } from "../core/resize";
 import type { Store } from "../core/store";
 import { colorField, num, row, textField, type Syncs } from "./fields";
 
@@ -29,11 +30,8 @@ export function withRootBackground(html: string, color: string): string | null {
 export const compositionKey = (store: Store): string =>
   `${Object.keys(store.s.doc?.variables ?? {}).join("|")}#${JSON.stringify(store.s.doc?.diagnostics ?? [])}`;
 
-const SIZES: [label: string, note: string, width: number, height: number][] = [
-  ["16:9", "HD", 1920, 1080], ["9:16", "Reels", 1080, 1920], ["1:1", "Square", 1080, 1080], ["16:9", "4K UHD", 3840, 2160],
-];
 const BACKDROPS: [color: string, name: string][] = [
-  ["#0d0e11", "Ink"], ["#20232b", "Graphite"], ["#ffffff", "White"], ["#f1ede4", "Paper"], ["#12305c", "Navy"], ["#335cff", "Blue"], ["#0f5b4c", "Pine"], ["#e8542f", "Vermilion"],
+  ["#090a0e", "Obsidian"], ["#20232b", "Graphite"], ["#ffffff", "White"], ["#f1ede4", "Paper"], ["#12305c", "Navy"], ["#335cff", "Cobalt"], ["#0f5b4c", "Pine"], ["#e8542f", "Vermilion"],
 ];
 
 export function buildComposition(store: Store, syncs: Syncs): Node[] {
@@ -49,11 +47,11 @@ export function buildComposition(store: Store, syncs: Syncs): Node[] {
     const html = withRootBackground(store.s.html, v);
     if (html !== null) void store.setHtml(html, key);
   };
-  const sizes = SIZES.map(([ratio, note, width, height]) => {
+  const sizes = ASPECTS.map(({ label, ratio, note, width, height }) => {
     const long = Math.max(width, height);
     const b = h("button", {
-      class: "i-size", type: "button", title: `${width} × ${height}. Layers keep their position and size.`,
-      onclick: () => void store.patch({ op: "set_composition_meta", width, height }, undefined, `Resize to ${width} × ${height}`),
+      class: "i-size", type: "button", title: `${width} × ${height}`,
+      onclick: () => void resizeComposition(store, width, height, label),
     }, h("span", { class: "i-ratio" }, h("i", { style: `width:${(24 * width) / long}px;height:${(24 * height) / long}px` })), h("strong", null, ratio), h("small", null, note));
     const sync = () => b.setAttribute("aria-pressed", String(doc().width === width && doc().height === height));
     sync();

@@ -15,10 +15,10 @@ const OBSERVED = ["src", "html", "autoplay", "loop", "controls", "muted", "poste
 
 const STYLE = `
 :host {
-  --hfp-bg: #000; --hfp-bar: #17181c; --hfp-text: #ededf0; --hfp-muted: #959aa6;
-  --hfp-accent: #4a9eff; --hfp-track: #3b3f48; --hfp-cached: #6a707d; --hfp-hover: rgb(255 255 255 / 8%);
+  --hfp-bg: #000; --hfp-bar: #0e1016; --hfp-text: #f5f7fb; --hfp-muted: #8e96ab;
+  --hfp-accent: #335cff; --hfp-on: #8fa8ff; --hfp-track: #2f3546; --hfp-cached: #5d79c9; --hfp-hover: rgb(255 255 255 / 8%);
   display: flex; flex-direction: column; min-width: 0; background: var(--hfp-bg); color: var(--hfp-text);
-  font: 12px/16px Inter, system-ui, sans-serif; user-select: none;
+  font: 12px/16px "Instrument Sans", system-ui, sans-serif; user-select: none;
 }
 :host([hidden]) { display: none; }
 :host(:focus-visible) { outline: 1.5px solid var(--hfp-accent); outline-offset: 1px; }
@@ -29,7 +29,7 @@ canvas.frame, img { position: absolute; inset: 0; width: 100%; height: 100%; obj
 .bar { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px; background: var(--hfp-bar); }
 button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
 button:hover { background: var(--hfp-hover); }
-button[aria-pressed="true"] { color: var(--hfp-accent); }
+button[aria-pressed="true"] { color: var(--hfp-on); }
 button:focus-visible, .scrub:focus-visible { outline: 1.5px solid var(--hfp-accent); }
 .scrub { position: relative; flex: 1; min-width: 40px; height: 24px; margin: 0 4px; cursor: pointer; touch-action: none; }
 .track { position: absolute; inset: 10px 0; background: var(--hfp-track); overflow: hidden; }

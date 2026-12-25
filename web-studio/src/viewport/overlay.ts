@@ -1,5 +1,5 @@
 import type { Evaluated } from "./evaluate";
-import { HANDLES, anchorPoint, corners, handlePoint, type Box, type Handle, type Point } from "./geometry";
+import { HANDLES, anchorPoint, handlePoint, seen, seenCorners, type Box, type Handle, type Point } from "./geometry";
 
 export interface View { zoom: number; x: number; y: number }
 export interface OverlayState {
@@ -16,8 +16,9 @@ export const toScreen = (v: View, p: Point): Point => ({ x: v.x + p.x * v.zoom, 
 export const fromScreen = (v: View, p: Point): Point => ({ x: (p.x - v.x) / v.zoom, y: (p.y - v.y) / v.zoom });
 
 function rotateGrip(e: Evaluated, v: View): { from: Point; at: Point } {
-  const from = toScreen(v, handlePoint(e, { hx: 0, hy: -1 }));
-  const a = (e.rotation - 90) * Math.PI / 180, s = e.scaleY < 0 ? -22 : 22;
+  const on = (hy: 0 | -1 | 1) => toScreen(v, seen(e, handlePoint(e, { hx: 0, hy })));
+  const from = on(-1), foot = on(1), flat = (e.rotation - 90) * Math.PI / 180;
+  const a = e.lens ? Math.atan2(from.y - foot.y, from.x - foot.x) : flat, s = !e.lens && e.scaleY < 0 ? -22 : 22;
   return { from, at: { x: from.x + Math.cos(a) * s, y: from.y + Math.sin(a) * s } };
 }
 const gripHandles = (e: Evaluated, v: View): readonly Handle[] =>
@@ -25,9 +26,9 @@ const gripHandles = (e: Evaluated, v: View): readonly Handle[] =>
 
 export function gripAt(e: Evaluated, v: View, p: Point): Grip | null {
   const near = (q: Point, r: number) => Math.hypot(p.x - q.x, p.y - q.y) <= r;
-  for (const handle of gripHandles(e, v)) if (near(toScreen(v, handlePoint(e, handle)), 7)) return { kind: "resize", handle };
+  for (const handle of gripHandles(e, v)) if (near(toScreen(v, seen(e, handlePoint(e, handle))), 7)) return { kind: "resize", handle };
   if (near(rotateGrip(e, v).at, 8)) return { kind: "rotate" };
-  return near(toScreen(v, anchorPoint(e)), 7) ? { kind: "anchor" } : null;
+  return near(toScreen(v, seen(e, anchorPoint(e))), 7) ? { kind: "anchor" } : null;
 }
 
 export function drawOverlay(c: CanvasRenderingContext2D, s: OverlayState): void {
@@ -41,7 +42,7 @@ export function drawOverlay(c: CanvasRenderingContext2D, s: OverlayState): void 
   };
   const outline = (e: Evaluated) => {
     c.beginPath();
-    corners(e).forEach((p, i) => { const q = toScreen(s.view, p); if (i) c.lineTo(q.x, q.y); else c.moveTo(q.x, q.y); });
+    seenCorners(e).forEach((p, i) => { const q = toScreen(s.view, p); if (i) c.lineTo(q.x, q.y); else c.moveTo(q.x, q.y); });
     c.closePath(); c.stroke();
   };
   c.lineWidth = 1;
@@ -60,11 +61,12 @@ export function drawOverlay(c: CanvasRenderingContext2D, s: OverlayState): void 
     line(r.from.x, r.from.y, r.at.x, r.at.y);
     c.beginPath(); c.arc(r.at.x, r.at.y, 4, 0, Math.PI * 2); c.fill(); c.stroke();
     for (const h of gripHandles(e, s.view)) {
-      const p = toScreen(s.view, handlePoint(e, h));
+      const p = toScreen(s.view, seen(e, handlePoint(e, h)));
       c.save(); c.translate(p.x, p.y); c.rotate(e.rotation * Math.PI / 180);
-      c.fillRect(-3.5, -3.5, 7, 7); c.strokeRect(-3.5, -3.5, 7, 7); c.restore();
+      const r = h.hx && h.hy ? 5 : 3;
+      c.fillRect(-r, -r, 2 * r, 2 * r); c.strokeRect(-r, -r, 2 * r, 2 * r); c.restore();
     }
-    const a = toScreen(s.view, anchorPoint(e));
+    const a = toScreen(s.view, seen(e, anchorPoint(e)));
     c.beginPath(); c.arc(a.x, a.y, 3.5, 0, Math.PI * 2); c.stroke();
     line(a.x - 7, a.y, a.x + 7, a.y); line(a.x, a.y - 7, a.x, a.y + 7);
   }

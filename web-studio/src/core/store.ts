@@ -31,8 +31,9 @@ export interface State {
   safeAreas: boolean;
   graphOpen: boolean;
   drawerOpen: boolean;
-  /** Open tab of the left panel. */
+  /** Tab of the left drawer, which slides out of the icon rail while `railOpen`. */
   rail: Rail;
+  railOpen: boolean;
   /** Increments to ask the inspector to focus the main field of the selected layer. */
   inspect: number;
   theme: "dark" | "light";
@@ -52,7 +53,7 @@ export class Store {
     doc: null, docId: 0, html: "", revision: 0, canUndo: false, canRedo: false, time: 0, playing: false,
     scrubbing: false, selection: [], tool: "select", quality: 0, frame: null, bypassFrame: null,
     compare: false, cached: new Set(), workArea: [0, 0], snapping: true, safeAreas: false,
-    graphOpen: false, drawerOpen: false, rail: "elements", inspect: 0, theme: "dark", effects: [], presets: [], connected: false,
+    graphOpen: false, drawerOpen: false, rail: "elements", railOpen: false, inspect: 0, theme: "dark", effects: [], presets: [], connected: false,
     feed: [], status: "Starting engine", error: null,
   };
   private subs = new Map<Key, Set<() => void>>();

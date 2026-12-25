@@ -39,6 +39,11 @@ export const handlePoint = (e: Evaluated, { hx, hy }: Handle): Point =>
 /** Clockwise from the layer's top-left. */
 export const corners = (e: Evaluated): Point[] => HANDLES.slice(0, 4).map((c) => handlePoint(e, c));
 
+/** A point of the layer's flat plane, where it shows in the picture, and back. */
+export const seen = (e: Evaluated, p: Point): Point => e.lens?.out(p) ?? p;
+export const unseen = (e: Evaluated, p: Point): Point => e.lens?.back(p) ?? p;
+export const seenCorners = (e: Evaluated): Point[] => corners(e).map((p) => seen(e, p));
+
 export function bounds(points: readonly Point[]): Box {
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
   return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
@@ -82,7 +87,7 @@ export function hitTest(doc: HfDocument, time: number, p: Point, evaluate = eval
   for (let i = els.length - 1; i >= 0; i--) {
     const e = evaluate(els[i]!, time);
     if (e.opacity <= 0) continue;
-    const l = toLocal(e, p);
+    const l = toLocal(e, unseen(e, p));
     if (l && l.x >= 0 && l.y >= 0 && l.x <= e.width && l.y <= e.height) return els[i]!;
   }
   return null;

@@ -1,11 +1,14 @@
 import { easingPoints } from "../core/store";
 import type { HfElement, HfKeyframe } from "../core/types";
+import type { Lens } from "./lens";
 
 /** Composition-space box at one instant. Rotation and scale pivot on the anchor (0..1 of the box). */
 export interface Evaluated {
   x: number; y: number; width: number; height: number;
   scaleX: number; scaleY: number; rotation: number; opacity: number;
   anchorX: number; anchorY: number;
+  /** Set on 3D layers: maps this flat box to the pixels the engine drew. */
+  lens?: Lens;
 }
 
 /** Solves y(x) on a cubic-bezier through (0,0) and (1,1). */

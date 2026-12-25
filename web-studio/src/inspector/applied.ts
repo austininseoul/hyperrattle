@@ -74,7 +74,7 @@ function param(t: Target, s: Syncs, index: number, spec: EffectParamSpec): HTMLE
 
 function build(t: Target, s: Syncs): Node[] {
   const effects = t.el.vfx_effects;
-  if (!effects.length) return [h("button", { class: "btn i-wide", type: "button", onclick: () => t.store.set({ rail: "effects" }) }, icon("fx", 14), "Browse effects")];
+  if (!effects.length) return [h("button", { class: "btn i-wide", type: "button", onclick: () => t.store.set({ rail: "effects", railOpen: true }) }, icon("fx", 14), "Browse effects")];
   // Enable and reset have no dedicated op: rewrite the list.
   const writeList = (index: number, change: Partial<HfEffect>, label: string) =>
     t.patch({ op: "set_style", element_id: t.id, property: "data-vfx", value: JSON.stringify(t.el.vfx_effects.map((e, i) => (i === index ? { ...e, ...change } : e))) }, undefined, label);
@@ -103,6 +103,7 @@ function build(t: Target, s: Syncs): Node[] {
 
 export const EFFECTS_SECTION: Section = {
   title: "Effects",
+  folded: (el) => !el.vfx_effects.length,
   // Catalogue size is part of the key so params appear once it has loaded.
   key: (el: HfElement) => `${el.vfx_effects.map((e) => e.effect_id).join("|")}`,
   build,
