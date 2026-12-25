@@ -470,6 +470,234 @@ fn strip_root_container_css(svg: &str) -> String {
     out
 }
 
+/// Extracts an XML attribute value (ASCII case-insensitive name match) from an opening tag body.
+fn find_xml_attr(tag: &str, name: &str) -> Option<(usize, usize, String)> {
+    let bytes = tag.as_bytes();
+    let mut i = 0usize;
+    while i + name.len() < bytes.len() {
+        let prev_ok = i == 0 || bytes[i - 1].is_ascii_whitespace();
+        if prev_ok
+            && tag.is_char_boundary(i)
+            && tag.is_char_boundary(i + name.len())
+            && tag[i..i + name.len()].eq_ignore_ascii_case(name)
+        {
+            let mut cur = i + name.len();
+            while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
+                cur += 1;
+            }
+            if bytes.get(cur) == Some(&b'=') {
+                cur += 1;
+                while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
+                    cur += 1;
+                }
+                if let Some(&q) = bytes.get(cur).filter(|&&b| b == b'"' || b == b'\'') {
+                    let val_start = cur + 1;
+                    if let Some(end_rel) = tag[val_start..].find(q as char) {
+                        let attr_end = val_start + end_rel + 1;
+                        return Some((i, attr_end, tag[val_start..val_start + end_rel].to_string()));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn remove_xml_attr(tag: &str, name: &str) -> String {
+    if let Some((start, end, _)) = find_xml_attr(tag, name) {
+        let mut out = String::with_capacity(tag.len());
+        out.push_str(tag[..start].trim_end());
+        out.push_str(&tag[end..]);
+        out
+    } else {
+        tag.to_string()
+    }
+}
+
+/// Converts `<tspan ... opacity="v" ...>` (attribute or inline CSS `opacity`) into `fill-opacity`
+/// and `stroke-opacity` so `usvg` honors per-span opacity just like browsers.
+fn rewrite_tspan_opacity(svg: &str) -> String {
+    if !svg.contains("<tspan") || !svg.contains("opacity") {
+        return svg.to_string();
+    }
+    let mut out = String::with_capacity(svg.len() + 64);
+    let mut pos = 0usize;
+    while let Some(rel) = svg[pos..].find("<tspan") {
+        let tag_start = pos + rel;
+        let next = svg.as_bytes().get(tag_start + 6).copied().unwrap_or(0);
+        if !matches!(next, b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/') {
+            out.push_str(&svg[pos..tag_start + 6]);
+            pos = tag_start + 6;
+            continue;
+        }
+        let Some(end_rel) = svg[tag_start..].find('>') else {
+            break;
+        };
+        let tag_end = tag_start + end_rel;
+        let self_closing = svg.as_bytes().get(tag_end.saturating_sub(1)) == Some(&b'/');
+        let body_end = if self_closing { tag_end - 1 } else { tag_end };
+        let body = &svg[tag_start + 6..body_end];
+
+        let mut opacity_val: Option<f64> = None;
+        let mut cleaned = body.to_string();
+        if let Some((_, _, v)) = find_xml_attr(&cleaned, "opacity")
+            && let Ok(op) = v.trim().parse::<f64>()
+            && op.is_finite()
+        {
+            opacity_val = Some(op.clamp(0.0, 1.0));
+            cleaned = remove_xml_attr(&cleaned, "opacity");
+        }
+
+        let mut style_decls: Vec<(String, String)> = Vec::new();
+        if let Some((_, _, sv)) = find_xml_attr(&cleaned, "style") {
+            for decl in sv.split(';') {
+                let trimmed = decl.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Some((k, v)) = trimmed.split_once(':') {
+                    let key = k.trim().to_ascii_lowercase();
+                    let val = v.trim().to_string();
+                    if key == "opacity" {
+                        if let Ok(op) = val.parse::<f64>()
+                            && op.is_finite()
+                        {
+                            opacity_val = Some(op.clamp(0.0, 1.0));
+                        }
+                        continue;
+                    }
+                    style_decls.push((key, val));
+                }
+            }
+            cleaned = remove_xml_attr(&cleaned, "style");
+        }
+
+        out.push_str(&svg[pos..tag_start]);
+        if let Some(op) = opacity_val {
+            let mut fill_op = find_xml_attr(&cleaned, "fill-opacity")
+                .and_then(|(_, _, v)| v.trim().parse::<f64>().ok())
+                .unwrap_or(1.0);
+            let mut stroke_op = find_xml_attr(&cleaned, "stroke-opacity")
+                .and_then(|(_, _, v)| v.trim().parse::<f64>().ok())
+                .unwrap_or(1.0);
+            for (k, v) in &style_decls {
+                if k == "fill-opacity"
+                    && let Ok(parsed) = v.parse::<f64>()
+                {
+                    fill_op = parsed;
+                } else if k == "stroke-opacity"
+                    && let Ok(parsed) = v.parse::<f64>()
+                {
+                    stroke_op = parsed;
+                }
+            }
+            style_decls.retain(|(k, _)| k != "fill-opacity" && k != "stroke-opacity");
+            style_decls.push(("fill-opacity".to_string(), format!("{:.6}", (fill_op * op).clamp(0.0, 1.0))));
+            style_decls.push(("stroke-opacity".to_string(), format!("{:.6}", (stroke_op * op).clamp(0.0, 1.0))));
+            cleaned = remove_xml_attr(&cleaned, "fill-opacity");
+            cleaned = remove_xml_attr(&cleaned, "stroke-opacity");
+            let style_str: String = style_decls
+                .iter()
+                .map(|(k, v)| format!("{k}:{v}"))
+                .collect::<Vec<_>>()
+                .join(";");
+            out.push_str("<tspan");
+            out.push_str(&cleaned);
+            out.push_str(" style=\"");
+            out.push_str(&style_str);
+            out.push('"');
+            if self_closing {
+                out.push('/');
+            }
+            out.push('>');
+        } else {
+            out.push_str(&svg[tag_start..=tag_end]);
+        }
+        pos = tag_end + 1;
+    }
+    out.push_str(&svg[pos..]);
+    out
+}
+
+/// Applies parent `<text textLength="..." lengthAdjust="spacingAndGlyphs">` across child `<tspan>`s,
+/// which `usvg` ignores because it only checks `textLength` on leaf `<tspan>` elements.
+fn rewrite_text_length_with_tspans(
+    svg: &str,
+    opt: &usvg::Options,
+    resolvers: &usvg::Resolvers,
+) -> String {
+    if !svg.contains("textLength=") || !svg.contains("<tspan") {
+        return svg.to_string();
+    }
+    let Some(svg_open_end) = svg.find("<svg").and_then(|s| svg[s..].find('>').map(|e| s + e + 1)) else {
+        return svg.to_string();
+    };
+    let svg_open = &svg[..svg_open_end];
+    let mut out = String::with_capacity(svg.len() + 64);
+    let mut pos = 0usize;
+    while let Some(rel) = svg[pos..].find("<text") {
+        let start = pos + rel;
+        let next = svg.as_bytes().get(start + 5).copied().unwrap_or(0);
+        if !matches!(next, b' ' | b'\t' | b'\n' | b'\r' | b'>') {
+            out.push_str(&svg[pos..start + 5]);
+            pos = start + 5;
+            continue;
+        }
+        let Some(open_end_rel) = svg[start..].find('>') else { break };
+        let open_end = start + open_end_rel;
+        let Some(close_rel) = svg[open_end + 1..].find("</text>") else { break };
+        let close_end = open_end + 1 + close_rel + 7;
+        let open_tag = &svg[start..=open_end];
+        let inner = &svg[open_end + 1..open_end + 1 + close_rel];
+
+        let target_len = find_xml_attr(open_tag, "textLength")
+            .and_then(|(_, _, v)| v.trim().trim_end_matches("px").parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.5);
+        let is_spacing_and_glyphs = find_xml_attr(open_tag, "lengthAdjust")
+            .is_some_and(|(_, _, v)| v.trim().eq_ignore_ascii_case("spacingAndGlyphs"));
+
+        if let Some(target) = target_len
+            && is_spacing_and_glyphs
+            && inner.contains("<tspan")
+        {
+            let x = find_xml_attr(open_tag, "x")
+                .and_then(|(_, _, v)| v.split_whitespace().next()?.trim_end_matches("px").parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0);
+            let stripped_open = remove_xml_attr(&remove_xml_attr(open_tag, "textLength"), "lengthAdjust");
+            let probe_svg = format!("{svg_open}{stripped_open}{inner}</text></svg>");
+            if let Ok(probe_tree) = usvg::Tree::from_str(&probe_svg, opt, resolvers)
+                && let Some(bbox) = probe_tree.root().abs_layer_bounding_box()
+            {
+                let natural_w = f64::from(bbox.width());
+                if natural_w > 1.0 {
+                    let sx = (target / natural_w).clamp(0.05, 20.0);
+                    let scale_tx = format!("translate({x:.3} 0) scale({sx:.6} 1) translate({:.3} 0)", -x);
+                    let new_open = if let Some((_, _, existing)) = find_xml_attr(&stripped_open, "transform") {
+                        let without_tx = remove_xml_attr(&stripped_open, "transform");
+                        let base = &without_tx[..without_tx.len() - 1];
+                        format!("{base} transform=\"{existing} {scale_tx}\">")
+                    } else {
+                        let base = &stripped_open[..stripped_open.len() - 1];
+                        format!("{base} transform=\"{scale_tx}\">")
+                    };
+                    out.push_str(&svg[pos..start]);
+                    out.push_str(&new_open);
+                    out.push_str(inner);
+                    out.push_str("</text>");
+                    pos = close_end;
+                    continue;
+                }
+            }
+        }
+        out.push_str(&svg[pos..close_end]);
+        pos = close_end;
+    }
+    out.push_str(&svg[pos..]);
+    out
+}
+
 /// Rasterizes inline SVG markup via `resvg` into a straight-alpha [`ImageF32`] plus its top-left offset
 /// in CSS pixels relative to the `<svg>` box.
 pub fn rasterize_svg_resvg(
@@ -489,11 +717,6 @@ pub fn rasterize_svg_resvg(
         system: system_resolver(),
     };
 
-    let s1 = strip_root_container_css(markup);
-    let s2 = ensure_svg_root(&s1, css_w, css_h, current_color);
-    let s3 = rewrite_color_mix(&s2);
-    let prepared = rewrite_inline_drop_shadows(&s3);
-
     let default_size = usvg::Size::from_wh((css_w as f32).max(1.0), (css_h as f32).max(1.0))
         .unwrap_or_else(|| usvg::Options::default().default_size);
     let opt = usvg::Options {
@@ -506,6 +729,13 @@ pub fn rasterize_svg_resvg(
         font: &resolver,
         ..usvg::Resolvers::default()
     };
+
+    let s1 = strip_root_container_css(markup);
+    let s2 = ensure_svg_root(&s1, css_w, css_h, current_color);
+    let s3 = rewrite_color_mix(&s2);
+    let s4 = rewrite_inline_drop_shadows(&s3);
+    let s5 = rewrite_text_length_with_tspans(&s4, &opt, &resolvers);
+    let prepared = rewrite_tspan_opacity(&s5);
 
     let tree = usvg::Tree::from_str(&prepared, &opt, &resolvers)
         .map_err(|e| format!("resvg parse failed: {e}"))?;
@@ -560,4 +790,27 @@ pub fn rasterize_svg_resvg(
     }
 
     Ok((img, [min_x, min_y]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrites_tspan_opacity_to_fill_and_stroke_opacity() {
+        let svg = r##"<svg width="200" height="80"><text x="10" y="50" fill="#fff" stroke="#fff" stroke-width="2"><tspan opacity="1" style="opacity:1;">Hi </tspan><tspan opacity="0" style="opacity:0;">Hidden</tspan></text></svg>"##;
+        let out = rewrite_tspan_opacity(svg);
+        assert!(!out.contains("opacity=\"0\""), "{out}");
+        assert!(!out.contains("style=\"opacity:0"), "{out}");
+        assert!(out.contains("fill-opacity:0.000000;stroke-opacity:0.000000"), "{out}");
+        assert!(out.contains("fill-opacity:1.000000;stroke-opacity:1.000000"), "{out}");
+    }
+
+    #[test]
+    fn tspan_zero_opacity_is_invisible_when_rasterized() {
+        let svg = r##"<svg width="200" height="80"><text x="10" y="60" font-size="48" fill="#ffffff" stroke="#ffffff" stroke-width="2"><tspan opacity="0" style="opacity:0;">OOOOO</tspan></text></svg>"##;
+        let (img, _) = rasterize_svg_resvg(svg, 200.0, 80.0, 1.0, false, [1.0; 4]).expect("rasterize");
+        let max_a = img.data.chunks_exact(4).map(|p| p[3]).fold(0.0f32, f32::max);
+        assert!(max_a < 1e-4, "expected fully transparent image, got max alpha {max_a}");
+    }
 }

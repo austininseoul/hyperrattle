@@ -419,6 +419,17 @@ impl FontLibrary {
         self.faces.iter().any(|f| f.family_norm == norm)
     }
 
+    /// Returns true if `family` matches a dynamically registered `@font-face` alias.
+    pub fn has_custom_family(&self, family: &str) -> bool {
+        let norm = normalize_family(family);
+        if norm.is_empty() {
+            return false;
+        }
+        self.custom_faces
+            .read()
+            .is_ok_and(|guard| guard.iter().any(|f| f.family_norm == norm))
+    }
+
     /// Returns the heaviest loaded weight for `family` (checking dynamic `@font-face` aliases first).
     pub fn heaviest_weight(&self, family: &str) -> Option<u16> {
         let norm = normalize_family(family);

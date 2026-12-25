@@ -79,6 +79,9 @@ pub fn embolden(style: &ComputedStyle) -> Option<Embolden> {
     const MONO_SPAN: f64 = 0.655;
     const CAP: f64 = 0.73;
     let family = normalize(&engine_font_family(&style.font_family));
+    if global_font_library().has_custom_family(&family) {
+        return None;
+    }
     let missing = style.font_weight.min(900).checked_sub(heaviest_face(&family)).filter(|w| *w >= 50)?;
     let mono = is_monospace(&family);
     let stem = f64::from(missing) / 100.0 * if mono { MONO_STEP } else { SANS_STEP };
@@ -198,10 +201,14 @@ impl AdvanceCache {
             let family = engine_font_family(&style.font_family);
             let face_style = engine_font_style(style.font_weight, style.italic);
             let (ascent, descent, _) = global_font_library().line_metrics(&family, &face_style, 1.0);
-            let heaviest = heaviest_face(&normalize(&family));
-            let missing = style.font_weight.min(900).saturating_sub(heaviest);
-            let extrapolate =
-                if heaviest > 400 { f64::from(missing) / f64::from(heaviest - 400) } else { 0.0 };
+            let norm_fam = normalize(&family);
+            let extrapolate = if global_font_library().has_custom_family(&norm_fam) {
+                0.0
+            } else {
+                let heaviest = heaviest_face(&norm_fam);
+                let missing = style.font_weight.min(900).saturating_sub(heaviest);
+                if heaviest > 400 { f64::from(missing) / f64::from(heaviest - 400) } else { 0.0 }
+            };
             self.faces.push(FaceCache {
                 extrapolate,
                 css_family: style.font_family.clone(),

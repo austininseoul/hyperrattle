@@ -620,7 +620,7 @@ fn outline_stroke(uid: &mut u64, style: &ComputedStyle, geom: &Geom, run: &mut V
     run.push(group(uid, "Outline", vec![shape, stroke]));
 }
 
-/// Paints a CSS `mask-image` gradient as a standalone shape layer for Alpha Track Matte compositing.
+/// Paints a CSS `mask-image` gradient or image URL as a standalone layer for Alpha Track Matte compositing.
 pub(crate) fn paint_gradient_mask_layer(
     cx: &mut PaintCx<'_>,
     el: &HfElement,
@@ -632,10 +632,27 @@ pub(crate) fn paint_gradient_mask_layer(
     if b[2] <= 0.0 || b[3] <= 0.0 {
         return None;
     }
+    let size = style
+        .raw
+        .get("mask-size")
+        .or_else(|| style.raw.get("-webkit-mask-size"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "auto".to_string());
+    let ctx = UnitCtx { font_size: style.font_size, ..UnitCtx::default() };
+    let position = style
+        .raw
+        .get("mask-position")
+        .or_else(|| style.raw.get("-webkit-mask-position"))
+        .and_then(|raw| {
+            let toks = crate::css::values::split_top_level(raw, ' ');
+            crate::css::values::parse_position(&toks, &ctx)
+        })
+        .unwrap_or([LenPct::ZERO; 2]);
     let layer = BgLayer {
         image: image.clone(),
-        position: [LenPct::ZERO; 2],
-        size: "auto".to_string(),
+        position,
+        size,
         repeat: false,
     };
     let mut run = Vec::new();

@@ -1062,6 +1062,17 @@ impl Cascade<'_> {
                 }
             }
         }
+        if matches!(dom.tag(n), "svg" | "g" | "text" | "tspan" | "textpath") {
+            for name in ["font-size", "letter-spacing"] {
+                if let Some(v) = dom.attr(n, name).map(str::trim).filter(|s| !s.is_empty()) {
+                    let px = v.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| format!("{v}px"));
+                    own.apply(name, px.as_deref().unwrap_or(v), false, parent_raw, &ua);
+                }
+            }
+            if let Some(v) = dom.attr(n, "font-family").map(str::trim).filter(|s| !s.is_empty()) {
+                own.apply("font-family", v, false, parent_raw, &ua);
+            }
+        }
         for d in decls.iter().filter(|d| !d.name.starts_with("--")) {
             if find_var(&d.value).is_none() {
                 own.apply(&d.name, &d.value, false, parent_raw, &ua);
@@ -1922,5 +1933,15 @@ mod tests {
         }
         let t = map.styles.iter().flatten().find(|s| s.background_clip_text).unwrap();
         assert_eq!((t.color[3], t.italic, t.transform.rotation.round()), (0.0, true, 15.0));
+    }
+
+    #[test]
+    fn svg_font_size_attribute_resolves_em_letter_spacing() {
+        let s = style_of(
+            r#"<svg width="400" height="200"><text id="t" font-family="Helvetica" font-size="200" style="letter-spacing:-0.05em">Hi</text></svg>"#,
+            "t",
+        );
+        assert!((s.font_size - 200.0).abs() < 0.01, "font_size={}", s.font_size);
+        assert!((s.letter_spacing - (-10.0)).abs() < 0.01, "letter_spacing={}", s.letter_spacing);
     }
 }
