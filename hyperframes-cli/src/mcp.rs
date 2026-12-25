@@ -534,6 +534,7 @@ mod tests {
     fn asset_references_stay_inside_the_read_roots() -> Result<(), Box<dyn std::error::Error>> {
         let root = std::env::temp_dir().join(format!("hf-mcp-assets-{}", std::process::id()));
         std::fs::create_dir_all(root.join("assets"))?;
+        #[cfg(unix)]
         std::os::unix::fs::symlink("/etc", root.join("assets/link"))?;
         let io = IoPolicy::confined(&root, &root)?;
         let check = |src: &str, background: &str| -> Result<Result<(), HfError>, Box<dyn std::error::Error>> {
@@ -547,7 +548,10 @@ mod tests {
         for ok in ["assets/logo.png", "https://example.com/a.png", "data:image/png;base64,AA=="] {
             assert_eq!(check(ok, "url('assets/bg.png')")?, Ok(()), "{ok}");
         }
-        for bad in ["../../etc/passwd", "/etc/passwd", "file:///etc/passwd", "assets/link/passwd", "%2e%2e/x.png"] {
+        let mut bad_paths = vec!["../../etc/passwd", "/etc/passwd", "file:///etc/passwd", "%2e%2e/x.png"];
+        #[cfg(unix)]
+        bad_paths.push("assets/link/passwd");
+        for bad in bad_paths {
             assert_eq!(check(bad, "")?.map_err(|e| e.code), Err("access-denied".to_string()), "{bad}");
             let css = format!("#fff url(\"{bad}\") no-repeat");
             assert_eq!(check("", &css)?.map_err(|e| e.code), Err("access-denied".to_string()), "{css}");

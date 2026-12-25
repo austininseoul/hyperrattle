@@ -52,6 +52,11 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: workspace-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - name: Install Vulkan software ICD (lavapipe) for Linux GPU compute tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
       - name: Run workspace tests (rust-engine, hyperframes-bridge, hyperframes-cli, hyperframes-server)
         run: cargo test --workspace
       - name: Run strict clippy on HyperFrames crates
