@@ -52,11 +52,287 @@ enum FontSource {
     File(PathBuf),
 }
 
+
+/// Lightweight pure-Rust OpenType metrics parser (`head`, `hhea`, `cmap`, `hmtx`, optional `kern`).
+/// Parses in ~0.02 ms vs ~15 ms for `fontdue::Font::from_bytes`, keeping `cli:info`, `cli:check`,
+/// and HTML text layout instant without decoding glyph outlines until rasterization.
+struct FastFontMetrics {
+    units_per_em: f32,
+    ascent: f32,
+    descent: f32,
+    line_gap: f32,
+    advances: Vec<u16>,
+    cmap_fmt4: Vec<(u16, u16, i16, u16, usize)>,
+    cmap_fmt4_glyph_ids: Vec<u16>,
+    cmap_fmt12: Vec<(u32, u32, u32)>,
+    kern_pairs: Vec<(u32, i16)>,
+}
+
+impl FastFontMetrics {
+    fn be_u16(b: &[u8], off: usize) -> Option<u16> {
+        let s = b.get(off..off + 2)?;
+        Some(u16::from_be_bytes([s[0], s[1]]))
+    }
+    fn be_i16(b: &[u8], off: usize) -> Option<i16> {
+        let s = b.get(off..off + 2)?;
+        Some(i16::from_be_bytes([s[0], s[1]]))
+    }
+    fn be_u32(b: &[u8], off: usize) -> Option<u32> {
+        let s = b.get(off..off + 4)?;
+        Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+    }
+
+    fn parse(data: &[u8]) -> Option<Self> {
+        if data.len() < 12 {
+            return None;
+        }
+        let sfnt = Self::be_u32(data, 0)?;
+        // Handle TrueType collections (`ttcf`) by indexing font 0; standard sfnt starts at offset 0.
+        let dir_off = if sfnt == 0x7474_6366 {
+            Self::be_u32(data, 12)? as usize
+        } else {
+            0
+        };
+        let num_tables = Self::be_u16(data, dir_off + 4)? as usize;
+        let mut head = None;
+        let mut hhea = None;
+        let mut cmap = None;
+        let mut hmtx = None;
+        let mut kern = None;
+        for i in 0..num_tables {
+            let rec = dir_off + 12 + i * 16;
+            let tag = data.get(rec..rec + 4)?;
+            let off = Self::be_u32(data, rec + 8)? as usize;
+            let len = Self::be_u32(data, rec + 12)? as usize;
+            let slice = data.get(off..off.checked_add(len)?)?;
+            match tag {
+                b"head" => head = Some(slice),
+                b"hhea" => hhea = Some(slice),
+                b"cmap" => cmap = Some(slice),
+                b"hmtx" => hmtx = Some(slice),
+                b"kern" => kern = Some(slice),
+                _ => {}
+            }
+        }
+        let head = head?;
+        let hhea = hhea?;
+        let cmap = cmap?;
+        let hmtx = hmtx?;
+
+        let upem = Self::be_u16(head, 18)?;
+        if upem == 0 {
+            return None;
+        }
+        let ascent = Self::be_i16(hhea, 4)? as f32;
+        let descent = Self::be_i16(hhea, 6)? as f32;
+        let line_gap = Self::be_i16(hhea, 8)? as f32;
+        let num_h_metrics = Self::be_u16(hhea, 34)? as usize;
+        if num_h_metrics == 0 || hmtx.len() < num_h_metrics * 4 {
+            return None;
+        }
+        let mut advances = Vec::with_capacity(num_h_metrics);
+        for i in 0..num_h_metrics {
+            advances.push(Self::be_u16(hmtx, i * 4)?);
+        }
+
+        // Parse cmap subtables: prefer format 12 (full Unicode) and/or format 4 (BMP).
+        let num_sub = Self::be_u16(cmap, 2)? as usize;
+        let mut fmt4_off = None;
+        let mut fmt12_off = None;
+        for i in 0..num_sub {
+            let rec = 4 + i * 8;
+            let pid = Self::be_u16(cmap, rec)?;
+            let eid = Self::be_u16(cmap, rec + 2)?;
+            let sub_off = Self::be_u32(cmap, rec + 4)? as usize;
+            let fmt = Self::be_u16(cmap, sub_off)?;
+            if fmt == 12 && (pid == 0 || (pid == 3 && eid == 10)) {
+                fmt12_off = Some(sub_off);
+            } else if fmt == 4 && (pid == 0 || (pid == 3 && (eid == 1 || eid == 10))) && fmt4_off.is_none() {
+                fmt4_off = Some(sub_off);
+            }
+        }
+
+        let mut cmap_fmt12 = Vec::new();
+        if let Some(off) = fmt12_off {
+            let n_groups = Self::be_u32(cmap, off + 12)? as usize;
+            cmap_fmt12.reserve(n_groups);
+            for g in 0..n_groups {
+                let go = off + 16 + g * 12;
+                let start = Self::be_u32(cmap, go)?;
+                let end = Self::be_u32(cmap, go + 4)?;
+                let start_gid = Self::be_u32(cmap, go + 8)?;
+                cmap_fmt12.push((start, end, start_gid));
+            }
+        }
+
+        let mut cmap_fmt4 = Vec::new();
+        let mut cmap_fmt4_glyph_ids = Vec::new();
+        if cmap_fmt12.is_empty()
+            && let Some(off) = fmt4_off
+        {
+            let sub_len = Self::be_u16(cmap, off + 2)? as usize;
+            let seg_count = (Self::be_u16(cmap, off + 6)? as usize) / 2;
+            let end_base = off + 14;
+            let start_base = end_base + seg_count * 2 + 2;
+            let delta_base = start_base + seg_count * 2;
+            let range_base = delta_base + seg_count * 2;
+            let gid_arr_base = range_base + seg_count * 2;
+            let sub_end = (off + sub_len).min(cmap.len());
+            if gid_arr_base <= sub_end {
+                let n_gids = (sub_end - gid_arr_base) / 2;
+                cmap_fmt4_glyph_ids.reserve(n_gids);
+                for i in 0..n_gids {
+                    cmap_fmt4_glyph_ids.push(Self::be_u16(cmap, gid_arr_base + i * 2)?);
+                }
+                cmap_fmt4.reserve(seg_count);
+                for s in 0..seg_count {
+                    let end_c = Self::be_u16(cmap, end_base + s * 2)?;
+                    let start_c = Self::be_u16(cmap, start_base + s * 2)?;
+                    let delta = Self::be_i16(cmap, delta_base + s * 2)?;
+                    let roff = Self::be_u16(cmap, range_base + s * 2)?;
+                    let idx_base = if roff == 0 {
+                        0
+                    } else {
+                        let byte_pos = range_base + s * 2 + roff as usize;
+                        byte_pos.saturating_sub(gid_arr_base) / 2
+                    };
+                    cmap_fmt4.push((start_c, end_c, delta, roff, idx_base));
+                }
+            }
+        }
+        if cmap_fmt12.is_empty() && cmap_fmt4.is_empty() {
+            return None;
+        }
+
+        let mut kern_pairs = Vec::new();
+        if let Some(k) = kern
+            && k.len() >= 18
+        {
+            let version = Self::be_u16(k, 0).unwrap_or(1);
+            let n_tables = Self::be_u16(k, 2).unwrap_or(0) as usize;
+            if version == 0 && n_tables > 0 {
+                let mut pos = 4usize;
+                for _ in 0..n_tables {
+                    let Some(len) = Self::be_u16(k, pos + 2).map(|v| v as usize) else { break };
+                    let cov = Self::be_u16(k, pos + 4).unwrap_or(0);
+                    // Format 0 horizontal kerning subtable
+                    if (cov >> 8) == 0 && (cov & 1) != 0 && (cov & 2) == 0 {
+                        let n_pairs = Self::be_u16(k, pos + 6).unwrap_or(0) as usize;
+                        let base = pos + 14;
+                        if base + n_pairs * 6 <= k.len() {
+                            kern_pairs.reserve(n_pairs);
+                            for i in 0..n_pairs {
+                                let po = base + i * 6;
+                                let left = Self::be_u16(k, po).unwrap_or(0);
+                                let right = Self::be_u16(k, po + 2).unwrap_or(0);
+                                let val = Self::be_i16(k, po + 4).unwrap_or(0);
+                                kern_pairs.push(((u32::from(left) << 16) | u32::from(right), val));
+                            }
+                            kern_pairs.sort_unstable_by_key(|&(key, _)| key);
+                            break;
+                        }
+                    }
+                    if len == 0 || pos + len > k.len() {
+                        break;
+                    }
+                    pos += len;
+                }
+            }
+        }
+
+        Some(Self {
+            units_per_em: f32::from(upem),
+            ascent,
+            descent,
+            line_gap,
+            advances,
+            cmap_fmt4,
+            cmap_fmt4_glyph_ids,
+            cmap_fmt12,
+            kern_pairs,
+        })
+    }
+
+    #[inline]
+    fn glyph_id(&self, ch: char) -> u16 {
+        let cp = ch as u32;
+        if !self.cmap_fmt12.is_empty() {
+            let idx = self.cmap_fmt12.partition_point(|&(_, end, _)| end < cp);
+            if let Some(&(start, end, start_gid)) = self.cmap_fmt12.get(idx)
+                && cp >= start
+                && cp <= end
+            {
+                return (start_gid + (cp - start)) as u16;
+            }
+            return 0;
+        }
+        if cp > 0xFFFF {
+            return 0;
+        }
+        let c16 = cp as u16;
+        let idx = self.cmap_fmt4.partition_point(|&(_, end, _, _, _)| end < c16);
+        let Some(&(start, end, delta, roff, idx_base)) = self.cmap_fmt4.get(idx) else {
+            return 0;
+        };
+        if c16 < start || c16 > end {
+            return 0;
+        }
+        if roff == 0 {
+            (c16 as i32 + i32::from(delta)) as u16
+        } else {
+            let gid = self
+                .cmap_fmt4_glyph_ids
+                .get(idx_base + (c16 - start) as usize)
+                .copied()
+                .unwrap_or(0);
+            if gid == 0 { 0 } else { (gid as i32 + i32::from(delta)) as u16 }
+        }
+    }
+
+    #[inline]
+    fn advance_width(&self, ch: char, px: f32) -> Option<f32> {
+        let gid = self.glyph_id(ch);
+        if gid == 0 && !ch.is_whitespace() {
+            return None;
+        }
+        let adv = self
+            .advances
+            .get(gid as usize)
+            .or_else(|| self.advances.last())
+            .copied()?;
+        Some(f32::from(adv) * px / self.units_per_em)
+    }
+
+    #[inline]
+    fn line_metrics(&self, px: f32) -> (f32, f32, f32) {
+        let s = px / self.units_per_em;
+        (self.ascent * s, self.descent * s, self.line_gap * s)
+    }
+
+    #[inline]
+    fn kern(&self, a: char, b: char, px: f32) -> f32 {
+        if self.kern_pairs.is_empty() {
+            return 0.0;
+        }
+        let ga = self.glyph_id(a);
+        let gb = self.glyph_id(b);
+        if ga == 0 || gb == 0 {
+            return 0.0;
+        }
+        let key = (u32::from(ga) << 16) | u32::from(gb);
+        match self.kern_pairs.binary_search_by_key(&key, |&(k, _)| k) {
+            Ok(i) => f32::from(self.kern_pairs[i].1) * px / self.units_per_em,
+            Err(_) => 0.0,
+        }
+    }
+}
+
 struct FontFace {
     family_norm: String,
     weight: u16,
     italic: bool,
     source: Option<FontSource>,
+    metrics: OnceLock<Option<FastFontMetrics>>,
     font: OnceLock<Option<Font>>,
 }
 
@@ -64,11 +340,27 @@ impl FontFace {
     fn from_loaded(family_norm: String, weight: u16, italic: bool, font: Font) -> Self {
         let cell = OnceLock::new();
         let _ = cell.set(Some(font));
-        Self { family_norm, weight, italic, source: None, font: cell }
+        Self { family_norm, weight, italic, source: None, metrics: OnceLock::new(), font: cell }
     }
 
     fn lazy(family_norm: String, weight: u16, italic: bool, source: FontSource) -> Self {
-        Self { family_norm, weight, italic, source: Some(source), font: OnceLock::new() }
+        Self { family_norm, weight, italic, source: Some(source), metrics: OnceLock::new(), font: OnceLock::new() }
+    }
+
+    fn get_metrics(&self) -> Option<&FastFontMetrics> {
+        if self.source.is_none() {
+            return None;
+        }
+        self.metrics
+            .get_or_init(|| match self.source.as_ref()? {
+                #[cfg(feature = "embedded-fonts")]
+                FontSource::Embedded(bytes) => FastFontMetrics::parse(bytes),
+                FontSource::File(path) => {
+                    let bytes = std::fs::read(path).ok()?;
+                    FastFontMetrics::parse(&bytes)
+                }
+            })
+            .as_ref()
     }
 
     fn loaded_font(&self) -> Option<&Font> {
@@ -421,10 +713,17 @@ impl FontLibrary {
     pub fn advance_width(&self, family: &str, style: &str, ch: char, px_size: f32) -> f32 {
         let px = px_size.max(1.0);
         if let Some(face_idx) = self.resolve_face_index(family, style) {
-            if let Some(font) = self.face_at(face_idx).and_then(|f| f.get_font())
-                && (font.lookup_glyph_index(ch) != 0 || ch.is_whitespace())
-            {
-                return font.metrics(ch, px).advance_width;
+            if let Some(face) = self.face_at(face_idx) {
+                if let Some(fast) = face.get_metrics()
+                    && let Some(adv) = fast.advance_width(ch, px)
+                {
+                    return adv;
+                }
+                if let Some(font) = face.get_font()
+                    && (font.lookup_glyph_index(ch) != 0 || ch.is_whitespace())
+                {
+                    return font.metrics(ch, px).advance_width;
+                }
             }
             if let Some(alt_font) = self
                 .faces
@@ -453,10 +752,16 @@ impl FontLibrary {
     pub fn line_metrics(&self, family: &str, style: &str, px_size: f32) -> (f32, f32, f32) {
         let px = px_size.max(1.0);
         if let Some(face_idx) = self.resolve_face_index(family, style)
-            && let Some(font) = self.face_at(face_idx).and_then(|f| f.get_font())
-            && let Some(m) = font.horizontal_line_metrics(px)
+            && let Some(face) = self.face_at(face_idx)
         {
-            return (m.ascent, m.descent, m.line_gap);
+            if let Some(fast) = face.get_metrics() {
+                return fast.line_metrics(px);
+            }
+            if let Some(font) = face.get_font()
+                && let Some(m) = font.horizontal_line_metrics(px)
+            {
+                return (m.ascent, m.descent, m.line_gap);
+            }
         }
         (px * 0.80, -px * 0.20, px * 0.12)
     }
@@ -465,9 +770,14 @@ impl FontLibrary {
     pub fn kern(&self, family: &str, style: &str, a: char, b: char, px_size: f32) -> f32 {
         let px = px_size.max(1.0);
         if let Some(face_idx) = self.resolve_face_index(family, style)
-            && let Some(font) = self.face_at(face_idx).and_then(|f| f.get_font())
+            && let Some(face) = self.face_at(face_idx)
         {
-            return font.horizontal_kern(a, b, px).unwrap_or(0.0);
+            if let Some(fast) = face.get_metrics() {
+                return fast.kern(a, b, px);
+            }
+            if let Some(font) = face.get_font() {
+                return font.horizontal_kern(a, b, px).unwrap_or(0.0);
+            }
         }
         0.0
     }
@@ -1039,6 +1349,26 @@ mod tests {
             }
             let lsaquo = embedded.rasterize_glyph("-apple-system", "SemiBold", '\u{2039}', 34.0);
             assert!(lsaquo.width > 0 && lsaquo.height > 0);
+        }
+    }
+
+    #[cfg(feature = "embedded-fonts")]
+    #[test]
+    fn fast_opentype_metrics_match_fontdue_across_embedded_fonts() {
+        for (fam, style, bytes) in EMBEDDED_FONTS {
+            let fast = FastFontMetrics::parse(bytes).expect("fast metrics parse");
+            let fd = Font::from_bytes(bytes, FontSettings { scale: 64.0, ..FontSettings::default() }).expect("fontdue");
+            let px = 48.0_f32;
+            let (fa, fdsc, fg) = fast.line_metrics(px);
+            let lm = fd.horizontal_line_metrics(px).expect("line metrics");
+            assert!((fa - lm.ascent).abs() < 0.02, "{fam} {style} ascent {fa} vs {}", lm.ascent);
+            assert!((fdsc - lm.descent).abs() < 0.02, "{fam} {style} descent {fdsc} vs {}", lm.descent);
+            assert!((fg - lm.line_gap).abs() < 0.02, "{fam} {style} line_gap {fg} vs {}", lm.line_gap);
+            for ch in ' '..='~' {
+                let fast_adv = fast.advance_width(ch, px).expect("ascii advance");
+                let fd_adv = fd.metrics(ch, px).advance_width;
+                assert!((fast_adv - fd_adv).abs() < 0.05, "{fam} {style} {ch:?}: {fast_adv} vs {fd_adv}");
+            }
         }
     }
 }

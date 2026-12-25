@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 
 use crate::commands::CommandSpec;
 use std::sync::atomic::AtomicU64;
-#[cfg(feature = "craft-codecs")]
 use crate::compositor::{frame_state_fingerprint, render_comp_frame_to_yuv_with_plan};
 use crate::compositor::{RenderOptions, build_batch_render_plan, render_comp_frame, render_comp_frame_with_plan, render_comp_frames_batch};
 use crate::effects::{EffectContext, apply_effect, builtin_presets, effect_catalog};
@@ -1536,38 +1535,71 @@ pub fn render_video_streaming_project(
     let render_cpu_us = AtomicU64::new(0);
     let encode_cpu_us = AtomicU64::new(0);
 
-    let samples: Result<Vec<Vec<u8>>, String> = times
+    // Deduplicate identical hold frames (by (state_fingerprint, odd_idr_parity)) and reuse
+    // base_yuv dirty-rect rendering so intra-only skips both re-rendering and re-encoding holds.
+    let mut unique_jobs: Vec<(usize, bool)> = Vec::with_capacity(times.len());
+    let mut map_to_job: Vec<usize> = Vec::with_capacity(times.len());
+    if let Some(ref p) = plan {
+        let mut seen: HashMap<(u64, u64, bool), usize> = HashMap::with_capacity(times.len());
+        for (idx, &t) in times.iter().enumerate() {
+            let odd = (idx & 1) != 0;
+            if let Some((h1, h2)) = frame_state_fingerprint(project, comp_id, t, opts, p) {
+                if let Some(&jid) = seen.get(&(h1, h2, odd)) {
+                    map_to_job.push(jid);
+                } else {
+                    let jid = unique_jobs.len();
+                    seen.insert((h1, h2, odd), jid);
+                    unique_jobs.push((idx, odd));
+                    map_to_job.push(jid);
+                }
+            } else {
+                let jid = unique_jobs.len();
+                unique_jobs.push((idx, odd));
+                map_to_job.push(jid);
+            }
+        }
+    } else {
+        for idx in 0..times.len() {
+            unique_jobs.push((idx, (idx & 1) != 0));
+            map_to_job.push(idx);
+        }
+    }
+
+    let unique_nals: Result<Vec<Vec<u8>>, String> = unique_jobs
         .par_iter()
-        .enumerate()
         .map_init(
             || (H264Encoder::new(out_w, out_h, fps, qp), Some(ImageF32::new(out_w, out_h))),
-            |(enc, scratch), (idx, &t)| {
+            |(enc, scratch), &(idx, odd)| {
                 if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                     return Err("cancelled".to_string());
                 }
                 let t0 = Instant::now();
-                let frame = render_comp_frame_with_plan(
+                let (yuv, buf) = render_comp_frame_to_yuv_with_plan(
                     project,
                     comp_id,
-                    t,
+                    times[idx],
                     opts,
                     &effect_runner,
                     Some(&expr_eval),
                     plan.as_ref(),
-                    false,
                     scratch.take(),
                 );
                 render_cpu_us.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
 
                 let t1 = Instant::now();
-                let nal = enc.encode_f32(&frame.color.data, (idx & 1) != 0);
+                let nal = enc.encode_yuv420(&yuv, odd);
                 encode_cpu_us.fetch_add(t1.elapsed().as_micros() as u64, Ordering::Relaxed);
-                *scratch = Some(frame.color);
+                *scratch = Some(buf);
                 Ok(nal)
             },
         )
         .collect();
-    let samples = samples?;
+    let unique_nals = unique_nals?;
+    let samples: Vec<Vec<u8>> = if unique_nals.len() == times.len() {
+        unique_nals
+    } else {
+        map_to_job.into_iter().map(|j| unique_nals[j].clone()).collect()
+    };
 
     let mux_start = Instant::now();
     let bytes = mux_mp4_h264_samples(out_w, out_h, fps, &sps, &pps, &samples, audio)?;
