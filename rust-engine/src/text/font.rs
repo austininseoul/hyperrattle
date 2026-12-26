@@ -42,6 +42,7 @@ impl GlyphBitmap {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct GlyphCacheKey {
+    generation: u64,
     face_idx: usize,
     ch: char,
     px_tenths: u32,
@@ -51,6 +52,21 @@ enum FontSource {
     #[cfg(feature = "embedded-fonts")]
     Embedded(&'static [u8]),
     File(PathBuf),
+    Owned(std::sync::Arc<[u8]>),
+}
+
+/// Fast OpenType `(weight, italic)` metadata extraction without constructing a `fontdb` database.
+pub fn extract_opentype_weight_italic(bytes: &[u8]) -> (Option<u16>, Option<bool>) {
+    let (_, _, w, it) = extract_opentype_metadata(bytes);
+    (w, it)
+}
+
+fn hash_font_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.len().hash(&mut h);
+    bytes.hash(&mut h);
+    h.finish()
 }
 
 
@@ -155,10 +171,15 @@ impl FastFontMetrics {
 
         let mut cmap_fmt12 = Vec::new();
         if let Some(off) = fmt12_off {
-            let n_groups = Self::be_u32(cmap, off + 12)? as usize;
+            let n_groups = Self::be_u32(cmap, off.checked_add(12)?)? as usize;
+            let groups_start = off.checked_add(16)?;
+            let max_groups = cmap.len().saturating_sub(groups_start) / 12;
+            if n_groups > max_groups {
+                return None;
+            }
             cmap_fmt12.reserve(n_groups);
             for g in 0..n_groups {
-                let go = off + 16 + g * 12;
+                let go = groups_start + g * 12;
                 let start = Self::be_u32(cmap, go)?;
                 let end = Self::be_u32(cmap, go + 4)?;
                 let start_gid = Self::be_u32(cmap, go + 8)?;
@@ -334,12 +355,14 @@ struct FontFace {
     family_aliases: Vec<String>,
     weight: u16,
     italic: bool,
+    bytes_hash: u64,
     source: Option<FontSource>,
     metrics: OnceLock<Option<FastFontMetrics>>,
     font: OnceLock<Option<Font>>,
 }
 
 impl FontFace {
+    #[allow(dead_code)]
     fn from_loaded_with_aliases(
         family_norm: String,
         face_aliases: Vec<String>,
@@ -356,6 +379,7 @@ impl FontFace {
             family_aliases,
             weight,
             italic,
+            bytes_hash: 0,
             source: None,
             metrics: OnceLock::new(),
             font: cell,
@@ -376,8 +400,34 @@ impl FontFace {
             family_aliases,
             weight,
             italic,
+            bytes_hash: 0,
             source: Some(source),
             metrics: OnceLock::new(),
+            font: OnceLock::new(),
+        }
+    }
+
+    fn lazy_custom(
+        family_norm: String,
+        weight: u16,
+        italic: bool,
+        bytes_hash: u64,
+        bytes: std::sync::Arc<[u8]>,
+        parsed_metrics: Option<FastFontMetrics>,
+    ) -> Self {
+        let mcell = OnceLock::new();
+        if let Some(m) = parsed_metrics {
+            let _ = mcell.set(Some(m));
+        }
+        Self {
+            face_aliases: vec![family_norm.clone()],
+            family_aliases: Vec::new(),
+            family_norm,
+            weight,
+            italic,
+            bytes_hash,
+            source: Some(FontSource::Owned(bytes)),
+            metrics: mcell,
             font: OnceLock::new(),
         }
     }
@@ -397,6 +447,7 @@ impl FontFace {
                     let bytes = std::fs::read(path).ok()?;
                     FastFontMetrics::parse(&bytes)
                 }
+                FontSource::Owned(bytes) => FastFontMetrics::parse(bytes),
             })
             .as_ref()
     }
@@ -420,6 +471,7 @@ impl FontFace {
                         let bytes = std::fs::read(path).ok()?;
                         Font::from_bytes(bytes, settings).ok()
                     }
+                    FontSource::Owned(bytes) => Font::from_bytes(bytes.as_ref(), settings).ok(),
                 }
             })
             .as_ref()
@@ -743,50 +795,46 @@ impl FontLibrary {
         let (_, _, ot_weight, ot_italic) = extract_opentype_metadata(bytes);
         let weight = weight.or(ot_weight).unwrap_or(400);
         let italic = italic.or(ot_italic).unwrap_or(false);
+        let bhash = hash_font_bytes(bytes);
         if let Ok(guard) = self.custom_faces.read()
-            && guard.iter().any(|f| f.family_norm == alias_norm && f.weight == weight && f.italic == italic)
+            && guard
+                .iter()
+                .any(|f| f.family_norm == alias_norm && f.weight == weight && f.italic == italic && f.bytes_hash == bhash)
         {
             return true;
         }
-        let settings = FontSettings {
-            collection_index: 0,
-            scale: 64.0,
-            ..FontSettings::default()
-        };
-        let Ok(font) = Font::from_bytes(bytes, settings) else {
-            return false;
-        };
+        let parsed_metrics = FastFontMetrics::parse(bytes);
+        if parsed_metrics.is_none() {
+            let settings = FontSettings {
+                collection_index: 0,
+                scale: 64.0,
+                ..FontSettings::default()
+            };
+            if Font::from_bytes(bytes, settings).is_err() {
+                return false;
+            }
+        }
+        let owned: std::sync::Arc<[u8]> = std::sync::Arc::from(bytes);
+        let face = FontFace::lazy_custom(alias_norm.clone(), weight, italic, bhash, owned, parsed_metrics);
         if let Ok(mut guard) = self.custom_faces.write() {
             if let Some(slot) = guard
                 .iter_mut()
                 .find(|f| f.family_norm == alias_norm && f.weight == weight && f.italic == italic)
             {
-                *slot = FontFace::from_loaded_with_aliases(
-                    alias_norm.clone(),
-                    vec![alias_norm],
-                    Vec::new(),
-                    weight,
-                    italic,
-                    font,
-                );
+                *slot = face;
+                self.generation.fetch_add(1, Ordering::Release);
                 if let Ok(mut cache) = self.cache.write() {
                     cache.clear();
                 }
             } else {
                 if guard.len() >= MAX_CUSTOM_FACES {
                     guard.remove(0);
+                    self.generation.fetch_add(1, Ordering::Release);
                     if let Ok(mut cache) = self.cache.write() {
                         cache.clear();
                     }
                 }
-                guard.push(FontFace::from_loaded_with_aliases(
-                    alias_norm.clone(),
-                    vec![alias_norm],
-                    Vec::new(),
-                    weight,
-                    italic,
-                    font,
-                ));
+                guard.push(face);
             }
             self.generation.fetch_add(1, Ordering::Release);
             true
@@ -869,12 +917,23 @@ impl FontLibrary {
         if norm.is_empty() {
             return None;
         }
+        let matches_face = |f: &FontFace| {
+            f.family_norm == norm
+                || f.family_aliases.iter().any(|a| a == &norm)
+                || f.face_aliases.iter().any(|a| a == &norm)
+        };
         if let Ok(guard) = self.custom_faces.read()
-            && let Some(w) = guard.iter().filter(|f| f.family_norm == norm).map(|f| f.weight).max()
+            && let Some(w) = guard.iter().filter(|f| matches_face(f)).map(|f| f.weight).max()
         {
             return Some(w);
         }
-        self.faces.iter().filter(|f| f.family_norm == norm).map(|f| f.weight).max()
+        if let Some(w) = self.faces.iter().filter(|f| matches_face(f)).map(|f| f.weight).max() {
+            return Some(w);
+        }
+        if self.allow_system_scan && !matches!(norm.as_str(), "inter" | "jetbrainsmono" | "sansserif" | "sans" | "serif" | "monospace" | "mono" | "systemui") {
+            return self.system_faces().iter().filter(|f| matches_face(f)).map(|f| f.weight).max();
+        }
+        None
     }
 
     /// Returns the number of loaded TrueType/OpenType font faces.
@@ -912,8 +971,10 @@ impl FontLibrary {
         px_size: f32,
     ) -> GlyphBitmap {
         let px = px_size.max(1.0);
+        let generation = self.generation.load(Ordering::Acquire);
         if let Some(face_idx) = self.resolve_face_index(family, style) {
             let key = GlyphCacheKey {
+                generation,
                 face_idx,
                 ch,
                 px_tenths: (px * 10.0).round() as u32,
@@ -970,7 +1031,9 @@ impl FontLibrary {
                 rasterize_procedural_glyph(ch, px)
             };
 
-            if let Ok(mut guard) = self.cache.write() {
+            if self.generation.load(Ordering::Acquire) == generation
+                && let Ok(mut guard) = self.cache.write()
+            {
                 if guard.len() >= MAX_GLYPH_CACHE_ENTRIES {
                     guard.clear();
                 }
@@ -1150,6 +1213,7 @@ impl FontLibrary {
                 | "jetbrainsmono"
                 | "sansserif"
                 | "sans"
+                | "serif"
                 | "monospace"
                 | "mono"
                 | "systemui"

@@ -538,6 +538,11 @@ fn render_frame_stream_cmd(
     });
     check_replaceable(&out_path)?;
 
+    if let Some(t) = a.time
+        && (!t.is_finite() || t < 0.0)
+    {
+        return Err(HfError::new("invalid-time", format!("--time must be a finite non-negative number, got {t}")));
+    }
     if matches!(format, ExportFormat::Png | ExportFormat::Jpeg) {
         let t = a.time.unwrap_or(0.0).max(0.0);
         let idx = (t * spec.fps.max(1.0)).round() as usize;
@@ -571,6 +576,12 @@ fn render_frame_stream_cmd(
         ));
     }
 
+    if format != ExportFormat::Mp4H264 {
+        return Err(HfError::new(
+            "unsupported-format",
+            format!("Frame streams support only mp4 (h264), png, and jpeg; cannot render as {}", format_name(format)),
+        ));
+    }
     let (bytes, rep) = render_frame_stream_mp4(&spec, parent, &req.options, &req.encode, a.start, a.end)
         .map_err(HfError::from)?;
     write_file(&out_path, &bytes)?;

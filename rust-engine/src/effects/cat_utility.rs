@@ -491,7 +491,8 @@ pub fn apply(
         }
         "ec.utility.ccoverbrights" => {
             let indicator = pi32(params, &["indicator", "Indicator"], 0);
-            let threshold = pf32(params, &["threshold", "Overbright Threshold"], 1.0);
+            let raw_t = pf32(params, &["threshold", "Overbright Threshold"], 1.0);
+            let threshold = if raw_t.is_finite() { raw_t.max(0.0) } else { 1.0 };
             let phase = (ctx.time * 24.0) as i32;
             let mut out = input.clone();
             for y in 0..input.height {

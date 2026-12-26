@@ -372,12 +372,15 @@ fn exr_rle_decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         let count = src[i] as i8;
         i += 1;
         if count < 0 {
-            let lit = (-count) as usize;
-            if i + lit > src.len() {
+            let lit = (count as i16).unsigned_abs() as usize;
+            let Some(end) = i.checked_add(lit) else {
+                return Err("OpenEXR RLE literal offset overflow".to_string());
+            };
+            if end > src.len() {
                 return Err("Truncated OpenEXR RLE literal run".to_string());
             }
-            out.extend_from_slice(&src[i..i + lit]);
-            i += lit;
+            out.extend_from_slice(&src[i..end]);
+            i = end;
         } else {
             let run = (count as usize) + 1;
             if i >= src.len() {
@@ -385,7 +388,13 @@ fn exr_rle_decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String
             }
             let val = src[i];
             i += 1;
-            out.resize(out.len() + run, val);
+            let Some(new_len) = out.len().checked_add(run) else {
+                return Err("OpenEXR RLE output length overflow".to_string());
+            };
+            if new_len > expected_len {
+                return Err("OpenEXR RLE output exceeded scanline block size".to_string());
+            }
+            out.resize(new_len, val);
         }
         if out.len() > expected_len {
             return Err("OpenEXR RLE output exceeded scanline block size".to_string());
@@ -428,8 +437,8 @@ fn decompress_block(packed: &[u8], expected_len: usize, comp: ExrCompression) ->
             Ok(exr_unpredict_and_unreorder(&rle))
         }
         ExrCompression::Zips | ExrCompression::Zip => {
-            let mut dec = ZlibDecoder::new(packed);
-            let mut pre = Vec::with_capacity(expected_len);
+            let mut dec = ZlibDecoder::new(packed).take((expected_len as u64).saturating_add(1));
+            let mut pre = Vec::with_capacity(expected_len.min(16 * 1024 * 1024));
             dec.read_to_end(&mut pre).map_err(|e| format!("OpenEXR zlib decode error: {e}"))?;
             if pre.len() != expected_len {
                 return Err(format!("OpenEXR zlib decompressed size mismatch: {} vs {expected_len}", pre.len()));
@@ -842,15 +851,21 @@ pub fn read_exr_frame(bytes: &[u8]) -> Result<DecodedExr, String> {
     if channels.is_empty() {
         return Err("OpenEXR missing channels attribute".to_string());
     }
-    let width = (data_window[2] - data_window[0] + 1).max(0) as u32;
-    let height = (data_window[3] - data_window[1] + 1).max(0) as u32;
-    if width == 0 || height == 0 {
+    let w64 = (data_window[2] as i64) - (data_window[0] as i64) + 1;
+    let h64 = (data_window[3] as i64) - (data_window[1] as i64) + 1;
+    if w64 <= 0 || h64 <= 0 {
         return Err("OpenEXR has empty dataWindow".to_string());
     }
+    if w64 > 16_384 || h64 > 16_384 || (w64 as u64).saturating_mul(h64 as u64) > 67_108_864 {
+        return Err(format!("OpenEXR dimensions {w64}x{h64} exceed safe image limit"));
+    }
+    let width = w64 as u32;
+    let height = h64 as u32;
 
     let block_lines = compression.lines_per_block();
     let num_blocks = (height as usize).div_ceil(block_lines);
-    if pos + num_blocks * 8 > bytes.len() {
+    let table_bytes = num_blocks.checked_mul(8).ok_or("OpenEXR line offset table overflow")?;
+    if pos.checked_add(table_bytes).is_none_or(|end| end > bytes.len()) {
         return Err("OpenEXR line offset table truncated".to_string());
     }
     let mut offsets = Vec::with_capacity(num_blocks);
@@ -886,15 +901,16 @@ pub fn read_exr_frame(bytes: &[u8]) -> Result<DecodedExr, String> {
     let bytes_per_scanline: usize = channels.iter().map(|c| (width as usize) * c.pixel_type.byte_size()).sum();
 
     for &off in &offsets {
-        if off + 8 > bytes.len() {
+        let hdr_end = off.checked_add(8).ok_or("OpenEXR scanline offset overflow")?;
+        if hdr_end > bytes.len() {
             return Err("OpenEXR scanline block offset out of bounds".to_string());
         }
         let y_coord = i32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
         let packed_size = i32::from_le_bytes(bytes[off + 4..off + 8].try_into().unwrap());
-        if packed_size < 0 || off + 8 + (packed_size as usize) > bytes.len() {
+        if packed_size < 0 || hdr_end.checked_add(packed_size as usize).is_none_or(|end| end > bytes.len()) {
             return Err("OpenEXR scanline block truncated".to_string());
         }
-        let rel_y = (y_coord - data_window[1]).max(0) as usize;
+        let rel_y = ((y_coord as i64) - (data_window[1] as i64)).max(0) as usize;
         let lines = block_lines.min((height as usize).saturating_sub(rel_y));
         let expected_len = bytes_per_scanline * lines;
         let packed = &bytes[off + 8..off + 8 + (packed_size as usize)];

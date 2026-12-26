@@ -26,8 +26,7 @@ use crate::compiler::compile_with_cache;
 use crate::css::parser::parse_stylesheet;
 use crate::media::assets;
 use crate::media::audio::decode_pcm;
-use crate::media::resvg_render::{register_font_face_file, register_stylesheet_font_faces};
-use crate::parser::parse_document_with_cache;
+use crate::media::resvg_render::{register_font_face_file, register_stylesheet_font_faces_with_io};
 
 const AUDIO_SAMPLE_RATE: u32 = 48_000;
 const MAX_AUDIO_FRAMES: usize = 48_000 * 7_200;
@@ -202,7 +201,7 @@ fn register_spec_fonts(spec: &FrameStreamSpec, base_dir: Option<&Path>, io: &IoP
     if !spec.css.trim().is_empty() {
         let sheet = parse_stylesheet(&spec.css, (f64::from(spec.width), f64::from(spec.height)));
         if !sheet.font_faces.is_empty() {
-            register_stylesheet_font_faces(&sheet.font_faces, base_dir);
+            register_stylesheet_font_faces_with_io(&sheet.font_faces, base_dir, io);
         }
     }
     for font in &spec.fonts {
@@ -420,11 +419,20 @@ fn render_single_frame_with_cache(
             }
         }
     }
-    let vw = spec.viewport_width.unwrap_or(spec.width).max(1);
-    let vh = spec.viewport_height.unwrap_or(spec.height).max(1);
+    let vw = spec.viewport_width.unwrap_or(spec.width);
+    let vh = spec.viewport_height.unwrap_or(spec.height);
+    if !(1..=16_384).contains(&vw)
+        || !(1..=16_384).contains(&vh)
+        || (vw as u64).saturating_mul(vh as u64) > 67_108_864
+    {
+        return Err(BridgeError::new(
+            "invalid-dimensions",
+            format!("Invalid frame-stream viewport dimensions {vw}x{vh}"),
+        ));
+    }
     let scale_x = spec.width as f64 / vw as f64;
     let html = wrap_frame_html(spec, vw, vh, frame_html);
-    let doc: CompositionDocument = parse_document_with_cache(&html, base_dir, Some(cache))?;
+    let doc: CompositionDocument = crate::parser::document::parse_document_with_cache_and_io(&html, base_dir, Some(cache), io)?;
     let (project, _) = compile_with_cache(&doc, Some(cache), scale_x.max(1.5))?;
     let mut session = StudioSession::new();
     session.project = project;
@@ -738,6 +746,9 @@ pub fn render_frame_stream_frame_with_io(
     if spec.frames.is_empty() {
         return Err(BridgeError::new("empty-frame-stream", "frame stream contains zero frames"));
     }
+    if spec.width == 0 || spec.height == 0 || spec.width > 16_384 || spec.height > 16_384 || (spec.width as u64).saturating_mul(spec.height as u64) > 67_108_864 {
+        return Err(BridgeError::new("invalid-dimensions", format!("frame stream dimensions {}x{} exceed safe limit", spec.width, spec.height)));
+    }
     let idx = frame_idx.min(spec.frames.len() - 1);
     let dir = resolve_base_dir_with_io(spec, base_dir, io);
     register_spec_fonts(spec, dir.as_deref(), io);
@@ -778,6 +789,9 @@ pub fn render_frame_stream_mp4_with_io(
 ) -> Result<(Vec<u8>, FrameStreamReport), BridgeError> {
     if spec.frames.is_empty() {
         return Err(BridgeError::new("empty-frame-stream", "frame stream contains zero frames"));
+    }
+    if spec.width == 0 || spec.height == 0 || spec.width > 16_384 || spec.height > 16_384 || (spec.width as u64).saturating_mul(spec.height as u64) > 67_108_864 {
+        return Err(BridgeError::new("invalid-dimensions", format!("frame stream dimensions {}x{} exceed safe limit", spec.width, spec.height)));
     }
     let fps = if spec.fps.is_finite() && spec.fps > 0.0 {
         spec.fps.clamp(1.0, 240.0)

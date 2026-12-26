@@ -838,8 +838,12 @@ impl HostBridge for ExprHost<'_> {
                         .map(|(i, &x)| {
                             let a = lv.get(i).or_else(|| lv.first()).copied().unwrap_or(0.0);
                             let b = hv.get(i).or_else(|| hv.first()).copied().unwrap_or(1.0);
-                            let (mn, mx) = if a <= b { (a, b) } else { (b, a) };
-                            x.clamp(mn, mx)
+                            if x.is_nan() || a.is_nan() || b.is_nan() {
+                                f64::NAN
+                            } else {
+                                let (mn, mx) = if a <= b { (a, b) } else { (b, a) };
+                                x.clamp(mn, mx)
+                            }
                         })
                         .collect();
                     Ok(JsValue::from_f64_slice(&out))
@@ -847,8 +851,13 @@ impl HostBridge for ExprHost<'_> {
                     let x = val.to_number();
                     let a = lo.to_number();
                     let b = hi.to_number();
-                    let (mn, mx) = if a <= b { (a, b) } else { (b, a) };
-                    Ok(JsValue::Number(x.clamp(mn, mx)))
+                    let out = if x.is_nan() || a.is_nan() || b.is_nan() {
+                        f64::NAN
+                    } else {
+                        let (mn, mx) = if a <= b { (a, b) } else { (b, a) };
+                        x.clamp(mn, mx)
+                    };
+                    Ok(JsValue::Number(out))
                 }
             }
             FN_DOT => {

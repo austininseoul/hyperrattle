@@ -25,7 +25,16 @@ struct AliasFace {
     alias_norm: String,
     weight: u16,
     italic: bool,
+    bytes_hash: u64,
     data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.len().hash(&mut h);
+    bytes.hash(&mut h);
+    h.finish()
 }
 
 struct AliasFontResolver {
@@ -117,15 +126,8 @@ impl FontResolver for AliasFontResolver {
 }
 
 fn detect_face_style(bytes: &[u8]) -> (Option<u16>, Option<bool>) {
-    let mut db = usvg::fontdb::Database::new();
-    db.load_font_data(bytes.to_vec());
-    if let Some(face) = db.faces().next() {
-        let w = face.weight.0.clamp(100, 900);
-        let it = !matches!(face.style, usvg::fontdb::Style::Normal);
-        (Some(w), Some(it))
-    } else {
-        (None, None)
-    }
+    let (w, it) = rattlefx_engine::text::font::extract_opentype_weight_italic(bytes);
+    (w.map(|v| v.clamp(100, 900)), it)
 }
 
 /// Registers raw TrueType/OpenType font bytes under `alias` in both RattleFX's `FontLibrary`
@@ -147,8 +149,11 @@ pub fn register_font_face_bytes(
     }
     let w = weight.or(ot_weight).unwrap_or(400).clamp(100, 900);
     let it = italic.or(ot_italic).unwrap_or(false);
+    let bhash = hash_bytes(bytes);
     if let Ok(guard) = custom_faces().read()
-        && guard.iter().any(|f| f.alias_norm == key && f.weight == w && f.italic == it)
+        && guard
+            .iter()
+            .any(|f| f.alias_norm == key && f.weight == w && f.italic == it && f.bytes_hash == bhash)
     {
         return ok_engine;
     }
@@ -158,6 +163,7 @@ pub fn register_font_face_bytes(
             .iter_mut()
             .find(|f| f.alias_norm == key && f.weight == w && f.italic == it)
         {
+            slot.bytes_hash = bhash;
             slot.data = data;
         } else {
             if guard.len() >= MAX_CUSTOM_FACES {
@@ -167,6 +173,7 @@ pub fn register_font_face_bytes(
                 alias_norm: key,
                 weight: w,
                 italic: it,
+                bytes_hash: bhash,
                 data,
             });
         }
@@ -221,6 +228,19 @@ fn resolve_contained_font_path(url: &str, canon_base: &Path) -> Option<std::path
 /// absolute paths, URI schemes such as `file://`, and `..`/symlink escapes. Only `data:` URIs
 /// are accepted when `base_dir` is `None`.
 pub fn register_stylesheet_font_faces(font_faces: &[(String, String)], base_dir: Option<&Path>) {
+    register_stylesheet_font_faces_with_io(
+        font_faces,
+        base_dir,
+        &rattlefx_engine::io_policy::IoPolicy::unrestricted(),
+    );
+}
+
+/// Like [`register_stylesheet_font_faces`] but also enforces `io` confinement before reading font files.
+pub fn register_stylesheet_font_faces_with_io(
+    font_faces: &[(String, String)],
+    base_dir: Option<&Path>,
+    io: &rattlefx_engine::io_policy::IoPolicy,
+) {
     let canon_base = base_dir.and_then(|d| std::fs::canonicalize(d).ok());
     for (family, url) in font_faces {
         let trimmed = url.trim().trim_matches(['"', '\'']);
@@ -244,6 +264,9 @@ pub fn register_stylesheet_font_faces(font_faces: &[(String, String)], base_dir:
             continue;
         };
         if let Some(font_path) = resolve_contained_font_path(trimmed, base) {
+            if io.is_confined() && io.check_read(&font_path).is_err() {
+                continue;
+            }
             let _ = register_font_face_file(family, &font_path, None, None);
         }
     }

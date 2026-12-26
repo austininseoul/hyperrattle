@@ -146,24 +146,46 @@ pub fn render_text_layer(
         return ImageF32::new(width, height);
     }
 
-    let prepared: Vec<Option<PreparedGlyph>> = if glyphs.len() >= 4 {
-        glyphs
-            .par_iter()
-            .map(|g| prepare_glyph(doc, g, lib))
-            .collect()
-    } else {
-        glyphs.iter().map(|g| prepare_glyph(doc, g, lib)).collect()
-    };
-
     // Accumulate in premultiplied RGBA for artifact-free compositing, then unpremultiply once.
     let w_usize = width as usize;
     let h_usize = height as usize;
     let mut accum = vec![0.0_f32; w_usize * h_usize * 4];
     let ox = origin_offset[0] as f64;
     let oy = origin_offset[1] as f64;
+    let w_f64 = width as f64;
+    let h_f64 = height as f64;
 
-    for pg in prepared.into_iter().flatten() {
-        composite_prepared_glyph(&mut accum, w_usize, h_usize, &pg, ox, oy);
+    // Cull glyphs whose transformed ink+effect bounds fall completely outside [0..width, 0..height],
+    // and process visible glyphs in bounded chunks so large text layers never materialize hundreds
+    // of high-resolution glyph RGBA buffers simultaneously.
+    let visible: Vec<&EvaluatedGlyph> = glyphs
+        .iter()
+        .filter(|g| {
+            if g.opacity <= 1e-6 || g.ch.is_whitespace() {
+                return false;
+            }
+            let (b, _) = estimate_glyph_bounds(doc, g, lib);
+            let x0 = b[0] + ox;
+            let y0 = b[1] + oy;
+            let x1 = b[2] + ox;
+            let y1 = b[3] + oy;
+            x1 >= 0.0 && y1 >= 0.0 && x0 < w_f64 && y0 < h_f64
+        })
+        .collect();
+
+    const GLYPH_CHUNK: usize = 32;
+    for chunk in visible.chunks(GLYPH_CHUNK) {
+        let prepared: Vec<Option<PreparedGlyph>> = if chunk.len() >= 4 {
+            chunk
+                .par_iter()
+                .map(|g| prepare_glyph(doc, g, lib))
+                .collect()
+        } else {
+            chunk.iter().map(|g| prepare_glyph(doc, g, lib)).collect()
+        };
+        for pg in prepared.into_iter().flatten() {
+            composite_prepared_glyph(&mut accum, w_usize, h_usize, &pg, ox, oy);
+        }
     }
 
     let mut out = ImageF32 {
@@ -179,6 +201,10 @@ pub fn render_text_layer(
 /// `(image, anchor_pixel_coords)` where `anchor_pixel_coords` is where text local `(0, 0)` sits
 /// inside `image`.
 pub fn render_text_layer_auto(doc: &TextDocument, time: f64) -> (ImageF32, [f32; 2]) {
+    render_text_layer_auto_max_dim(doc, time, 16_384)
+}
+
+fn render_text_layer_auto_max_dim(doc: &TextDocument, time: f64, max_dim: u32) -> (ImageF32, [f32; 2]) {
     let rect = source_rect_at_time(doc, time, true);
     if rect.width <= 0.0 || rect.height <= 0.0 {
         return (ImageF32::new(1, 1), [0.0, 0.0]);
@@ -186,8 +212,18 @@ pub fn render_text_layer_auto(doc: &TextDocument, time: f64) -> (ImageF32, [f32;
     let pad = 4.0_f64;
     let origin_x = (-rect.left + pad).floor();
     let origin_y = (-rect.top + pad).floor();
-    let width = (rect.width + pad * 2.0 + 2.0).ceil().clamp(1.0, 16384.0) as u32;
-    let height = (rect.height + pad * 2.0 + 2.0).ceil().clamp(1.0, 16384.0) as u32;
+    const MAX_TEXT_SURFACE_PIXELS: u64 = 36_000_000;
+    let dim_cap = max_dim.clamp(64, 16_384) as f64;
+    let mut width = (rect.width + pad * 2.0 + 2.0).ceil().clamp(1.0, dim_cap) as u32;
+    let mut height = (rect.height + pad * 2.0 + 2.0).ceil().clamp(1.0, dim_cap) as u32;
+    let pixels = (width as u64) * (height as u64);
+    if pixels > MAX_TEXT_SURFACE_PIXELS {
+        if width >= height {
+            width = (MAX_TEXT_SURFACE_PIXELS / (height as u64).max(1)).max(1) as u32;
+        } else {
+            height = (MAX_TEXT_SURFACE_PIXELS / (width as u64).max(1)).max(1) as u32;
+        }
+    }
     let anchor = [origin_x as f32, origin_y as f32];
     let image = render_text_layer(doc, width, height, time, anchor);
     (image, anchor)
@@ -196,8 +232,14 @@ pub fn render_text_layer_auto(doc: &TextDocument, time: f64) -> (ImageF32, [f32;
 /// Renders `doc` at `time` into a reduced-resolution surface scaled by `scale` (for Half/Quarter
 /// preview evaluation), returning `(scaled_image, scaled_anchor)`.
 pub fn render_text_layer_auto_scaled(doc: &TextDocument, time: f64, scale: f32) -> (ImageF32, [f32; 2]) {
+    render_text_layer_auto_bounded(doc, time, scale, 16_384)
+}
+
+/// Like [`render_text_layer_auto_scaled`] but caps the offscreen text surface to `max_dim` on each
+/// axis so pathological text strings on tiny compositions do not allocate giant unused surfaces.
+pub fn render_text_layer_auto_bounded(doc: &TextDocument, time: f64, scale: f32, max_dim: u32) -> (ImageF32, [f32; 2]) {
     if (scale - 1.0).abs() <= 1e-4 {
-        return render_text_layer_auto(doc, time);
+        return render_text_layer_auto_max_dim(doc, time, max_dim);
     }
     if doc.animators.is_empty() {
         let mut scaled = doc.clone();
@@ -211,9 +253,9 @@ pub fn render_text_layer_auto_scaled(doc: &TextDocument, time: f64, scale: f32) 
         if let Some([bw, bh]) = scaled.box_size {
             scaled.box_size = Some([(bw * sf).max(1.0), (bh * sf).max(1.0)]);
         }
-        return render_text_layer_auto(&scaled, time);
+        return render_text_layer_auto_max_dim(&scaled, time, max_dim);
     }
-    let (img, anchor) = render_text_layer_auto(doc, time);
+    let (img, anchor) = render_text_layer_auto_max_dim(doc, time, max_dim);
     let sw = ((img.width as f32) * scale).round().max(1.0) as u32;
     let sh = ((img.height as f32) * scale).round().max(1.0) as u32;
     (img.resize_bilinear(sw, sh), [anchor[0] * scale, anchor[1] * scale])
@@ -1211,13 +1253,13 @@ fn prepare_glyph(
     } else {
         0.0
     };
-    let stroke_r = if doc.apply_stroke && g.stroke_width > 0.0 {
-        ((g.stroke_width * 0.5) * ss).max(0.5) as f32
+    let stroke_r = if doc.apply_stroke && g.stroke_width.is_finite() && g.stroke_width > 0.0 {
+        ((g.stroke_width * 0.5) * ss).clamp(0.5, 256.0) as f32
     } else {
         0.0
     };
-    let blur_sx = (g.blur[0] * ss).max(0.0) as f32;
-    let blur_sy = (g.blur[1] * ss).max(0.0) as f32;
+    let blur_sx = if g.blur[0].is_finite() { (g.blur[0] * ss).clamp(0.0, 256.0) as f32 } else { 0.0 };
+    let blur_sy = if g.blur[1].is_finite() { (g.blur[1] * ss).clamp(0.0, 256.0) as f32 } else { 0.0 };
 
     let pad_x = (bold_r.ceil() as usize)
         + (stroke_r.ceil() as usize)

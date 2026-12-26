@@ -90,6 +90,9 @@ pub struct FootageItem {
     pub comment: String,
     #[serde(default)]
     pub label: u8,
+    /// Optional PNG-encoded inline payload for virtual `mem://` still footage when saved to `.ecproj`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedded_png_b64: Option<String>,
 }
 
 impl FootageItem {
@@ -113,6 +116,7 @@ impl FootageItem {
             data_json: None,
             comment: String::new(),
             label: 3,
+            embedded_png_b64: None,
         }
     }
 
@@ -832,6 +836,16 @@ impl Project {
     pub fn save_ecproj_str(&self) -> Result<String, String> {
         let mut snapshot = self.clone();
         snapshot.schema_version = ECPROJ_SCHEMA_VERSION;
+        for item in &mut snapshot.items {
+            if let ProjectItem::Footage(f) = item
+                && f.path.to_str().is_some_and(|s| s.starts_with("mem://"))
+                && f.embedded_png_b64.is_none()
+                && let Some(ref img) = f.cached_image
+                && let Ok(png) = crate::export::encode_png(img)
+            {
+                f.embedded_png_b64 = Some(b64_encode_bytes(&png));
+            }
+        }
         serde_json::to_string_pretty(&snapshot).map_err(|e| format!("Failed to serialize .ecproj JSON: {e}"))
     }
 
@@ -903,6 +917,49 @@ impl Project {
         }
         migrate_ecproj_value(&mut val, version)?;
         let mut project: Project = serde_json::from_value(val).map_err(|e| format!("Failed to decode .ecproj project: {e}"))?;
+        const MAX_COMP_PIXELS: u64 = 67_108_864;
+        for item in &mut project.items {
+            match item {
+                ProjectItem::Comp(c) => {
+                    if c.width == 0
+                        || c.height == 0
+                        || c.width > 16_384
+                        || c.height > 16_384
+                        || (c.width as u64).saturating_mul(c.height as u64) > MAX_COMP_PIXELS
+                    {
+                        return Err(format!(
+                            "Composition '{}' dimensions {}x{} exceed safety limit",
+                            c.name, c.width, c.height
+                        ));
+                    }
+                }
+                ProjectItem::Footage(f) => {
+                    let is_mem = f.path.to_str().is_some_and(|s| s.starts_with("mem://"));
+                    if is_mem {
+                        if f.cached_image.is_none()
+                            && let Some(ref b64) = f.embedded_png_b64
+                            && b64.len() <= 48 * 1024 * 1024
+                            && let Some(bytes) = b64_decode_bytes(b64)
+                            && let Ok(img) = crate::export::decode_image_bytes(&bytes)
+                        {
+                            f.width = img.width;
+                            f.height = img.height;
+                            f.cached_image = Some(img);
+                        }
+                    } else if io.is_confined() && !f.path.as_os_str().is_empty() {
+                        let candidate = if f.path.is_absolute() {
+                            f.path.clone()
+                        } else if let Some(b) = base_dir {
+                            b.join(&f.path)
+                        } else {
+                            f.path.clone()
+                        };
+                        io.check_read(&candidate)?;
+                    }
+                }
+                _ => {}
+            }
+        }
         if !matches!(project.bits_per_channel, 8 | 16 | 32) {
             project.bits_per_channel = 8;
         }
@@ -936,7 +993,7 @@ impl Project {
         for rq in &self.render_queue {
             max_id = max_id.max(rq.id);
         }
-        self.next_uid = max_id + 1;
+        self.next_uid = max_id.saturating_add(1);
     }
 }
 
@@ -1174,4 +1231,44 @@ mod tests {
             assert!(!fmt.extension().is_empty());
         }
     }
+}
+
+fn b64_encode_bytes(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3F) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(triple & 0x3F) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn b64_decode_bytes(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u32;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
 }

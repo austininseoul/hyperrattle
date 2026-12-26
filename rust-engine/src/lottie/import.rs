@@ -625,6 +625,7 @@ fn import_gradient_stops(g: Option<&Value>) -> Vec<GradientStop> {
         return Vec::new();
     };
     let nums: Vec<f64> = arr.iter().filter_map(Value::as_f64).collect();
+    let count = count.min(nums.len() / 4);
     let mut stops = Vec::with_capacity(count);
     for i in 0..count {
         let base = i * 4;

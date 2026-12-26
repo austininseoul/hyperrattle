@@ -484,6 +484,7 @@ pub fn kovesi_box_radii(sigma: f32) -> [usize; 3] {
     if !sigma.is_finite() || sigma <= 0.0 {
         return [0, 0, 0];
     }
+    let sigma = sigma.min(4096.0);
     let s2 = (sigma as f64) * (sigma as f64);
     let w_ideal = (4.0 * s2 + 1.0).sqrt();
     let mut wl = w_ideal.floor() as isize;
@@ -893,10 +894,12 @@ fn auto_roi_for_blur(
     };
     // Padding by `pad + 1` ensures any cropped edge strictly inside the image remains 0.0
     // through all passes, so both Edge::Zero and Edge::Clamp are bit-exact on the sub-buffer.
-    let x0 = bx0.saturating_sub(pad_x + 1);
-    let y0 = by0.saturating_sub(pad_y + 1);
-    let x1 = (bx1 + pad_x + 1).min(w);
-    let y1 = (by1 + pad_y + 1).min(h);
+    let px = pad_x.saturating_add(1);
+    let py = pad_y.saturating_add(1);
+    let x0 = bx0.saturating_sub(px);
+    let y0 = by0.saturating_sub(py);
+    let x1 = bx1.saturating_add(px).min(w);
+    let y1 = by1.saturating_add(py).min(h);
     let rw = x1 - x0;
     let rh = y1 - y0;
     if rw * rh * 100 < w * h * 70 {
@@ -1257,6 +1260,8 @@ fn gaussian_blur_1ch_core(src: &[f32], w: usize, h: usize, sigma_x: f32, sigma_y
 
 /// Fast Gaussian blur for 4-channel RGBA images with auto-ROI, Kovesi O(1) box blur, and Nyquist pyramid.
 pub fn gaussian_blur_4ch(src: &[f32], w: usize, h: usize, sigma_x: f32, sigma_y: f32, edge: Edge) -> Vec<f32> {
+    let sigma_x = if sigma_x.is_finite() { sigma_x.clamp(0.0, 4096.0) } else { 0.0 };
+    let sigma_y = if sigma_y.is_finite() { sigma_y.clamp(0.0, 4096.0) } else { 0.0 };
     let total = w * h * 4;
     if total == 0 || src.len() < total || (sigma_x <= 0.05 && sigma_y <= 0.05) {
         return src[..total.min(src.len())].to_vec();
@@ -1276,6 +1281,8 @@ pub fn gaussian_blur_4ch(src: &[f32], w: usize, h: usize, sigma_x: f32, sigma_y:
 
 /// Fast Gaussian blur for 1-channel masks with auto-ROI, Kovesi O(1) box blur, and Nyquist pyramid.
 pub fn gaussian_blur_1ch(src: &[f32], w: usize, h: usize, sigma_x: f32, sigma_y: f32, edge: Edge) -> Vec<f32> {
+    let sigma_x = if sigma_x.is_finite() { sigma_x.clamp(0.0, 4096.0) } else { 0.0 };
+    let sigma_y = if sigma_y.is_finite() { sigma_y.clamp(0.0, 4096.0) } else { 0.0 };
     let total = w * h;
     if total == 0 || src.len() < total || (sigma_x <= 0.05 && sigma_y <= 0.05) {
         return src[..total.min(src.len())].to_vec();

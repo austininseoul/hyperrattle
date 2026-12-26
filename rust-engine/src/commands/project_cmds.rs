@@ -571,12 +571,18 @@ pub fn dispatch(
             }))
         })(),
         "file.runScript" => (|| {
+            if session.io.is_confined() {
+                return Err("ExtendScript execution is disabled when I/O is confined".to_string());
+            }
             let code = get_str(p, "code").ok_or("file.runScript requires 'code'")?;
             let res = run_script(code, &mut session.project, &session.io, None)?;
             session.script_windows.extend(res.windows.clone());
             Ok(json!({ "returnValue": res.return_value, "output": res.output, "windows": res.windows.len() }))
         })(),
         "file.runScriptFile" => (|| {
+            if session.io.is_confined() {
+                return Err("ExtendScript execution is disabled when I/O is confined".to_string());
+            }
             let path = get_str(p, "path").ok_or("file.runScriptFile requires 'path'")?;
             let resolved = session.io.check_read(path)?;
             let code = session.io.read_to_string(&resolved)?;

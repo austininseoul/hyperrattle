@@ -148,7 +148,7 @@ impl<'a> Preprocessor<'a> {
                         line_map.push((file_label.to_string(), line_no));
                     }
                     Directive::IncludePath(spec) => {
-                        for seg in spec.split([';', ':']) {
+                        for seg in split_include_paths(&spec) {
                             let s = seg.trim().trim_matches('"').trim_matches('\'');
                             if s.is_empty() {
                                 continue;
@@ -240,6 +240,35 @@ enum Directive {
     Ignored,
 }
 
+
+/// Split an ExtendScript `#includepath` list on `;` or Unix `:` while preserving
+/// Windows drive prefixes like `C:\foo` or `C:/foo`.
+fn split_include_paths(spec: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for semi_part in spec.split(';') {
+        let bytes = semi_part.as_bytes();
+        let mut start = 0usize;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b':' {
+                let seg = semi_part[start..i].trim().trim_matches('"').trim_matches('\'');
+                let stripped = seg.strip_prefix("\\\\?\\").unwrap_or(seg);
+                let is_drive_letter = stripped.len() == 1
+                    && stripped.as_bytes()[0].is_ascii_alphabetic()
+                    && i + 1 < bytes.len()
+                    && (bytes[i + 1] == b'\\' || bytes[i + 1] == b'/');
+                if !is_drive_letter {
+                    out.push(&semi_part[start..i]);
+                    start = i + 1;
+                }
+            }
+            i += 1;
+        }
+        out.push(&semi_part[start..]);
+    }
+    out
+}
+
 fn parse_directive(trimmed: &str) -> Option<Directive> {
     let rest = if let Some(r) = trimmed.strip_prefix('#') {
         r.trim_start()
@@ -261,8 +290,12 @@ fn parse_directive(trimmed: &str) -> Option<Directive> {
 
 fn unquote_directive_arg(arg: &str) -> String {
     let s = arg.trim().trim_end_matches(';').trim();
-    if (s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')) || (s.starts_with('<') && s.ends_with('>')) {
-        s[1..s.len().saturating_sub(1)].to_string()
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"'))
+            || (s.starts_with('\'') && s.ends_with('\''))
+            || (s.starts_with('<') && s.ends_with('>')))
+    {
+        s[1..s.len() - 1].to_string()
     } else {
         s.to_string()
     }
@@ -2500,4 +2533,26 @@ fn code_to_interp(code: i32) -> KeyInterp {
 
 fn normalize_key(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
+}
+
+#[cfg(test)]
+mod includepath_tests {
+    use super::split_include_paths;
+
+    #[test]
+    fn split_include_paths_handles_unix_and_windows() {
+        assert_eq!(split_include_paths("lib:shared/utils"), vec!["lib", "shared/utils"]);
+        assert_eq!(
+            split_include_paths(r"C:\work\lib;D:\shared\inc"),
+            vec![r"C:\work\lib", r"D:\shared\inc"]
+        );
+        assert_eq!(
+            split_include_paths("C:/work/lib:D:/shared/inc"),
+            vec!["C:/work/lib", "D:/shared/inc"]
+        );
+        assert_eq!(
+            split_include_paths(r"\\?\C:\work\lib;D:\shared"),
+            vec![r"\\?\C:\work\lib", r"D:\shared"]
+        );
+    }
 }

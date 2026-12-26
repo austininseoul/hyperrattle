@@ -27,7 +27,7 @@ use crate::render3d::{
     build_layer_world_matrix, collect_scene_lights, eval_layer_local_matrix, load_obj_file,
     load_stl_file, render_3d_scene, resolve_material,
 };
-use crate::text::{render_text_layer, render_text_layer_auto_scaled};
+use crate::text::{render_text_layer, render_text_layer_auto_bounded};
 
 use super::blend38::{blend_pixel_f32, composite_image_blend};
 use super::masks::{
@@ -133,6 +133,9 @@ pub fn frame_state_fingerprint(
             }
             let Some(pl) = comp.layers.iter().find(|l| l.uid == pid) else { break };
             if pl.transform.position.expression.is_some()
+                || pl.transform.position_x.as_ref().is_some_and(|p| p.expression.is_some())
+                || pl.transform.position_y.as_ref().is_some_and(|p| p.expression.is_some())
+                || pl.transform.position_z.as_ref().is_some_and(|p| p.expression.is_some())
                 || pl.transform.scale.expression.is_some()
                 || pl.transform.z_rotation.expression.is_some()
                 || pl.transform.anchor_point.expression.is_some()
@@ -145,6 +148,9 @@ pub fn frame_state_fingerprint(
             .clamp(0.0, 1.0) as f32;
         if opacity <= 1e-6 {
             continue;
+        }
+        if layer.blend_mode == BlendMode::DancingDissolve {
+            return None;
         }
         let has_styles = layer.layer_styles.iter().any(|s| s.enabled());
         let is_plain_solid = !has_styles
@@ -1664,6 +1670,11 @@ fn render_comp_recursive(
                             .and_then(|sid| project.footage_by_id(sid))
                             .and_then(|f| f.cached_video.as_ref())
                             .is_some_and(|v| {
+                                // Never skip comp background clear if video carries an alpha plane (e.g. WebM VP9+alpha)
+                                // or RGBA frames that may have transparency.
+                                if v.frames.iter().any(|f| f.a.is_some()) {
+                                    return false;
+                                }
                                 let op = eval_prop_f64(project, comp, l, &l.transform.opacity, time, opts, expr_eval, 100.0);
                                 if op < 99.99 {
                                     return false;
@@ -2767,7 +2778,8 @@ fn render_layer_local_source(
                         (render_text_layer(&scaled_doc, w, h, time, origin), origin)
                     }
                 } else {
-                    render_text_layer_auto_scaled(active_doc, time, eval_scale)
+                    let max_dim = comp.width.max(comp.height).saturating_mul(8).clamp(2048, 16_384);
+                    render_text_layer_auto_bounded(active_doc, time, eval_scale, max_dim)
                 }
             } else {
                 (ImageF32::new(1, 1), [0.0, 0.0])
@@ -3055,7 +3067,8 @@ fn resolve_footage_image_at(project: &Project, layer: &Layer, comp_time: f64) ->
         return ImageF32::new(0, 0);
     }
     let path = footage.active_path();
-    if path.exists()
+    if !path.to_str().is_some_and(|s| s.starts_with("mem://"))
+        && path.exists()
         && let Ok(dyn_img) = image::open(path)
     {
         let rgba = dyn_img.to_rgba8();

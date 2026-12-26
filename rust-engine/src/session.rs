@@ -1226,7 +1226,7 @@ pub fn render_video_streaming_project(
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let two_sec = (fps * 2.0).round().clamp(24.0, 60.0) as usize;
         let yuv_bytes = ((out_w as usize) * (out_h as usize) * 3 / 2).max(1);
-        let max_wave_frames = (256 * 1024 * 1024 / yuv_bytes).clamp(cores.max(16), 144);
+        let max_wave_frames = (256 * 1024 * 1024 / yuv_bytes).clamp(cores.clamp(16, 144), 144);
 
         let render_wave_yuvs = |wave_times: &[f64]| -> Result<Vec<Yuv420Planes>, String> {
             // Deduplicate identical hold frames (100% bit-exact) inside the wave.
@@ -1413,7 +1413,7 @@ pub fn render_video_streaming_project(
             }
             StreamingVideoFormat::H264 if !encode_cfg.intra_only => {
                 if encode_cfg.bframes == 0 && times.len() >= 16 {
-                    let min_gop = if encode_cfg.bitrate_kbps.is_some() { 32 } else { 14 };
+                    let min_gop = if encode_cfg.bitrate_kbps.is_some() { 32 } else { 14 }.min(two_sec);
                     let gop_len = encode_cfg
                         .keyint
                         .map(|k| (k as usize).max(12))

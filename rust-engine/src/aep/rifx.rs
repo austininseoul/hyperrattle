@@ -99,18 +99,23 @@ pub fn read_rifx(bytes: &[u8]) -> Result<RifxChunk, String> {
         return Err("RIFX container shorter than 4-byte form type".to_string());
     }
     let list_type = [bytes[8], bytes[9], bytes[10], bytes[11]];
-    let children = parse_children(&bytes[12..8 + size])?;
+    let children = parse_children_depth(&bytes[12..8 + size], 0)?;
     Ok(RifxChunk::Container { id: *b"RIFX", list_type, children })
 }
 
-fn parse_children(slice: &[u8]) -> Result<Vec<RifxChunk>, String> {
+const MAX_AEP_NESTING_DEPTH: usize = 128;
+
+fn parse_children_depth(slice: &[u8], depth: usize) -> Result<Vec<RifxChunk>, String> {
+    if depth > MAX_AEP_NESTING_DEPTH {
+        return Err(format!("RIFX nesting depth exceeded limit ({MAX_AEP_NESTING_DEPTH})"));
+    }
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos + 8 <= slice.len() {
         let id = [slice[pos], slice[pos + 1], slice[pos + 2], slice[pos + 3]];
         let size = u32::from_be_bytes([slice[pos + 4], slice[pos + 5], slice[pos + 6], slice[pos + 7]]) as usize;
         pos += 8;
-        if pos + size > slice.len() {
+        if pos.checked_add(size).is_none_or(|end| end > slice.len()) {
             return Err(format!(
                 "Truncated RIFX chunk '{}': needs {size} bytes, only {} remaining",
                 fourcc_str(id),
@@ -119,7 +124,6 @@ fn parse_children(slice: &[u8]) -> Result<Vec<RifxChunk>, String> {
         }
         let body = &slice[pos..pos + size];
         pos += size;
-        // RIFX aligns odd-length chunks to 2-byte boundaries with a single zero pad byte.
         if (size & 1) == 1 && pos < slice.len() {
             pos += 1;
         }
@@ -129,7 +133,7 @@ fn parse_children(slice: &[u8]) -> Result<Vec<RifxChunk>, String> {
                 return Err(format!("RIFX container '{}' missing 4-byte list type", fourcc_str(id)));
             }
             let list_type = [body[0], body[1], body[2], body[3]];
-            let children = parse_children(&body[4..])?;
+            let children = parse_children_depth(&body[4..], depth + 1)?;
             out.push(RifxChunk::Container { id, list_type, children });
         } else {
             out.push(RifxChunk::Leaf { id, data: body.to_vec() });
@@ -261,6 +265,13 @@ impl<'a> AepxParser<'a> {
     }
 
     fn parse_element(&mut self) -> Result<Option<RifxChunk>, String> {
+        self.parse_element_depth(0)
+    }
+
+    fn parse_element_depth(&mut self, depth: usize) -> Result<Option<RifxChunk>, String> {
+        if depth > MAX_AEP_NESTING_DEPTH {
+            return Err(format!("AEPX XML nesting depth exceeded limit ({MAX_AEP_NESTING_DEPTH})"));
+        }
         self.skip_prolog();
         if self.pos >= self.src.len() || self.src[self.pos] != b'<' || self.starts_with(b"</") {
             return Ok(None);
@@ -366,7 +377,7 @@ impl<'a> AepxParser<'a> {
                     continue;
                 }
             }
-            if let Some(child) = self.parse_element()? {
+            if let Some(child) = self.parse_element_depth(depth + 1)? {
                 children.push(child);
             } else {
                 break;

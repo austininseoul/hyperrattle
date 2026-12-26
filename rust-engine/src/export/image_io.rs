@@ -301,6 +301,9 @@ pub fn read_dpx_or_cineon(bytes: &[u8], apply_log_to_lin: bool) -> Result<Decode
     if width == 0 || height == 0 {
         return Err("DPX/Cineon has zero dimensions".to_string());
     }
+    if width > 16_384 || height > 16_384 || (width as u64).saturating_mul(height as u64) > 67_108_864 {
+        return Err(format!("DPX/Cineon dimensions {width}x{height} exceed safe image limit"));
+    }
     if data_offset >= bytes.len() {
         return Err("DPX/Cineon pixel data offset out of bounds".to_string());
     }
@@ -312,7 +315,16 @@ pub fn read_dpx_or_cineon(bytes: &[u8], apply_log_to_lin: bool) -> Result<Decode
         _ => 3,
     };
     let pixel_data = &bytes[data_offset..];
-    let pixel_count = (width as usize) * (height as usize);
+    let pixel_count = (width as usize).checked_mul(height as usize).ok_or("DPX/Cineon pixel count overflow")?;
+    let min_bytes = match bit_depth {
+        8 => pixel_count.checked_mul(channels),
+        10 => pixel_count.checked_mul(4),
+        12 | 16 => pixel_count.checked_mul(channels).and_then(|v| v.checked_mul(2)),
+        _ => return Err(format!("Unsupported DPX/Cineon bit depth {bit_depth}")),
+    }.ok_or("DPX/Cineon byte size overflow")?;
+    if pixel_data.len() < min_bytes {
+        return Err(format!("Truncated {bit_depth}-bit DPX/Cineon pixel payload"));
+    }
     let mut img = ImageF32::filled(width, height, [0.0, 0.0, 0.0, 1.0]);
 
     let convert = |v: f32| if apply_log_to_lin { cineon_log_to_linear(v) } else { v };
@@ -1061,6 +1073,9 @@ pub fn import_psd_as_comp(
     if width == 0 || height == 0 {
         return Err("PSD has zero dimensions".to_string());
     }
+    if width > 16_384 || height > 16_384 || (width as u64).saturating_mul(height as u64) > 67_108_864 {
+        return Err(format!("PSD dimensions {width}x{height} exceed safety limit"));
+    }
     if depth != 8 {
         return Err(format!("PSD importer currently supports 8-bit channels (got {depth}-bit)"));
     }
@@ -1168,10 +1183,25 @@ pub fn import_psd_as_comp(
             }
 
             // Decode each layer's channel image data (PSD stores bottom-to-top; comp layers are top-to-bottom)
+            const MAX_PSD_TOTAL_PIXELS: u64 = 67_108_864;
+            let mut total_psd_pixels: u64 = 0;
             let mut decoded_layers: Vec<(Layer, FootageItem)> = Vec::new();
             for meta in metas {
-                let lw = (meta.right - meta.left).max(0) as u32;
-                let lh = (meta.bottom - meta.top).max(0) as u32;
+                let lw64 = ((meta.right as i64) - (meta.left as i64)).max(0);
+                let lh64 = ((meta.bottom as i64) - (meta.top as i64)).max(0);
+                let layer_px = (lw64 as u64).saturating_mul(lh64 as u64);
+                total_psd_pixels = total_psd_pixels.saturating_add(layer_px);
+                if lw64 > 16_384
+                    || lh64 > 16_384
+                    || layer_px > MAX_PSD_TOTAL_PIXELS
+                    || total_psd_pixels > MAX_PSD_TOTAL_PIXELS
+                {
+                    return Err(format!(
+                        "PSD layer dimensions {lw64}x{lh64} (cumulative {total_psd_pixels} px) exceed safe image limit"
+                    ));
+                }
+                let lw = lw64 as u32;
+                let lh = lh64 as u32;
                 let pixel_count = (lw as usize) * (lh as usize);
                 let mut img = ImageF32::filled(lw.max(1), lh.max(1), [0.0, 0.0, 0.0, 1.0]);
 
