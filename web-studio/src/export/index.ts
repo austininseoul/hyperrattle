@@ -7,17 +7,17 @@ import "./export.css";
 /** `frames`: a sequence over a range; `still`: the current frame; `doc`: the document itself. */
 type Shape = "frames" | "still" | "doc";
 /** `minSide`: set for video, whose encoders take even sizes of at least this many pixels a side. */
-const FORMATS: { id: ExportFormat; label: string; ext: string; shape: Shape; minSide?: number; note?: string }[] = [
-  { id: "mp4", label: "MP4 H.264", ext: "mp4", shape: "frames", minSide: 2 },
-  { id: "av1", label: "MP4 AV1", ext: "mp4", shape: "frames", minSide: 16, note: "Slower to encode" },
-  { id: "webm", label: "WebM AV1", ext: "webm", shape: "frames", minSide: 16, note: "Slower to encode" },
-  { id: "gif", label: "GIF", ext: "gif", shape: "frames" },
-  { id: "png", label: "PNG frame", ext: "png", shape: "still" },
-  { id: "jpeg", label: "JPEG frame", ext: "jpg", shape: "still" },
-  { id: "exr", label: "OpenEXR frame", ext: "exr", shape: "still" },
-  { id: "lottie", label: "dotLottie", ext: "lottie", shape: "doc" },
-  { id: "ecproj", label: ".ecproj project", ext: "ecproj", shape: "doc" },
-  { id: "html", label: "HTML", ext: "html", shape: "doc" },
+const FORMATS: { id: ExportFormat; label: string; ext: string; shape: Shape; text: string; minSide?: number }[] = [
+  { id: "mp4", label: "MP4 H.264", ext: "mp4", shape: "frames", text: "Plays everywhere", minSide: 2 },
+  { id: "webm", label: "WebM AV1", ext: "webm", shape: "frames", text: "Small, for the web", minSide: 16 },
+  { id: "av1", label: "MP4 AV1", ext: "mp4", shape: "frames", text: "Smaller, slower", minSide: 16 },
+  { id: "gif", label: "GIF", ext: "gif", shape: "frames", text: "Short loops" },
+  { id: "png", label: "PNG", ext: "png", shape: "still", text: "Current frame" },
+  { id: "jpeg", label: "JPEG", ext: "jpg", shape: "still", text: "Current frame" },
+  { id: "exr", label: "OpenEXR", ext: "exr", shape: "still", text: "Frame, for grading" },
+  { id: "lottie", label: "dotLottie", ext: "lottie", shape: "doc", text: "Vector animation" },
+  { id: "ecproj", label: "ecproj", ext: "ecproj", shape: "doc", text: "Project file" },
+  { id: "html", label: "HTML", ext: "html", shape: "doc", text: "Editable source" },
 ];
 
 const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
@@ -33,19 +33,28 @@ export function openExport(store: Store): void {
   const restore = document.activeElement;
   let abort: AbortController | null = null;
 
-  const select = (label: string, options: [string, string][], value: string) => {
-    const el = h("select", { class: "select", "aria-label": label }, ...options.map(([v, text]) => h("option", { value: v }, text)));
-    el.value = value;
-    return el;
+  /** One choice out of a few, as a radio group. `value` is the current one. */
+  const segment = (label: string, options: [string, string][], value: string) => {
+    const inputs = options.map(([v]) => h("input", { type: "radio", name: `ex-${label}`, value: v, checked: v === value }));
+    const el = h("div", { class: "ex-seg", role: "radiogroup", "aria-label": label }, ...options.map(([, text], i) => h("label", null, inputs[i]!, h("span", null, text))));
+    el.addEventListener("change", (e) => { group.value = (e.target as HTMLInputElement).value; changed(); });
+    const group = { el, value };
+    return group;
   };
   const row = (label: string, ...children: (Node | string)[]) => h("div", { class: "ex-row" }, h("span", { class: "ex-label" }, label), ...children);
 
-  const format = select("Format", FORMATS.map((f) => [f.id, f.label]), "mp4");
-  const scale = select("Resolution", [["0.25", "25%"], ["0.5", "50%"], ["1", "100%"]], "1");
-  const fpsValues = [...new Set([doc.fps, 12, 15, 24, 25, 30, 50, 60])].sort((a, b) => a - b);
-  const fps = select("Frame rate", fpsValues.map((v) => [String(v), `${v} fps`]), String(doc.fps));
+  let format: ExportFormat = "mp4";
+  const cards = FORMATS.map((f) => {
+    const input = h("input", { type: "radio", name: "ex-format", value: f.id, checked: f.id === format });
+    const text = h("small", null, f.text);
+    input.addEventListener("change", () => { format = f.id; changed(); });
+    return { f, input, text, el: h("label", { class: "ex-card" }, input, h("strong", null, f.label), text) };
+  });
+  const scale = segment("Resolution", [["0.25", "25%"], ["0.5", "50%"], ["1", "100%"]], "1");
+  const fpsValues = [...new Set([doc.fps, 24, 30, 60])].sort((a, b) => a - b);
+  const fps = segment("Frame rate", fpsValues.map((v) => [String(v), String(Number(v.toFixed(3)))]), String(doc.fps));
   const hasWork = store.s.workArea[1] > store.s.workArea[0];
-  const range = select("Range", [...(hasWork ? [["work", "Work area"] as [string, string]] : []), ["full", "Full"], ["custom", "Custom"]], hasWork ? "work" : "full");
+  const range = segment("Range", [...(hasWork ? [["work", "Work area"] as [string, string]] : []), ["full", "Full"], ["custom", "Custom"]], hasWork ? "work" : "full");
   let [from, to] = hasWork ? store.s.workArea : [0, doc.duration];
   const bound = (label: string, value: number, set: (v: number) => void) =>
     numberField({ label, value, min: 0, max: doc.duration, step: 1 / doc.fps, precision: 3, unit: "s", onInput: (v) => { set(v); sync(); } });
@@ -53,16 +62,15 @@ export function openExport(store: Store): void {
   const endField = bound("Range end", to, (v) => { to = v; });
   const server = h("input", { type: "checkbox" });
 
-  const size = h("span", { class: "ex-meta mono" });
-  const note = h("span", { class: "ex-meta" });
-  const frameInfo = h("span", { class: "mono" }, timecode(time, doc.fps));
-  const scaleRow = row("Resolution", scale, size);
-  const fpsRow = row("Frame rate", fps);
-  const rangeRow = row("Range", range);
+  const spec = h("div", { class: "ex-spec mono", "aria-live": "polite" });
+  const scaleRow = row("Resolution", scale.el);
+  const fpsRow = row("Frame rate", fps.el);
+  const rangeRow = row("Range", range.el);
   const customRow = row("", h("span", { class: "ex-pair" }, startField.el, endField.el));
-  const stillRow = row("Current frame", frameInfo);
   const serverRow = h("label", { class: "ex-row" }, h("span", { class: "ex-label" }), h("span", { class: "ex-check" }, server, "Render on server"));
-  const fields = h("fieldset", { class: "ex-fields" }, row("Format", format, note), scaleRow, fpsRow, rangeRow, customRow, stillRow, serverRow);
+  const fields = h("fieldset", { class: "ex-fields" },
+    h("div", { class: "ex-cards", role: "radiogroup", "aria-label": "Format" }, ...cards.map((c) => c.el)),
+    scaleRow, fpsRow, rangeRow, customRow, serverRow);
 
   const bar = h("progress", { "aria-label": "Export progress", max: "1", value: "0" });
   const counts = h("span");
@@ -74,13 +82,17 @@ export function openExport(store: Store): void {
   const warnings = h("details", { class: "ex-warnings", hidden: true }, h("summary", null, icon("warning", 14), warningCount), warningList);
   const cancel = h("button", { class: "btn", type: "button" }, "Close");
   const go = h("button", { class: "btn primary", type: "button" }, "Export");
+  // One click from the open dialog to a file, with the settings above.
+  const quick = (id: ExportFormat, glyph: "image" | "play", label: string, title: string) =>
+    h("button", { class: "btn", type: "button", title, "data-testid": `export-${id}`, onclick: () => { format = id; cards.find((c) => c.f.id === id)!.input.checked = true; changed(); if (!go.disabled) go.click(); } }, icon(glyph, 14), label);
+  const quicks = [quick("png", "image", "Save PNG", "Save the current frame as PNG now"), quick("mp4", "play", "Save MP4", "Export an MP4 with these settings now")];
   const x = h("button", { class: "ibtn", type: "button", "aria-label": "Close", title: "Close (Esc)" }, icon("close"));
   const dialog = h("dialog", { class: "ex", "aria-labelledby": "ex-title" },
     h("header", { class: "ex-head" }, h("h2", { id: "ex-title" }, "Export"), x),
-    fields, h("div", { class: "ex-status" }, progress, message), warnings,
-    h("footer", { class: "ex-foot" }, cancel, go));
+    fields, spec, h("div", { class: "ex-status" }, progress, message), warnings,
+    h("footer", { class: "ex-foot" }, ...quicks, h("span", { class: "ex-gap" }), cancel, go));
 
-  const current = () => FORMATS.find((f) => f.id === format.value)!;
+  const current = () => FORMATS.find((f) => f.id === format)!;
   const scaled = (): [number, number] => {
     const s = current().shape === "doc" ? 1 : Number(scale.value);
     return [Math.max(1, Math.round(doc.width * s)), Math.max(1, Math.round(doc.height * s))];
@@ -95,19 +107,23 @@ export function openExport(store: Store): void {
     const s = Number(scale.value);
     return minSide !== undefined && Math.min(Math.round(doc.width * s), Math.round(doc.height * s)) < minSide;
   };
+  /** Seconds a frame export covers. */
+  const bounds = (): [number, number] => (range.value === "full" ? [0, doc.duration] : range.value === "work" ? store.s.workArea : [from, to]);
   const sync = () => {
     const f = current();
-    for (const [i, { label, minSide }] of FORMATS.entries()) {
-      const option = format.options[i]!;
-      option.disabled = tooSmall(minSide);
-      option.textContent = option.disabled ? `${label} (min ${minSide} px)` : label;
+    for (const { f: { text, minSide }, input, text: small } of cards) {
+      input.disabled = tooSmall(minSide);
+      small.textContent = input.disabled ? `Needs ${minSide} px a side` : text;
     }
-    note.textContent = f.note ?? "";
-    size.textContent = dims().join(" × ");
     scaleRow.hidden = f.shape === "doc";
     fpsRow.hidden = rangeRow.hidden = f.shape !== "frames";
     customRow.hidden = f.shape !== "frames" || range.value !== "custom";
-    stillRow.hidden = f.shape !== "still";
+    const [a, b] = bounds(), rate = Number(fps.value), length = Math.max(0, b - a);
+    spec.textContent = [
+      dims().join(" × "),
+      ...(f.shape === "frames" ? [`${Number(rate.toFixed(3))} fps`, `${length.toFixed(1)}s`, `${Math.round(length * rate)} frames`]
+        : f.shape === "still" ? [`frame at ${timecode(time, doc.fps)}`] : ["whole composition"]),
+    ].join(" · ");
     serverRow.hidden = !store.s.connected;
     const invalid = f.shape === "frames" && range.value === "custom" && !(to > from);
     const reason = tooSmall(f.minSide) ? `${f.label} needs at least ${f.minSide} px a side`
@@ -116,6 +132,7 @@ export function openExport(store: Store): void {
     if (!abort) {
       message.textContent = reason;
       message.classList.toggle("error", reason !== "");
+      message.classList.remove("done");
       warnings.hidden = true;
     }
   };
@@ -124,6 +141,7 @@ export function openExport(store: Store): void {
     fields.disabled = on;
     x.disabled = on;
     go.disabled = on;
+    for (const b of quicks) b.disabled = on;
     cancel.textContent = on ? "Cancel" : "Close";
   };
 
@@ -132,7 +150,7 @@ export function openExport(store: Store): void {
     const [w, ht] = dims();
     let start = 0, end = doc.duration;
     if (f.shape === "still") { start = time; end = time + 1 / doc.fps; }
-    else if (f.shape === "frames" && range.value !== "full") [start, end] = range.value === "work" ? store.s.workArea : [from, to];
+    else if (f.shape === "frames") [start, end] = bounds();
     const req = {
       format: f.id,
       fps: f.shape === "frames" ? Number(fps.value) : doc.fps,
@@ -146,7 +164,7 @@ export function openExport(store: Store): void {
     abort = controller;
     busy(true);
     message.textContent = "";
-    message.classList.remove("error");
+    message.classList.remove("error", "done");
     warnings.hidden = true;
     progress.hidden = false;
     bar.removeAttribute("value");
@@ -202,7 +220,8 @@ export function openExport(store: Store): void {
       done = total;
       paint();
       progress.hidden = true;
-      message.textContent = `${name} · ${bytes(length)}`;
+      message.classList.add("done");
+      message.replaceChildren(icon("check", 14), `Saved ${name} · ${bytes(length)}`);
       if (dropped.length > 0) {
         const count = `${dropped.length} ${dropped.length === 1 ? "warning" : "warnings"}`;
         // Spoken with the status line; the visible count is the list's own heading.
@@ -227,11 +246,12 @@ export function openExport(store: Store): void {
     }
   };
 
-  for (const el of [format, scale, fps, range]) el.addEventListener("change", () => {
-    if (el === range && range.value === "custom") { startField.set(from); endField.set(to); }
+  function changed(): void {
+    startField.set(from);
+    endField.set(to);
     progress.hidden = true;
     sync();
-  });
+  }
   go.addEventListener("click", () => { void run(); cancel.focus(); });
   cancel.addEventListener("click", () => (abort ? abort.abort() : dialog.close()));
   x.addEventListener("click", () => dialog.close());
@@ -240,7 +260,8 @@ export function openExport(store: Store): void {
     e.stopPropagation(); // Studio shortcuts must not act behind the modal.
     if (e.key === "Escape" && abort) e.preventDefault();
     if (e.key !== "Tab") return;
-    const items = [...dialog.querySelectorAll<HTMLElement>("button, select, input, summary, ul[tabindex]")].filter((el) => !el.matches(":disabled") && el.checkVisibility());
+    const items = [...dialog.querySelectorAll<HTMLElement>("button, select, input, summary, ul[tabindex]")].filter((el) =>
+      !el.matches(":disabled") && el.checkVisibility() && !(el instanceof HTMLInputElement && el.type === "radio" && !el.checked));
     const i = items.indexOf(document.activeElement as HTMLElement);
     const next = items[(i + (e.shiftKey ? -1 : 1) + items.length) % items.length];
     if (next) { e.preventDefault(); next.focus(); }
@@ -258,5 +279,5 @@ export function openExport(store: Store): void {
   document.body.append(dialog);
   sync();
   dialog.showModal();
-  format.focus();
+  cards[0]!.input.focus();
 }

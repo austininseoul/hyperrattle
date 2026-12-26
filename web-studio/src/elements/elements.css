@@ -1,0 +1,27 @@
+.rail { display: flex; flex-direction: column; height: 100%; }
+.rail-head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 10px 0 16px; }
+.rail-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.015em; }
+.rail-page { flex: 1; min-height: 0; }
+.rail-page[hidden] { display: none; }
+.el-panel { height: 100%; overflow: auto; padding: 0 14px 16px; }
+.el-title { margin: 18px 2px 9px; color: var(--text2); font-size: 13px; font-weight: 600; }
+.el-title:first-child { margin-top: 0; }
+.el-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.card-btn { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--text2); font-size: 12.5px; font-weight: 550; text-align: left; overflow: hidden; cursor: default; }
+.card-btn:hover { border-color: var(--accent); background: var(--control-hover); color: var(--text); }
+.card-btn:active { transform: scale(.985); }
+.card-btn > span:last-child { padding: 7px 10px 8px; }
+.card-art { display: grid; place-items: center; height: 66px; background: radial-gradient(circle at 25% 0, #20273b, #10131b); color: #f5f7fb; }
+.art-heading { font-size: 21px; font-weight: 600; letter-spacing: -.035em; }
+.art-subtitle { color: #b4bbcb; font-size: 14px; font-weight: 450; }
+.art-caption { padding: 5px 12px; border-radius: 14px; background: #090a0e; font-size: 12px; font-weight: 600; box-shadow: 0 0 0 1px #2f3a56; }
+.art-badge { padding: 3px 11px; border-radius: 11px; background: var(--primary); color: var(--on-primary); font-size: 11px; font-weight: 600; }
+.art-rectangle { width: 54px; height: 33px; background: var(--primary); }
+.art-card { width: 56px; height: 36px; border-radius: 8px; background: linear-gradient(145deg, #fff, #c7cedd); }
+.art-circle { width: 38px; height: 38px; border-radius: 50%; background: var(--primary); }
+.art-bar { width: 60px; height: 5px; border-radius: 3px; background: var(--primary); }
+.card-wide { flex-direction: row; align-items: center; gap: 4px; width: 100%; margin-bottom: 9px; padding-left: 14px; }
+.card-wide > span:last-child { padding: 9px 8px; }
+.card-wide strong, .card-wide small { display: block; font-size: 12.5px; line-height: 17px; }
+.card-wide strong { color: var(--text); font-weight: 550; }
+.card-wide small { color: var(--text3); font-size: 12px; font-weight: 450; }

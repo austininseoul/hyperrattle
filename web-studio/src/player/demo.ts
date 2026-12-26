@@ -1,7 +1,7 @@
 /** Embed page (`player.html`): live players on the bundled demos, the snippet and the API table. */
 import "./hyperframes-player";
 import "./demo.css";
-import { h, icon } from "../core/dom";
+import { brandMark, h, icon } from "../core/dom";
 import { demos } from "../demos";
 
 const SHOWN = ["launch-intro", "data-chart", "particle-burst"];
@@ -114,6 +114,8 @@ function api(): HTMLElement {
 
 const [first, ...rest] = SHOWN.map(player);
 document.body.append(
-  h("header", null, h("h1", null, "hyperframes-player"), themeButton()),
-  h("main", null, h("div", { class: "players" }, first, h("div", { class: "pair" }, ...rest)), snippet(), api()),
+  h("header", null, brandMark(26), h("h1", null, "HyperRattle Player"), h("a", { class: "btn", href: "./" }, "Open studio"), themeButton()),
+  h("main", null,
+    h("div", { class: "intro" }, h("p", { class: "lead" }, "Play compositions on any page with one element."), h("p", null, "The ", h("code", { class: "mono" }, "<hyperframes-player>"), " element renders in the browser and is controlled like a video.")),
+    h("div", { class: "players" }, first, h("div", { class: "pair" }, ...rest)), snippet(), api()),
 );

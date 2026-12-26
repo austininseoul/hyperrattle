@@ -1,30 +1,57 @@
 #app { height: 100%; }
-.shell { display: grid; grid-template: 34px minmax(0, 1fr) var(--timeline-h) 24px / minmax(0, 1fr); height: 100%; min-width: 1100px; user-select: none; }
+/* The icon rail runs beside the stage and the timeline; its lower group belongs to the timeline. */
+.shell { display: grid; grid-template: 48px minmax(0, 1fr) var(--timeline-h) / 56px minmax(0, 1fr); height: 100%; min-width: 1040px; background: var(--chrome); user-select: none; }
 .shell.drop-target::after { content: ""; position: fixed; inset: 0; z-index: 100; border: 2px solid var(--accent); pointer-events: none; }
 
-.titlebar { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 12px; background: var(--chrome); border-bottom: 1px solid var(--line); }
-.wordmark { margin-right: 10px; font-weight: 600; }
-.doc-select { width: 168px; margin-right: 4px; text-overflow: ellipsis; }
-.tbtn { height: 24px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--text2); font-weight: 500; }
-.tbtn:hover { background: var(--hover); color: var(--text); }
-.tbtn:active { background: var(--press); }
-.tsep { width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
-.tspace { flex: 1; }
-.link-state { display: flex; align-items: center; gap: 6px; margin-right: 8px; color: var(--text3); font-size: 11px; }
+.titlebar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--line); }
+.tgroup { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.mark { flex: none; display: block; margin-right: 12px; }
+.doc-select { appearance: none; height: 32px; padding: 0 26px 0 8px; border: 0; border-radius: 8px; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%238e96ab' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 8px center; font-size: 14.5px; font-weight: 600; letter-spacing: -.012em; text-overflow: ellipsis; field-sizing: content; max-width: 260px; }
+.doc-select:hover { background-color: var(--hover); }
+.doc-select option { background: var(--raised); color: var(--text); font-size: 13px; font-weight: 450; }
+.doc-spec { margin: 0 8px 0 4px; color: var(--text3); white-space: nowrap; }
+.aspects { display: flex; gap: 2px; margin-right: 10px; }
+.aspect { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border: 0; border-radius: 7px; background: none; color: var(--text2); font-weight: 500; white-space: nowrap; cursor: default; transition: background-color var(--ease), color var(--ease); }
+.aspect:hover { color: var(--text); }
+.aspect[aria-pressed="true"] { background: var(--pill-on); color: var(--text); }
+.aspect:disabled { opacity: .4; pointer-events: none; }
+.aspect > i { flex: none; border: 1.4px solid currentColor; border-radius: 3px; }
+.link-state { display: flex; align-items: center; gap: 6px; margin: 0 4px; color: var(--text3); font-size: 12px; }
 .link-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--track); }
+.link-state.on { color: var(--text2); }
 .link-state.on .link-dot { background: var(--ok); }
-.titlebar .btn { height: 24px; margin-left: 6px; }
+.titlebar .btn.primary { height: 34px; margin-left: 8px; padding: 0 16px; }
 
-.workspace, .bottom { display: grid; min-height: 0; }
-.workspace { grid-template-columns: var(--left-w) minmax(0, 1fr) var(--right-w); }
+.iconrail { grid-column: 1; grid-row: 2 / 4; display: flex; flex-direction: column; justify-content: space-between; min-height: 0; padding: 12px 0; border-right: 1px solid var(--line); }
+.iconrail > div, .rail-tabs { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.rail-btn { position: relative; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--text2); cursor: default; transition: background-color var(--ease), color var(--ease); }
+.rail-btn:hover { background: var(--hover); color: var(--text); }
+.rail-btn:active { background: var(--press); }
+.rail-btn:disabled { color: var(--text3); opacity: .45; }
+.rail-btn:disabled:hover { background: none; }
+.rail-btn:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--selection); color: var(--accent-text); }
+.rail-btn:is([aria-selected="true"], [aria-pressed="true"])::before { content: ""; position: absolute; left: -9px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+.rail-btn::after { content: attr(data-tip); position: absolute; left: calc(100% + 12px); top: 50%; z-index: 60; padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--raised); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; box-shadow: 0 8px 24px var(--shadow); opacity: 0; visibility: hidden; transform: translate(-4px, -50%); transition: opacity 120ms, transform 120ms, visibility 120ms; pointer-events: none; }
+.rail-btn:is(:hover, :focus-visible)::after { opacity: 1; visibility: visible; transform: translate(0, -50%); transition-delay: 250ms; }
+
+/* An open drawer names itself, and the tip would cover that name. */
+.rail-btn[aria-selected="true"]::after { display: none; }
+
+.workspace, .bottom { grid-column: 2; display: grid; min-width: 0; min-height: 0; }
+.workspace { grid-template-columns: minmax(0, 1fr) var(--inspect-w); }
+.workspace.with-panel { grid-template-columns: var(--panel-w) minmax(0, 1fr) var(--inspect-w); }
+.workspace:not(.with-panel) > .dock-left { display: none; }
 .bottom { position: relative; grid-template-columns: minmax(0, 1fr) var(--drawer-w); border-top: 1px solid var(--line); }
 .bottom.no-drawer { grid-template-columns: minmax(0, 1fr); }
 .bottom.no-drawer > .dock-drawer { display: none; }
 .dock { position: relative; min-width: 0; min-height: 0; background: var(--panel); }
 .dock-body { position: absolute; inset: 0; overflow: hidden; }
 .dock-left { border-right: 1px solid var(--line); }
+.dock-left > .dock-body { animation: panel-in 180ms cubic-bezier(.2, 0, 0, 1); }
+@keyframes panel-in { from { opacity: 0; transform: translateX(-14px); } }
 .dock-right, .dock-drawer { border-left: 1px solid var(--line); }
 .dock-center { background: var(--stage); }
+.dock-timeline { background: var(--chrome); }
 
 .splitter { position: absolute; z-index: 20; touch-action: none; }
 .splitter-x { top: 0; bottom: 0; width: 7px; cursor: col-resize; }
@@ -37,13 +64,11 @@
 .splitter:hover::after, .splitter.active::after, .splitter:focus-visible::after { opacity: 1; }
 .splitter:focus-visible { outline: none; }
 
-.statusbar { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 0 10px; background: var(--chrome); border-top: 1px solid var(--line); color: var(--text3); font-size: 11px; white-space: nowrap; }
-.statusbar .mono { text-align: right; }
-.st-ms { min-width: 58px; }
-.st-scale { min-width: 32px; }
-.st-issues { color: var(--warn); }
-.st-issues:empty { display: none; }
-.st-error { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--danger); }
-.st-error[hidden] { display: none; }
-.st-error .ibtn { width: 18px; height: 18px; }
-.st-message { overflow: hidden; text-overflow: ellipsis; user-select: text; }
+/* Hints and errors float over the stage only while there is something to say. */
+.notices { position: fixed; left: 50%; bottom: calc(var(--timeline-h) + 44px); z-index: 40; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: min(640px, 60vw); transform: translateX(-50%); pointer-events: none; }
+.notice { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 34px; padding: 6px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); box-shadow: 0 12px 36px var(--shadow); font-size: 12.5px; }
+.notice[hidden] { display: none; }
+.notice-error { padding-right: 6px; color: var(--danger); pointer-events: auto; }
+.notice-error span { user-select: text; }
+@media (max-width: 1280px) { .doc-spec { display: none; } }
+@media (max-width: 1140px) { .aspect > i { display: none; } }

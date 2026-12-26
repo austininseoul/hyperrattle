@@ -1,28 +1,20 @@
-import { h, icon } from "../core/dom";
+import { brandMark, h, icon } from "../core/dom";
 import type { IconName } from "../core/dom";
+import { ASPECTS, resizeComposition } from "../core/resize";
 import type { Store } from "../core/store";
 import { demos } from "../demos/index";
 import { openExport } from "../export/index";
+import { round2 } from "../viewport/geometry";
 import { BLANK_HTML, acceptDrops, filePicker } from "./files";
 import type { OpenDocument } from "./files";
 
-const NS = "http://www.w3.org/2000/svg";
-function drawerIcon(): SVGSVGElement {
-  const svg = document.createElementNS(NS, "svg");
-  for (const [k, v] of Object.entries({ viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", class: "icon" })) svg.setAttribute(k, v);
-  const p = document.createElementNS(NS, "path");
-  for (const [k, v] of Object.entries({ d: "M2.5 3.500h11v9h-11zM9.500 3.500v9", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linejoin": "round" })) p.setAttribute(k, v);
-  svg.append(p);
-  return svg;
-}
-
-const iconButton = (name: IconName | null, label: string, onclick: () => void) =>
-  h("button", { class: "ibtn", type: "button", "aria-label": label, title: label, onclick }, name ? icon(name) : drawerIcon());
+const iconButton = (name: IconName, label: string, onclick: () => void, testid?: string) =>
+  h("button", { class: "ibtn", type: "button", "aria-label": label, title: label, "data-testid": testid, onclick }, icon(name));
 
 /** `title` names the document shown in the switcher. */
 export function titlebar(app: HTMLElement, store: Store, open: OpenDocument): { el: HTMLElement; setTitle(title: string): void } {
   const other = h("option", { value: "", hidden: true });
-  const select = h("select", { class: "select doc-select", "aria-label": "Composition", title: "Composition" },
+  const select = h("select", { class: "select doc-select", "aria-label": "Composition", title: "Composition", "data-testid": "demo-select" },
     other, ...demos.map((d) => h("option", { value: d.id }, d.name)));
   select.addEventListener("change", () => {
     const demo = demos.find((d) => d.id === select.value);
@@ -38,26 +30,35 @@ export function titlebar(app: HTMLElement, store: Store, open: OpenDocument): { 
   const pick = filePicker(store, open);
   acceptDrops(app, store, open);
 
-  const undo = iconButton("undo", "Undo (Ctrl+Z)", () => void store.undo());
-  const redo = iconButton("redo", "Redo (Ctrl+Shift+Z)", () => void store.redo());
   const theme = iconButton("sun", "Light theme", () => {
     const next = store.s.theme === "dark" ? "light" : "dark";
     localStorage.setItem("hr.theme", next);
     store.set({ theme: next });
-  });
-  const drawer = iconButton(null, "Toggle drawer", () => store.set({ drawerOpen: !store.s.drawerOpen }));
+  }, "theme-toggle");
   const link = h("span", { class: "link-state" }, h("span", { class: "link-dot" }), h("span", { class: "link-text" }));
-  const exportButton = h("button", { class: "btn primary", type: "button", title: "Export", onclick: () => openExport(store) }, icon("download"), "Export");
+  const exportButton = h("button", { class: "btn primary", type: "button", title: "Export", "data-testid": "export-menu", onclick: () => openExport(store) }, "Export");
+
+  const spec = h("span", { class: "doc-spec" });
+  const aspects = ASPECTS.map((a) => {
+    const long = 15, w = a.width >= a.height ? long : (long * a.width) / a.height, tall = (w * a.height) / a.width;
+    return {
+      ...a,
+      el: h("button", { class: "aspect", type: "button", title: `${a.width} x ${a.height}`, onclick: () => void resizeComposition(store, a.width, a.height, a.label) },
+        a.glyph && h("i", { style: `width:${w.toFixed(1)}px;height:${tall.toFixed(1)}px` }), a.label),
+    };
+  });
 
   const sync = () => {
-    const { s } = store;
-    undo.disabled = !s.canUndo;
-    redo.disabled = !s.canRedo;
-    exportButton.disabled = !s.doc;
-    drawer.setAttribute("aria-pressed", String(s.drawerOpen));
-    link.classList.toggle("on", s.connected);
-    link.lastElementChild!.textContent = s.connected ? "Connected" : "Local";
-    link.title = s.connected ? "Connected to hyperframes-server" : "Running in this browser only";
+    const { doc, connected } = store.s;
+    exportButton.disabled = !doc;
+    spec.textContent = doc ? `${doc.duration.toFixed(1)} s · ${round2(doc.fps)} fps · 32-bit float` : "";
+    for (const a of aspects) {
+      a.el.disabled = !doc;
+      a.el.setAttribute("aria-pressed", String(doc?.width === a.width && doc.height === a.height));
+    }
+    link.classList.toggle("on", connected);
+    link.lastElementChild!.textContent = connected ? "Live" : "Local";
+    link.title = connected ? "Connected to hyperframes-server" : "Running in this browser only";
   };
   const syncTheme = () => {
     const { theme: now } = store.s;
@@ -67,15 +68,14 @@ export function titlebar(app: HTMLElement, store: Store, open: OpenDocument): { 
     theme.title = label;
     theme.setAttribute("aria-label", label);
   };
-  store.on(["canUndo", "canRedo", "doc", "drawerOpen", "connected"], sync);
+  store.on(["doc", "connected"], sync);
   store.on(["theme"], syncTheme);
   sync();
   syncTheme();
 
   const el = h("header", { class: "titlebar" },
-    h("span", { class: "wordmark" }, "HyperRattle"), select,
-    h("button", { class: "tbtn", type: "button", title: "New composition", onclick: () => void open("Untitled", BLANK_HTML) }, "New"),
-    h("button", { class: "tbtn", type: "button", title: "Open HTML file", onclick: pick }, "Open"),
-    h("span", { class: "tsep" }), undo, redo, h("span", { class: "tspace" }), link, theme, drawer, exportButton);
+    h("div", { class: "tgroup" }, brandMark(28), select, spec,
+      iconButton("file", "New composition", () => void open("Untitled", BLANK_HTML)), iconButton("folder", "Open HTML file", pick)),
+    h("div", { class: "tgroup" }, h("div", { class: "aspects", role: "group", "aria-label": "Aspect ratio" }, ...aspects.map((a) => a.el)), link, theme, exportButton));
   return { el, setTitle };
 }

@@ -1,59 +1,88 @@
+/* The interface: Instrument Sans for words, JetBrains Mono for numbers. Inter is what compositions are set in. */
+@font-face { font-family: "Instrument Sans"; font-weight: 400 700; src: url("/fonts/instrument-sans.woff2") format("woff2"); font-display: block; }
+@font-face { font-family: "JetBrains Mono"; font-weight: 400 700; src: url("/fonts/jetbrains-mono.woff2") format("woff2"); font-display: block; }
 @font-face { font-family: Inter; font-weight: 400 450; src: url("/fonts/Inter-Regular.ttf"); font-display: block; }
 @font-face { font-family: Inter; font-weight: 500; src: url("/fonts/Inter-Medium.ttf"); font-display: block; }
 @font-face { font-family: Inter; font-weight: 600 700; src: url("/fonts/Inter-SemiBold.ttf"); font-display: block; }
-@font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMono-Regular.ttf"); font-display: block; }
 
-/* docs/UI_DESIGN.md section 2 */
+/* Cobalt means active, gold means a keyframe. Nothing else gets a color, so the picture keeps all of it. */
 :root, :root[data-theme="dark"] {
   color-scheme: dark;
-  --stage: #131417; --chrome: #1a1b1f; --panel: #202227; --raised: #272a30; --control: #2c2f36; --control-hover: #363a42;
-  --hover: rgb(255 255 255 / 5.5%); --press: rgb(255 255 255 / 9.5%); --selection: rgb(74 158 255 / 20%);
-  --line: rgb(255 255 255 / 7.5%); --line-strong: rgb(255 255 255 / 14%);
-  --text: #ededf0; --text2: #b8bcc6; --text3: #959aa6;
-  --accent: #4a9eff; --accent-hover: #64adff; --accent-text: #8bc2ff; --on-accent: #0b1524;
-  --danger: #f08580; --ok: #68c996; --warn: #e8bc5b; --primary: #ededf0; --primary-hover: #fff; --on-primary: #15161a;
-  --knob: #f2f4f8; --track: #3b3f48; --shadow: rgb(0 0 0 / 48%); --scrim: rgb(0 0 0 / 46%);
+  --stage: #07080c; --chrome: #090a0e; --panel: #0e1016; --raised: #151822; --control: #151822; --control-hover: #1c2130;
+  --hover: rgb(255 255 255 / 5%); --press: rgb(255 255 255 / 9%); --selection: rgb(51 92 255 / 20%);
+  --line: #1e2331; --line-strong: #2a3040;
+  --text: #f5f7fb; --text2: #b4bbcb; --text3: #8e96ab;
+  --accent: #335cff; --accent-hover: #2a4fe6; --accent-text: #8fa8ff; --on-accent: #fff; --focus: #8fa8ff;
+  --danger: #ff8a84; --ok: #5fd39a; --warn: #f0c067; --primary: #335cff; --primary-hover: #2a4fe6; --on-primary: #fff;
+  --knob: #f5f7fb; --track: #2f3546; --shadow: rgb(0 0 0 / 70%); --scrim: rgb(4 5 8 / 72%); --lane: #0b0c11;
+  --fill: #2a3a78; --fill-grip: #8fa8ff; --pill-on: #222735;
+  --clip: #1d2335; --clip-line: #2f3a56; --clip-on: #2849cc; --clip-on-line: #6e8bff; --wave: #5d79c9; --wave-bg: #101a2b;
+  --keyframe: #f5b82e; --playhead: #f5f7fb; --curve: #6e8bff;
+  --play: #f5f7fb; --on-play: #090a0e;
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --stage: #d4d6dc; --chrome: #f2f3f6; --panel: #f9fafb; --raised: #fff; --control: #ebedf0; --control-hover: #e0e3e8;
-  --hover: rgb(0 0 0 / 4.5%); --press: rgb(0 0 0 / 8.5%); --selection: rgb(47 107 221 / 13%);
-  --line: rgb(0 0 0 / 9%); --line-strong: rgb(0 0 0 / 15%);
-  --text: #18191d; --text2: #484b54; --text3: #626670;
-  --accent: #2b66d9; --accent-hover: #2155bc; --accent-text: #2052b5; --on-accent: #fff;
-  --danger: #b5322c; --ok: #1f6c47; --warn: #885605; --primary: #1a1b1f; --primary-hover: #000; --on-primary: #fafafa;
-  --knob: #fff; --track: #cdd0d6; --shadow: rgb(0 0 0 / 18%); --scrim: rgb(0 0 0 / 24%);
+  --stage: #dfe2ea; --chrome: #fff; --panel: #fafbfd; --raised: #fff; --control: #eef0f6; --control-hover: #e3e7f0;
+  --hover: rgb(9 10 14 / 5%); --press: rgb(9 10 14 / 9%); --selection: rgb(51 92 255 / 12%);
+  --line: #dfe3ec; --line-strong: #cbd1de;
+  --text: #0e1016; --text2: #3d4454; --text3: #596175;
+  --accent: #335cff; --accent-hover: #2a4fe6; --accent-text: #2445c8; --on-accent: #fff; --focus: #335cff;
+  --danger: #b3261e; --ok: #1a6b45; --warn: #825200; --primary: #335cff; --primary-hover: #2a4fe6; --on-primary: #fff;
+  --knob: #fff; --track: #c3c9d6; --shadow: rgb(20 26 44 / 20%); --scrim: rgb(14 16 22 / 36%); --lane: #f4f6fa;
+  --fill: #c5d1ff; --fill-grip: #335cff; --pill-on: #e6eaf4;
+  --clip: #e2e7f3; --clip-line: #c2cbe0; --clip-on: #335cff; --clip-on-line: #1d3fd0; --wave: #6d86d6; --wave-bg: #e9eefb;
+  --keyframe: #d18f00; --playhead: #0e1016; --curve: #335cff;
+  --play: #0e1016; --on-play: #fff;
 }
 :root {
-  --axis-x: #ef5350; --axis-y: #66bb6a; --axis-z: #42a5f5; --keyframe: #f5c542;
+  --axis-x: #ef5350; --axis-y: #66bb6a; --axis-z: #42a5f5;
+  --sans: "Instrument Sans", system-ui, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
+  --ease: 140ms cubic-bezier(.2, 0, 0, 1);
 }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { background: var(--chrome); color: var(--text); font: 450 12px/16px Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
-button, input, select, textarea { font: inherit; color: inherit; }
+body { background: var(--chrome); color: var(--text); font: 450 13px/18px var(--sans); word-spacing: .05em; text-rendering: geometricPrecision; -webkit-font-smoothing: antialiased; }
+.mono, .num-input, kbd, pre, code { word-spacing: 0; }
+button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; word-spacing: inherit; text-rendering: inherit; }
 .icon { display: block; flex: none; }
 .mono, .num-input { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+:focus-visible { outline: 1.5px solid var(--focus); outline-offset: 1px; }
 
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--control); font-weight: 500; cursor: default; white-space: nowrap; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--control); font-weight: 550; cursor: default; white-space: nowrap; }
+.btn, .ibtn, .field, .select, .seg > button, .card-btn, .pill { transition: background-color var(--ease), border-color var(--ease), color var(--ease); }
 .btn:hover { background: var(--control-hover); }
-.btn.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.btn.primary { font-weight: 600; background: var(--primary); color: var(--on-primary); border-color: transparent; }
 .btn.primary:hover { background: var(--primary-hover); }
 .btn:disabled, .ibtn:disabled { opacity: .4; pointer-events: none; }
-.ibtn { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--text2); cursor: default; }
+.ibtn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--text2); cursor: default; }
 .ibtn:hover { background: var(--hover); color: var(--text); }
 .ibtn:active { background: var(--press); }
 .ibtn[aria-pressed="true"] { background: var(--selection); color: var(--accent-text); }
-.field, .select { height: 24px; padding: 0 7px; border: 1px solid transparent; border-radius: 5px; background: var(--control); min-width: 0; }
+.field, .select { height: 28px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--control); min-width: 0; }
 .field:hover, .select:hover { background: var(--control-hover); }
 .field::placeholder { color: var(--text3); }
-.num { display: inline-flex; align-items: center; height: 24px; min-width: 0; padding: 0 6px; border-radius: 5px; background: var(--control); }
+.tbtn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text2); font-weight: 550; white-space: nowrap; cursor: default; transition: background-color var(--ease), color var(--ease); }
+.tbtn:hover { background: var(--hover); color: var(--text); }
+.tbtn:active { background: var(--press); }
+.tbtn:disabled { opacity: .4; pointer-events: none; }
+.num { display: inline-flex; align-items: center; height: 28px; min-width: 0; padding: 0 9px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); background: var(--control); }
 .num:hover { background: var(--control-hover); }
 .num.scrubbing { background: var(--selection); }
-.num-input { width: 100%; min-width: 0; border: 0; padding: 0; background: none; font-size: 11px; color: var(--accent-text); cursor: ew-resize; outline: none; }
+.num-input { width: 100%; min-width: 0; border: 0; padding: 0; background: none; font-size: 12px; color: var(--text); cursor: ew-resize; outline: none; }
 .num-input:focus { cursor: text; color: var(--text); }
-.num:focus-within { outline: 1.5px solid var(--accent); }
+.num:focus-within { outline: 1.5px solid var(--focus); }
+.num-prefix { flex: none; padding-right: 6px; color: var(--text3); font-size: 11px; font-weight: 500; cursor: ew-resize; }
 .num-unit { padding-left: 3px; color: var(--text3); font-size: 11px; }
+.select { cursor: default; }
+/* Segmented control: one choice out of a few. */
+.seg { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--control); box-shadow: inset 0 0 0 1px var(--line); }
+.seg > button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 22px; min-width: 0; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--text2); font-weight: 500; white-space: nowrap; cursor: default; }
+.seg > button:hover { color: var(--text); }
+.seg > button:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--pill-on); color: var(--text); }
+.pill { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 99px; background: none; color: var(--text2); font-weight: 550; white-space: nowrap; cursor: default; }
+.pill:hover { background: var(--control-hover); color: var(--text); }
+.pill[aria-pressed="true"] { border-color: transparent; background: var(--primary); color: var(--on-primary); }
+.pill:disabled { opacity: .4; pointer-events: none; }
 * { scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

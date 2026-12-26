@@ -3,7 +3,7 @@ import { LABEL_COLORS, flag, labelOf } from "../core/store";
 import type { HfElement, PatchOp } from "../core/types";
 import type { Ctx } from "./axis";
 import {
-  BLEND_MODES, kebab, rowKeys, rowValue, sameTime, setAttr, setEffects, setFlag, setValueOps, stopwatchOps, toggleKeyOps,
+  kebab, rowKeys, rowValue, sameTime, setAttr, setEffects, setFlag, setValueOps, stopwatchOps, toggleKeyOps,
   type PropRow, type Row,
 } from "./model";
 import { closePopover, popover } from "./popover";
@@ -22,6 +22,10 @@ export function glyph(d: string): SVGSVGElement {
   return svg;
 }
 const STOPWATCH = "M8 13.500a4.800 4.800 0 1 0 0-9.600 4.800 4.800 0 0 0 0 9.600zM8 3.900V2M6.500 2h3M8 8.700V6";
+
+/** A label someone chose shows its own colour; otherwise cobalt for 3D, white for text and grey for the rest. */
+const dotColor = (el: HfElement): string =>
+  el.style.css_raw["data-label"] !== undefined ? LABEL_COLORS[labelOf(el)]! : el.is_3d ? "var(--curve)" : el.kind === "text" ? "var(--text)" : "var(--text3)";
 
 interface RowView { node: HTMLElement; update(row: Row): void; time?(): void }
 
@@ -125,11 +129,11 @@ export class LayerTree {
       input.select();
     });
     const toggles: [string, string, string, IconName, IconName][] = [
-      ["data-hidden", "Hide layer", "Show layer", "eye", "eyeOff"], ["data-solo", "Solo", "Unsolo", "solo", "solo"],
-      ["data-locked", "Lock", "Unlock", "unlock", "lock"], ["data-3d", "Enable 3D layer", "Disable 3D layer", "cube", "cube"],
+      ["data-3d", "Enable 3D layer", "Disable 3D layer", "cube", "cube"], ["data-solo", "Solo", "Unsolo", "solo", "solo"],
+      ["data-hidden", "Hide layer", "Show layer", "eye", "eyeOff"], ["data-locked", "Lock", "Unlock", "unlock", "lock"],
     ];
     const flags = toggles.map(([attr, off, on, a, b]) => {
-      const node = this.button("tl-flag", off, [icon(a, 14), ...(a === b ? [] : [icon(b, 14)])], () => this.patch(setFlag(cur.el, attr), node.title));
+      const node = this.button(`tl-flag ${attr.slice(5)}`, off, [icon(a, 14), ...(a === b ? [] : [icon(b, 14)])], () => this.patch(setFlag(cur.el, attr), node.title));
       return { node, set: () => { const v = flag(cur.el, attr); node.setAttribute("aria-pressed", String(v)); node.title = v ? on : off; node.setAttribute("aria-label", node.title); } };
     });
     const count = h("span", { class: "mono" });
@@ -138,9 +142,8 @@ export class LayerTree {
       this.patch(setEffects(cur.el, cur.el.vfx_effects.map((f) => ({ ...f, enabled: !on }))), "Toggle effects");
     });
     fx.append(count);
-    const blend = this.selectBox("Blend mode", BLEND_MODES.map((m) => [kebab(m), m]), (v) => this.patch({ op: "set_blend_mode", element_id: cur.el.id, blend_mode: v }, "Blend mode"));
-    const node = h("div", { class: "tl-row layer", onclick: (e: MouseEvent) => this.select(e, cur.el) },
-      disc.node, swatch, index, kind, name, ...flags.map((f) => f.node), fx, blend);
+    const node = h("div", { class: "tl-row layer", "data-testid": "layer-row", "data-element-id": first.el.id, onclick: (e: MouseEvent) => this.select(e, cur.el) },
+      swatch, index, kind, name, fx, ...flags.map((f) => f.node), disc.node);
     let shown = "";
     return {
       node,
@@ -148,15 +151,14 @@ export class LayerTree {
         cur = r as typeof cur;
         const el = cur.el, n = el.vfx_effects.length;
         disc.set(cur.open);
-        swatch.style.setProperty("--c", LABEL_COLORS[labelOf(el)]!);
+        swatch.style.setProperty("--c", dotColor(el));
         index.textContent = String(cur.index);
         name.textContent = name.title = el.name || el.id;
         if (shown !== el.kind) { shown = el.kind; kind.title = el.kind; kind.replaceChildren(icon(KIND_ICON[el.kind], 14)); }
         for (const f of flags) f.set();
-        fx.style.visibility = n ? "" : "hidden";
+        fx.hidden = n === 0;
         fx.setAttribute("aria-pressed", String(el.vfx_effects.some((f) => f.enabled)));
         count.textContent = String(n);
-        blend.value = kebab(el.style.blend_mode ?? "normal");
         node.classList.toggle("selected", this.ctx.store.s.selection.includes(el.id));
         node.classList.toggle("dim", flag(el, "data-hidden"));
       },

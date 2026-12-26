@@ -2,6 +2,7 @@
 import { h, icon } from "../core/dom";
 import { easingPoints, type Store } from "../core/store";
 import type { HfElement, HfKeyframe, PatchOp } from "../core/types";
+import { sameTime } from "../timeline/model";
 import { evaluateElement } from "../viewport/evaluate";
 import type { Syncs } from "./fields";
 
@@ -56,7 +57,9 @@ export class Target {
   }
   animated(c: string): boolean { return this.el.keyframes.some((k) => k.property === this.prop(c)); }
   keyOp(property: string, value: Value): PatchOp {
-    return { op: "add_keyframe", element_id: this.id, keyframe: { property: this.prop(property), time: this.store.s.time, value, easing: this.easingAt(this.prop(property)) } };
+    // An existing key at this frame is rewritten, not doubled a rounding error away.
+    const at = this.el.keyframes.find((k) => k.property === this.prop(property) && this.isHere(k));
+    return { op: "add_keyframe", element_id: this.id, keyframe: { property: this.prop(property), time: at?.time ?? this.store.s.time, value, easing: this.easingAt(this.prop(property)) } };
   }
   /** A rewritten or inserted key keeps the easing of the segment it sits in. */
   private easingAt(property: string): string {
@@ -84,41 +87,52 @@ export class Target {
     this.patch(values.map(([c, v]) => (this.animated(c) ? this.keyOp(c, v) : this.staticOp(c, v))), coalesce, "Transform");
   }
 
-  /** Stopwatch over one or more properties: on keys the current values, off removes all keys and keeps them. */
-  stopwatch(syncs: Syncs, label: string, props: () => string[], current: (p: string) => Value, fix: (p: string, v: Value) => PatchOp): HTMLButtonElement {
-    const on = () => props().some((p) => this.animated(p));
+  private isHere(k: HfKeyframe): boolean { return sameTime(k.time, this.store.s.time, this.store.s.doc?.fps ?? 30); }
+
+  /**
+   * Diamond over one or more properties: adds a key with the current value at the playhead, or removes the one
+   * there. Removing the last key keeps the value it had. Other keys are cleared with the timeline's stopwatch.
+   */
+  keyButton(syncs: Syncs, label: string, props: () => string[], current: (p: string) => Value, fix: (p: string, v: Value) => PatchOp): HTMLButtonElement {
+    const stored = () => [...new Set(props().map((p) => this.prop(p)))];
+    const status = (): "none" | "animated" | "here" => {
+      const keys = this.el.keyframes.filter((k) => stored().includes(k.property));
+      return !keys.length ? "none" : keys.some((k) => this.isHere(k)) ? "here" : "animated";
+    };
     const btn = h("button", {
-      class: "ibtn i-btn i-watch", type: "button", "aria-label": `Animate ${label}`, title: `Animate ${label}`,
+      class: "ibtn i-btn i-key", type: "button",
       onclick: () => {
-        const ops: PatchOp[] = [];
-        if (!on()) for (const p of props()) ops.push(this.keyOp(p, current(p)));
-        else {
-          const done = new Set<string>();
-          for (const p of props()) {
-            const value = current(p), stored = this.prop(p);
-            if (!done.has(stored)) {
-              for (const k of this.el.keyframes) if (k.property === stored) ops.push({ op: "remove_keyframe", element_id: this.id, property: stored, time: k.time });
-              done.add(stored);
-            }
-            ops.push(fix(p, value));
+        const here = status() === "here", ops: PatchOp[] = [], done = new Set<string>();
+        for (const p of props()) {
+          const property = this.prop(p), keys = this.el.keyframes.filter((k) => k.property === property), value = current(p);
+          const last = keys.every((k) => this.isHere(k));
+          if (!done.has(property)) {
+            if (here) for (const k of keys) { if (this.isHere(k)) ops.push({ op: "remove_keyframe", element_id: this.id, property, time: k.time }); }
+            else ops.push(this.keyOp(p, value));
           }
+          done.add(property);
+          if (here && last && keys.length) ops.push(fix(p, value));
         }
-        this.patch(ops, undefined, `${on() ? "Stop animating" : "Animate"} ${label}`);
+        this.patch(ops, undefined, `${here ? "Remove" : "Add"} ${label} keyframe`);
       },
     });
-    let state: boolean | undefined;
+    let state = "";
     const sync = () => {
-      const v = on();
+      const v = status();
       if (v === state) return;
       state = v;
-      btn.setAttribute("aria-pressed", String(v));
-      btn.replaceChildren(icon(v ? "key" : "keyOutline", 12));
+      const text = `${v === "here" ? "Remove" : "Add"} ${label} keyframe at the playhead`;
+      btn.dataset.state = v;
+      btn.title = text;
+      btn.setAttribute("aria-label", text);
+      btn.setAttribute("aria-pressed", String(v === "here"));
+      btn.replaceChildren(icon(v === "here" ? "key" : "keyOutline", 12));
     };
     sync();
     syncs.push(sync);
     return btn;
   }
-  channelWatch(syncs: Syncs, label: string, channels: () => Channel[]): HTMLButtonElement {
-    return this.stopwatch(syncs, label, channels, (p) => this.read(p as Channel), (p, v) => this.staticOp(p as Channel, v as number));
+  channelKey(syncs: Syncs, label: string, channels: () => Channel[]): HTMLButtonElement {
+    return this.keyButton(syncs, label, channels, (p) => this.read(p as Channel), (p, v) => this.staticOp(p as Channel, v as number));
   }
 }

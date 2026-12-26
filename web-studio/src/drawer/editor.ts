@@ -16,7 +16,7 @@ export function spanToIndices(html: string, [start, end]: [number, number]): [nu
 }
 
 export function mountEditor(root: HTMLElement, store: Store): () => void {
-  const area = h("textarea", { class: "ed-input", wrap: "off", spellcheck: "false", autocomplete: "off", autocapitalize: "off", "aria-label": "Composition HTML" });
+  const area = h("textarea", { class: "ed-input", wrap: "off", spellcheck: "false", autocomplete: "off", autocapitalize: "off", "aria-label": "Composition HTML", "data-testid": "html-source" });
   const code = h("pre", { class: "ed-hl", "aria-hidden": "true" });
   const gutter = h("div", { class: "ed-lines" });
   const message = h("span", { class: "ed-msg", role: "status" });

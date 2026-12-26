@@ -1,13 +1,19 @@
 // Layer sections. `key` describes structure: a section is rebuilt only when it changes.
-import { h } from "../core/dom";
+import { MOTIONS, activeMotions, applyMotion, clearMotion } from "../core/actions";
+import { h, icon, numberField, type IconName } from "../core/dom";
 import type { HfElement } from "../core/types";
+import { rowKeys, transformSpecs } from "../timeline/model";
 import type { Channel, Target } from "./anim";
-import { check, colorField, iconButton, newKey, num, row, select, textField, type Syncs } from "./fields";
+import { check, colorField, iconButton, newKey, num, row, select, swatches, textField, type Syncs } from "./fields";
 
 export interface Section {
   title: string;
   key: (el: HfElement) => string | null;
   build: (t: Target, syncs: Syncs) => Node[];
+  /** Starts folded: rarely needed. */
+  folded?: (el: HfElement) => boolean;
+  /** The quick controls at the top, without a heading. */
+  bare?: true;
 }
 
 const BLEND_MODES = [
@@ -22,58 +28,87 @@ const opts = (values: readonly string[]) => values.map((v) => [v, title(v)] as c
 const px = (v: string) => parseFloat(v) || 0;
 const visual = (el: HfElement) => el.kind !== "audio" && el.kind !== "camera" && el.kind !== "light";
 
-function transform(t: Target, s: Syncs): Node[] {
-  const { store } = t;
-  const flat = !visual(t.el);
-  const z = () => flat || t.el.is_3d;
-  const channel = (c: Channel, label: string, o: { factor?: number; step?: number; min?: number; max?: number; unit?: string } = {}) => {
-    const f = o.factor ?? 1;
-    return num(store, s, { label, step: o.step ?? 1, min: o.min, max: o.max, unit: o.unit, precision: 2, get: () => t.read(c) * f, put: (v, key) => t.write([[c, v / f]], key) });
-  };
-  const line = (label: string, watch: Node | null, ...fields: Node[]) => {
-    const r = row(label, ...fields);
-    r.prepend(watch ?? h("span", { class: "i-watch" }));
-    return r;
-  };
-  const out: Node[] = [
-    line("Position", t.channelWatch(s, "position", () => (z() ? ["x", "y", "z"] : ["x", "y"])),
-      channel("x", "Position X"), channel("y", "Position Y"), ...(z() ? [channel("z", "Position Z")] : [])),
+const words = (t: Target, s: Syncs): Node => textField(s, {
+  label: "Text content", area: true, live: true, get: () => t.el.text ?? "",
+  put: (v, key) => t.patch({ op: "set_text", element_id: t.id, text: v }, key, "Edit text"),
+});
+
+interface ChannelOpts { factor?: number; step?: number; min?: number; max?: number; unit?: string; testid?: string; range?: readonly [number, number] }
+/** A transform value as a slider-pill, with its keyframe diamond inside. */
+function pill(t: Target, s: Syncs, c: Channel, name: string, prefix: string, o: ChannelOpts = {}): HTMLElement {
+  const { factor = 1, ...rest } = o;
+  const el = num(t.store, s, { label: name, prefix, precision: 2, ...rest, get: () => t.read(c) * factor, put: (v, key) => t.write([[c, v / factor]], key) });
+  el.append(t.channelKey(s, name.toLowerCase(), () => [c]));
+  return el;
+}
+const pair = (...cells: Node[]) => h("div", { class: "i-pair" }, ...cells);
+
+/** Writes one scale axis; `linked` moves the other in proportion. */
+function writeScale(t: Target, c: "scale_x" | "scale_y", v: number, key: string, linked: boolean): void {
+  const values: [Channel, number][] = [[c, v]], other = c === "scale_x" ? "scale_y" : "scale_x", old = t.read(c);
+  if (linked) values.push([other, Math.abs(old) < 1e-6 ? v : (t.read(other) * v) / old]);
+  t.write(values, key);
+}
+
+/** What people reach for first: the words, the place, scale, rotation, opacity and one colour. */
+function quick(t: Target, s: Syncs): Node[] {
+  const { width = 1920, height = 1080 } = t.store.s.doc ?? {};
+  const x = pill(t, s, "x", "Position X", "X", { testid: "inspector-x", range: [0, width] }), y = pill(t, s, "y", "Position Y", "Y", { range: [0, height] });
+  if (!visual(t.el)) return [pair(x, y), pill(t, s, "z", "Position Z", "Z", { range: [-3000, 3000], step: 5 })];
+  const scale = num(t.store, s, {
+    label: "Scale", prefix: "Scale", unit: "%", precision: 2, range: [0, 300], get: () => t.read("scale_x") * 100,
+    put: (v, key) => writeScale(t, "scale_x", v / 100, key, true),
+  });
+  scale.append(t.channelKey(s, "scale", () => ["scale_x", "scale_y"]));
+  const color = t.el.kind === "text"
+    ? { label: "Text color", get: () => t.el.style.color ?? "", put: (v: string, key: string) => t.style("color", v, key) }
+    : { label: "Fill color", get: () => t.el.style.background ?? "", put: (v: string, key: string) => t.style("background", v, key) };
+  return [
+    ...(t.el.kind === "text" ? [words(t, s)] : []),
+    pair(x, y),
+    scale,
+    pill(t, s, "rotation", "Rotation", "Rotation", { unit: "°", range: [-180, 180] }),
+    pill(t, s, "opacity", "Opacity", "Opacity", { factor: 100, min: 0, max: 100, unit: "%", range: [0, 100] }),
+    ...(["text", "shape"].includes(t.el.kind) ? [swatches(s, color), colorField(s, color)] : []),
   ];
-  if (flat) return out;
-  const size = (p: "width" | "height", label: string) => num(store, s, {
-    label, min: 0, get: () => t.el.rect[p], put: (v, key) => t.patch({ op: "set_transform", element_id: t.id, [p]: v }, key, "Resize"),
+}
+
+function geometry(t: Target, s: Syncs): Node[] {
+  const size = (p: "width" | "height", label: string) => num(t.store, s, {
+    label, prefix: label[0], min: 0, get: () => t.el.rect[p], put: (v, key) => t.patch({ op: "set_transform", element_id: t.id, [p]: v }, key, "Resize"),
   });
   let linked = Math.abs(t.read("scale_x") - t.read("scale_y")) < 1e-6;
-  const scale = (c: "scale_x" | "scale_y", other: "scale_x" | "scale_y", label: string) => num(store, s, {
-    label, unit: "%", get: () => t.read(c) * 100,
-    put: (v, key) => {
-      const values: [Channel, number][] = [[c, v / 100]];
-      if (linked) {
-        const old = t.read(c);
-        values.push([other, Math.abs(old) < 1e-6 ? v / 100 : (t.read(other) * (v / 100)) / old]);
-      }
-      t.write(values, key);
-    },
+  const scale = (c: "scale_x" | "scale_y", label: string) => num(t.store, s, {
+    label, prefix: label.slice(-1), unit: "%", get: () => t.read(c) * 100, put: (v, key) => writeScale(t, c, v / 100, key, linked),
   });
-  const link = iconButton("Link scale axes", "magnet", () => { linked = !linked; link.setAttribute("aria-pressed", String(linked)); });
+  const link = iconButton("Link scale axes", "link", () => { linked = !linked; link.setAttribute("aria-pressed", String(linked)); });
   link.setAttribute("aria-pressed", String(linked));
-  const anchor = (axis: "x" | "y") => num(store, s, {
-    label: `Anchor ${axis.toUpperCase()}`, unit: "%",
+  const anchor = (axis: "x" | "y") => num(t.store, s, {
+    label: `Anchor ${axis.toUpperCase()}`, prefix: axis.toUpperCase(), unit: "%",
     get: () => { const v = t.css(`data-anchor-${axis}`); return v === "" ? 50 : Number(v) * 100; },
     put: (v, key) => t.style(`data-anchor-${axis}`, String(v / 100), key),
   });
-  out.push(
-    line("Size", null, size("width", "Width"), size("height", "Height")),
-    line("Scale", t.channelWatch(s, "scale", () => ["scale_x", "scale_y"]), scale("scale_x", "scale_y", "Scale X"), scale("scale_y", "scale_x", "Scale Y"), link),
-    line("Rotation", t.channelWatch(s, "rotation", () => ["rotation"]), channel("rotation", "Rotation Z", { unit: "°" })),
-    ...(t.el.is_3d ? (["rotation_x", "rotation_y"] as const).map((c) => {
-      const name = `Rotation ${c.endsWith("x") ? "X" : "Y"}`;
-      return line(name, t.channelWatch(s, name.toLowerCase(), () => [c]), channel(c, name, { unit: "°" }));
-    }) : []),
-    line("Opacity", t.channelWatch(s, "opacity", () => ["opacity"]), channel("opacity", "Opacity", { factor: 100, min: 0, max: 100, unit: "%" })),
-    line("Anchor", null, anchor("x"), anchor("y")),
-  );
-  return out;
+  return [
+    row("Size", size("width", "Width"), size("height", "Height")),
+    row("Scale", scale("scale_x", "Scale X"), scale("scale_y", "Scale Y"), link),
+    row("Anchor", anchor("x"), anchor("y")),
+  ];
+}
+
+/** Seconds an added in or out animation takes; kept between layers. */
+let motionLength = 0.5;
+function motion(t: Target, s: Syncs): Node[] {
+  const length = numberField({ label: "Animation length", value: motionLength, step: 0.05, min: 0.05, max: 10, precision: 2, prefix: "Length", unit: "s", onInput: (v) => { motionLength = v; } });
+  const clear = h("button", { class: "tbtn", type: "button", "aria-label": "Clear animation", title: "Remove all position, scale, rotation and opacity keyframes", onclick: () => clearMotion(t.store, t.el) }, "Clear");
+  const sync = () => { clear.disabled = !transformSpecs(t.el).some((spec) => rowKeys(t.el, spec).length); };
+  sync();
+  s.push(sync);
+  const pills = MOTIONS.map(({ id, label }) =>
+    h("button", { class: "pill", type: "button", "data-motion": id, title: `${label} at the ${id === "fade-out" ? "end" : "start"} of the layer, as editable keyframes`, onclick: () => void applyMotion(t.store, id, motionLength) }, label));
+  const paint = () => { const on = activeMotions(t.el); for (const p of pills) p.setAttribute("aria-pressed", String(on.has(p.dataset.motion as (typeof MOTIONS)[number]["id"]))); };
+  paint();
+  s.push(paint);
+  return [h("div", { class: "i-motion" }, length.el, clear), h("div", { class: "i-pills" }, ...pills)];
 }
 
 function timing(t: Target, s: Syncs): Node[] {
@@ -88,27 +123,32 @@ function timing(t: Target, s: Syncs): Node[] {
   ];
 }
 
+const WEIGHTS = [
+  ["100", "Thin"], ["200", "Extra light"], ["300", "Light"], ["400", "Regular"], ["500", "Medium"], ["600", "Semibold"], ["700", "Bold"], ["800", "Extra bold"], ["900", "Black"],
+] as const;
+
 function text(t: Target, s: Syncs): Node[] {
-  const content = textField(s, {
-    label: "Text content", area: true, live: true, get: () => t.el.text ?? "",
-    put: (v, key) => t.patch({ op: "set_text", element_id: t.id, text: v }, key, "Edit text"),
-  });
   const family = () => (t.el.style.font_family ?? "").split(",")[0]!.replace(/["']/g, "").trim();
   const px1 = (label: string, prop: string, fallback: () => number, min?: number) => num(t.store, s, {
     label, unit: "px", min, get: () => (t.css(prop) ? px(t.css(prop)) : fallback()), put: (v, key) => t.style(prop, `${v}px`, key),
   });
   const size = () => t.el.style.font_size ?? 16;
+  const align = h("div", { class: "seg i-align", role: "group", "aria-label": "Text align" },
+    ...([["left", "alignLeft"], ["center", "alignCenter"], ["right", "alignRight"], ["justify", "alignJustify"]] as [string, IconName][]).map(([v, glyph]) => {
+      const b = h("button", { type: "button", title: `Align ${v}`, "aria-label": `Align ${v}`, onclick: () => t.style("text-align", v) }, icon(glyph, 14));
+      const sync = () => b.setAttribute("aria-pressed", String((t.el.style.text_align ?? "left") === v));
+      sync();
+      s.push(sync);
+      return b;
+    }));
   return [
-    content,
-    row("Family", select(s, "Font family", [["", "Default"], ["Inter", "Inter"], ["JetBrains Mono", "JetBrains Mono"]], family,
+    row("Font", select(s, "Font family", [["", "Default"], ["Inter", "Inter"], ["JetBrains Mono", "JetBrains Mono"]], family,
       (v) => t.style("font-family", v.includes(" ") ? `"${v}"` : v))),
-    row("Weight", select(s, "Font weight", ["100", "200", "300", "400", "500", "600", "700", "800", "900"].map((w) => [w, w] as const),
-      () => String(t.el.style.font_weight ?? 400), (v) => t.style("font-weight", v))),
-    row("Size", px1("Font size", "font-size", size, 1)),
+    row("Size", px1("Font size", "font-size", size, 1),
+      select(s, "Font weight", WEIGHTS, () => String(t.el.style.font_weight ?? 400), (v) => t.style("font-weight", v))),
+    row("Align", align),
     row("Line height", textField(s, { label: "Line height", mono: true, placeholder: "normal", get: () => t.css("line-height"), put: (v) => t.style("line-height", v) })),
     row("Tracking", px1("Letter spacing", "letter-spacing", () => 0)),
-    row("Colour", colorField(s, { label: "Text colour", get: () => t.el.style.color ?? "", put: (v, key) => t.style("color", v, key) })),
-    row("Align", select(s, "Text align", opts(["left", "center", "right", "justify"]), () => t.el.style.text_align ?? "left", (v) => t.style("text-align", v))),
   ];
 }
 
@@ -128,11 +168,12 @@ function fill(t: Target, s: Syncs): Node[] {
     t.style("border", `${width}px ${style} ${color || "#ffffff"}`, key);
   };
   return [
-    row("Background", colorField(s, { label: "Background colour", get: () => t.el.style.background ?? "", put: (v, key) => t.style("background", v, key) })),
+    // A shape's background is its fill, which the quick controls already show.
+    t.el.kind === "shape" ? null : row("Background", colorField(s, { label: "Background color", get: () => t.el.style.background ?? "", put: (v, key) => t.style("background", v, key) })),
     row("Border", num(t.store, s, { label: "Border width", unit: "px", min: 0, get: () => border().width, put: (v, key) => setBorder(v, border().color, key) })),
-    row("Border colour", colorField(s, { label: "Border colour", get: () => border().color, put: (v, key) => setBorder(border().width || 1, v, key) })),
+    row("Border color", colorField(s, { label: "Border color", get: () => border().color, put: (v, key) => setBorder(border().width || 1, v, key) })),
     row("Radius", num(t.store, s, { label: "Corner radius", unit: "px", min: 0, get: () => t.el.style.border_radius ?? px(t.css("border-radius")), put: (v, key) => t.style("border-radius", `${v}px`, key) })),
-  ];
+  ].filter((n) => n !== null);
 }
 
 /** First box-shadow only; further layers and `inset`/spread are carried through unchanged. */
@@ -157,7 +198,7 @@ function shadow(t: Target, s: Syncs): Node[] {
   return [
     row("Offset", field("x", "Shadow offset X"), field("y", "Shadow offset Y")),
     row("Blur", field("blur", "Shadow blur")),
-    row("Colour", colorField(s, { label: "Shadow colour", get: () => parse().color, put: (v, key) => put({ color: v }, key) }),
+    row("Color", colorField(s, { label: "Shadow color", get: () => parse().color, put: (v, key) => put({ color: v }, key) }),
       iconButton("Remove shadow", "close", () => t.style("box-shadow", ""))),
   ];
 }
@@ -198,6 +239,11 @@ function threeD(t: Target, s: Syncs): Node[] {
     row(label, check(s, label, get, (v) => t.style(attr, v ? "true" : off)));
   return [
     toggle("3D layer", "data-3d", "", () => t.el.is_3d),
+    ...(t.el.is_3d ? [
+      pill(t, s, "z", "Position Z", "Depth", { range: [-2000, 2000], step: 5 }),
+      pill(t, s, "rotation_x", "Rotation X", "Tilt X", { unit: "°", range: [-180, 180] }),
+      pill(t, s, "rotation_y", "Rotation Y", "Tilt Y", { unit: "°", range: [-180, 180] }),
+    ] : []),
     toggle("Casts shadows", "data-casts-shadows", "false", () => t.el.casts_shadows),
     toggle("Accepts shadows", "data-accepts-shadows", "false", () => t.el.accepts_shadows),
   ];
@@ -214,7 +260,7 @@ const camera = (t: Target, s: Syncs): Node[] => [attr(t, s, "Zoom", "data-zoom")
 const light = (t: Target, s: Syncs): Node[] => [
   row("Type", select(s, "Light type", [["", "Default"], ...opts(["parallel", "spot", "point", "ambient"])], () => t.css("data-light-type"), (v) => t.style("data-light-type", v))),
   attr(t, s, "Intensity", "data-intensity"),
-  row("Colour", colorField(s, { label: "Light colour", get: () => t.css("data-light-color"), put: (v, key) => t.style("data-light-color", v, key) })),
+  row("Color", colorField(s, { label: "Light color", get: () => t.css("data-light-color"), put: (v, key) => t.style("data-light-color", v, key) })),
   attr(t, s, "Cone angle", "data-cone-angle"),
   attr(t, s, "Shadow dark", "data-shadow-darkness"),
   attr(t, s, "Shadow soft", "data-shadow-diffusion"),
@@ -234,15 +280,21 @@ function expressions(t: Target, s: Syncs): Node[] {
   });
 }
 
-export const SECTIONS: Section[] = [
-  { title: "Transform", key: (el) => (el.kind === "audio" ? null : `${el.is_3d}`), build: transform },
-  { title: "Timing", key: () => "", build: timing },
+const folded = () => true;
+const QUICK: Section = { title: "Transform", key: (el) => (el.kind === "audio" ? null : ""), build: quick, bare: true };
+const MOTION: Section = { title: "Motion", key: (el) => (visual(el) ? "" : null), build: motion };
+const REST: Section[] = [
   { title: "Text", key: (el) => (el.kind === "text" ? "" : null), build: text },
-  { title: "Fill and stroke", key: (el) => (visual(el) ? "" : null), build: fill },
-  { title: "Shadow", key: (el) => (visual(el) ? "" : null), build: shadow },
-  { title: "Compositing", key: (el) => (visual(el) ? "" : null), build: compositing },
-  { title: "3D", key: (el) => (visual(el) ? "" : null), build: threeD },
   { title: "Camera", key: (el) => (el.kind === "camera" ? "" : null), build: camera },
   { title: "Light", key: (el) => (el.kind === "light" ? "" : null), build: light },
-  { title: "Expressions", key: (el) => (visual(el) ? "" : null), build: expressions },
+  { title: "Size and anchor", key: (el) => (visual(el) ? "" : null), build: geometry, folded },
+  { title: "Fill and stroke", key: (el) => (visual(el) ? "" : null), build: fill, folded },
+  { title: "Shadow", key: (el) => (visual(el) ? "" : null), build: shadow, folded },
+  { title: "3D", key: (el) => (visual(el) ? `${el.is_3d}` : null), build: threeD, folded },
+  { title: "Blending and masks", key: (el) => (visual(el) ? "" : null), build: compositing, folded },
+  { title: "Timing", key: () => "", build: timing, folded: (el) => el.kind !== "audio" },
+  { title: "Expressions", key: (el) => (visual(el) ? "" : null), build: expressions, folded },
 ];
+
+/** The quick controls and motion first; everything else waits in folded sections below. */
+export const sectionsFor = (effects: Section): Section[] => [QUICK, MOTION, effects, ...REST];

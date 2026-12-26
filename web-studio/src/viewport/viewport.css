@@ -1,16 +1,28 @@
 .vp { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--stage); }
 .vp-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
 .vp-stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#viewport-canvas { inset: 0 auto auto 0; transform-origin: 0 0; box-shadow: 0 0 0 1px var(--line), 0 18px 60px var(--shadow); }
 .vp-overlay { pointer-events: none; }
-.vp.empty .vp-bar, .vp.empty .vp-overlay, .vp.empty .vp-split { display: none; }
-.vp-bar { display: flex; align-items: center; gap: 2px; flex: none; height: 30px; padding: 0 8px 0 4px; border-top: 1px solid var(--line); background: var(--chrome); overflow: hidden; white-space: nowrap; }
-.vp-bar .ibtn { flex: none; width: 24px; height: 24px; }
-.vp-bar .select { flex: none; height: 22px; padding: 0 4px; font-size: 11px; margin-right: 2px; }
-.vp-zoom { width: 82px; font-variant-numeric: tabular-nums; }
-.vp-rule { flex: none; width: 1px; height: 14px; margin: 0 6px; background: var(--line-strong); }
+.vp.empty .vp-bar, .vp.empty .vp-overlay, .vp.empty .vp-split, .vp.empty .vp-scrub { display: none; }
+/* Lies on the edge above the transport and shows under the pointer or with focus; the timeline has the playhead. */
+.vp-scrub { --at: 0%; appearance: none; flex: none; width: 100%; height: 8px; margin: 0; background: none; cursor: pointer; }
+.vp-scrub:hover, .vp-scrub:focus-visible { outline: none; background: linear-gradient(to right, var(--accent) var(--at), var(--track) var(--at)) bottom / 100% 4px no-repeat; }
+.vp-scrub::-webkit-slider-thumb { appearance: none; width: 8px; height: 8px; border-radius: 50%; background: transparent; }
+.vp-scrub:is(:hover, :focus-visible)::-webkit-slider-thumb { background: var(--knob); }
+.vp-scrub::-moz-range-thumb { width: 8px; height: 8px; border: 0; border-radius: 50%; background: transparent; }
+.vp-bar { display: flex; align-items: center; justify-content: center; gap: 1px; flex: none; height: 30px; padding: 0 14px; overflow: auto hidden; scrollbar-width: none; white-space: nowrap; opacity: .72; transition: opacity var(--ease); }
+.vp-bar:is(:hover, :focus-within) { opacity: 1; }
+.vp-bar .ibtn { flex: none; width: 26px; height: 24px; color: var(--text3); }
+.vp-bar .ibtn:hover, .vp-bar .ibtn[aria-pressed="true"] { background: var(--hover); color: var(--text); }
+.vp-bar .select { flex: none; width: auto; height: 24px; padding: 0 5px; border-color: transparent; background: none; color: var(--text3); font-size: 12px; }
+.vp-bar .select:hover { background: var(--hover); color: var(--text); }
+.vp-bar .select option { background: var(--raised); color: var(--text); }
+.vp-zoom { font-variant-numeric: tabular-nums; }
+.vp-rule { flex: none; width: 1px; height: 12px; margin: 0 7px; background: var(--line-strong); }
 .vp-gap { flex: 1; min-width: 4px; }
-.vp-read { flex: none; font: 11px/16px var(--mono); font-variant-numeric: tabular-nums; color: var(--text2); }
-.vp-size { margin-left: 12px; color: var(--text3); }
+.vp-actions { display: flex; align-items: center; gap: 1px; }
+.vp-actions[hidden], .vp-read[hidden] { display: none; }
+.vp-read { flex: none; font: 11.5px/16px var(--mono); font-variant-numeric: tabular-nums; color: var(--text3); }
 .vp-split { position: absolute; top: 0; width: 13px; margin-left: -6px; cursor: ew-resize; touch-action: none; }
 .vp-split::before { content: ""; position: absolute; inset: 0 auto 0 6px; width: 1px; background: var(--accent); }
 .vp-split::after { content: ""; position: absolute; left: 3px; top: 50%; width: 7px; height: 24px; margin-top: -12px; border: 1px solid var(--accent); border-radius: 3px; background: var(--raised); }

@@ -1,4 +1,4 @@
-import { flag } from "../core/store";
+import { deleteSelection, duplicateSelection, editable } from "../core/actions";
 import type { Store, Tool } from "../core/store";
 import type { HfElement, PatchOp } from "../core/types";
 import { sample } from "../inspector/anim";
@@ -19,32 +19,14 @@ function moveOp(el: HfElement, axis: "x" | "y", by: number, time: number): Patch
   return { op: "add_keyframe", element_id: el.id, keyframe: { property: axis, time: same?.time ?? time, value: at + by, easing: same?.easing ?? "linear" } };
 }
 
-/** Self-contained copy: rules and scripts that target the original id do not reach the new one. */
-function duplicateHtml(store: Store, el: HfElement, id: string): string | null {
-  const template = document.createElement("template");
-  template.innerHTML = store.elementHtml(el);
-  const node = template.content.firstElementChild as HTMLElement | null;
-  if (!node) return null;
-  node.id = id;
-  node.removeAttribute("data-hf-id");
-  node.setAttribute("data-name", `${el.name} copy`);
-  for (const [property, value] of Object.entries(el.style.css_raw)) {
-    if (!property.startsWith("data-") && !node.style.getPropertyValue(property)) node.style.setProperty(property, value);
-  }
-  if (el.keyframes.length > 0) node.setAttribute("data-keyframes", JSON.stringify(el.keyframes));
-  return node.outerHTML;
-}
-
 export function installKeys(store: Store): void {
-  const selected = () => store.s.doc?.elements.filter((e) => store.s.selection.includes(e.id) && !flag(e, "data-locked")) ?? [];
-
   // Offsets accumulate from the first press, because key repeat outruns the engine's replies.
   let nudge: { key: string; ids: string; x: number; y: number; axes: Set<"x" | "y">; time: number; from: HfElement[] } | null = null;
   let gestures = 0;
   const nudgeBy = (dx: number, dy: number) => {
     const ids = store.s.selection.join(" ");
     if (nudge?.ids !== ids) {
-      nudge = { key: `nudge-${++gestures}`, ids, x: 0, y: 0, axes: new Set(), time: store.s.time, from: selected() };
+      nudge = { key: `nudge-${++gestures}`, ids, x: 0, y: 0, axes: new Set(), time: store.s.time, from: editable(store) };
     }
     const n = nudge;
     n.x += dx;
@@ -55,23 +37,6 @@ export function installKeys(store: Store): void {
   };
   addEventListener("keyup", (e) => { if (e.key in ARROWS) nudge = null; });
   addEventListener("blur", () => { nudge = null; });
-
-  const duplicate = async () => {
-    const taken = new Set(store.s.doc?.elements.map((e) => e.id));
-    const ids: string[] = [];
-    const ops: PatchOp[] = [];
-    for (const el of selected()) {
-      let n = 2;
-      while (taken.has(`${el.id}-${n}`)) n++;
-      const id = `${el.id}-${n}`;
-      const html = duplicateHtml(store, el, id);
-      if (!html) continue;
-      taken.add(id);
-      ids.push(id);
-      ops.push({ op: "add_element", html_snippet: html });
-    }
-    if (ops.length && (await store.patch(ops, undefined, "Duplicate"))) store.set({ selection: ids });
-  };
 
   const step = (frames: number) => {
     const fps = store.s.doc?.fps ?? 30;
@@ -91,7 +56,7 @@ export function installKeys(store: Store): void {
     if (e.ctrlKey || e.metaKey) {
       if (e.altKey) return;
       if (key === "z") void (e.shiftKey ? store.redo() : store.undo());
-      else if (key === "d" && !e.shiftKey) void duplicate();
+      else if (key === "d" && !e.shiftKey) void duplicateSelection(store);
       else return;
       e.preventDefault();
       return;
@@ -114,9 +79,7 @@ export function installKeys(store: Store): void {
     else if (key === "PageUp") step(e.shiftKey ? -10 : -1);
     else if (key === "PageDown") step(e.shiftKey ? 10 : 1);
     else if (key === "Delete" || key === "Backspace") {
-      const ops = selected().map((el): PatchOp => ({ op: "delete_element", element_id: el.id }));
-      if (!ops.length) return;
-      void store.patch(ops, undefined, ops.length === 1 ? "Delete layer" : `Delete ${ops.length} layers`);
+      if (!deleteSelection(store)) return;
     } else if (e.shiftKey) return;
     else if (key === "b") {
       const end = s.workArea[1];

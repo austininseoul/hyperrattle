@@ -39,6 +39,11 @@ export const handlePoint = (e: Evaluated, { hx, hy }: Handle): Point =>
 /** Clockwise from the layer's top-left. */
 export const corners = (e: Evaluated): Point[] => HANDLES.slice(0, 4).map((c) => handlePoint(e, c));
 
+/** A point of the layer's flat plane, where it shows in the picture, and back. */
+export const seen = (e: Evaluated, p: Point): Point => e.lens?.out(p) ?? p;
+export const unseen = (e: Evaluated, p: Point): Point => e.lens?.back(p) ?? p;
+export const seenCorners = (e: Evaluated): Point[] => corners(e).map((p) => seen(e, p));
+
 export function bounds(points: readonly Point[]): Box {
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
   return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
@@ -76,12 +81,13 @@ export function pickable(doc: HfDocument, time: number): HfElement[] {
   return paintOrder(doc.elements).filter((e) =>
     !NO_SURFACE.has(e.kind) && isActive(e, time) && !isLocked(e) && !flag(e, "data-hidden") && (!solo || flag(e, "data-solo")));
 }
-export function hitTest(doc: HfDocument, time: number, p: Point, evaluate = evaluateElement): HfElement | null {
-  const els = pickable(doc, time);
+/** `drawn` filters out layers the engine did not paint, such as a consumed track matte. */
+export function hitTest(doc: HfDocument, time: number, p: Point, evaluate = evaluateElement, drawn: (e: HfElement) => boolean = () => true): HfElement | null {
+  const els = pickable(doc, time).filter(drawn);
   for (let i = els.length - 1; i >= 0; i--) {
     const e = evaluate(els[i]!, time);
     if (e.opacity <= 0) continue;
-    const l = toLocal(e, p);
+    const l = toLocal(e, unseen(e, p));
     if (l && l.x >= 0 && l.y >= 0 && l.x <= e.width && l.y <= e.height) return els[i]!;
   }
   return null;
@@ -151,11 +157,22 @@ export function snapAxis(edges: readonly number[], targets: readonly number[], t
 
 type Editable = "x" | "y" | "width" | "height" | "rotation";
 
-function dataKeyed(el: HfElement, property: string): boolean {
+/** Whether `data-keyframes` holds this property; other keys come from GSAP and are replaced by it as a whole. */
+export function dataKeyed(el: HfElement, property: string): boolean {
   try {
     const keys: unknown = JSON.parse(el.style.css_raw["data-keyframes"] ?? "[]");
     return Array.isArray(keys) && keys.some((k) => (k as HfKeyframe | null)?.property === property);
   } catch { return false; }
+}
+
+/** Picks the values an edit has changed so far, so a sideways drag leaves the keys of `y` alone. One per drag. */
+export function changes(): (base: Evaluated, next: Evaluated, properties: readonly Editable[], id?: string) => Partial<Record<Editable, number>> {
+  // Once changed, a value stays in: dragging back to the start has to write the start.
+  const seen = new Set<string>();
+  return (base, next, properties, id = "") => {
+    for (const p of properties) if (Math.abs(next[p] - base[p]) > 0.005) seen.add(`${id}/${p}`);
+    return Object.fromEntries(properties.filter((p) => seen.has(`${id}/${p}`)).map((p) => [p, next[p]]));
+  };
 }
 
 /** Patches for changed values: a key at `time` for animated properties, the static value otherwise. */

@@ -8,16 +8,28 @@ import { installKeys } from "./shell/keys";
 import { connectLive } from "./shell/live";
 
 declare global {
-  interface Window { studio: Store }
+  interface Window {
+    studio: Store;
+    /** True once the engine has loaded the first composition and its catalogues. */
+    __HYPERRATTLE_READY__?: boolean;
+  }
+}
+
+function engineStatus(status: "ready" | "error"): void {
+  document.getElementById("app")!.dataset.engineStatus = status;
+  window.__HYPERRATTLE_READY__ = status === "ready";
 }
 
 async function boot(): Promise<void> {
-  const engine = createEngine((e) => store.set({ status: "Engine stopped", error: e.message, playing: false }));
+  const engine = createEngine((e) => {
+    engineStatus("error");
+    store.set({ status: "Engine stopped", error: e.message, playing: false });
+  });
   const store = new Store(engine);
   window.studio = store;
   store.set({
     theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
-    drawerOpen: localStorage.getItem("hr.drawer") !== "closed",
+    drawerOpen: localStorage.getItem("hr.drawer") === "open",
   });
 
   const open = async (title: string, html: string) => {
@@ -39,10 +51,12 @@ async function boot(): Promise<void> {
     const [effects, presets] = await Promise.all([engine.effects(), engine.presets()]);
     store.set({ effects, presets });
   } catch (e) {
+    engineStatus("error");
     store.set({ status: "Engine unavailable", error: e instanceof Error ? e.message : String(e) });
     return;
   }
   store.set({ status: "Ready" });
+  engineStatus("ready");
   await connectLive(store);
 }
 

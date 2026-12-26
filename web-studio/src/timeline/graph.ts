@@ -1,3 +1,4 @@
+import { h as dom } from "../core/dom";
 import { easingPoints } from "../core/store";
 import type { HfElement, HfKeyframe } from "../core/types";
 import { Surface, diamond, type Ctx, type Palette } from "./axis";
@@ -24,7 +25,7 @@ function colorOf(prop: string, comp: number, multi: boolean, pal: Palette): stri
   if (prop === "x" || prop.endsWith("_x")) return pal["axis-x"];
   if (prop === "y" || prop.endsWith("_y")) return pal["axis-y"];
   if (prop === "z" || prop === "rotation") return pal["axis-z"];
-  return prop === "scale" ? pal.keyframe : prop === "opacity" ? pal.ok : pal.warn;
+  return prop === "scale" ? pal.curve : prop === "opacity" ? pal.ok : pal.warn;
 }
 function niceStep(range: number, count: number): number {
   const raw = range / Math.max(1, count), mag = 10 ** Math.floor(Math.log10(raw)), n = raw / mag;
@@ -38,8 +39,18 @@ export class GraphEditor {
   /** Dragged property ahead of the engine. */
   private preview: { id: string; prop: string; keys: HfKeyframe[] } | null = null;
 
+  /** Shown over the canvas when there is no curve to draw. */
+  readonly empty: HTMLElement;
+  private readonly note = dom("span");
+  private readonly jump = dom("button", { class: "btn", type: "button", onclick: () => {
+    const el = this.firstAnimated();
+    if (el) this.ctx.store.set({ selection: [el.id] });
+  } }, "Select first animated layer");
+
   constructor(canvas: HTMLCanvasElement, private readonly ctx: Ctx) {
     this.surface = new Surface(canvas, ctx);
+    canvas.dataset.keyframeCount = "0";
+    this.empty = dom("div", { class: "tl-empty", hidden: true }, this.note, this.jump);
     canvas.addEventListener("pointerdown", (e) => this.down(e));
     canvas.addEventListener("pointermove", (e) => {
       if (e.buttons) return;
@@ -55,6 +66,8 @@ export class GraphEditor {
       ctx.menu(e.clientX, e.clientY);
     });
   }
+
+  private firstAnimated(): HfElement | undefined { return this.ctx.store.s.doc?.elements.find((e) => e.keyframes.length > 0); }
 
   private curves(el: HfElement): Curve[] {
     const specs = transformSpecs(el), pal = this.surface.pal, out: Curve[] = [];
@@ -169,14 +182,17 @@ export class GraphEditor {
     const s = this.surface;
     if (!s.begin()) return;
     const { g, pal, w, h } = s, { store, view } = this.ctx, el = store.selected;
-    g.fillStyle = pal.panel;
+    g.fillStyle = pal.lane;
     g.fillRect(0, 0, w, h);
     const curves = el ? this.curves(el) : [];
+    // Handles drawn on the canvas, for assistive tools and tests: one per key of every curve.
+    s.canvas.dataset.keyframeCount = String(curves.reduce((n, c) => n + c.keys.length, 0));
+    this.empty.hidden = curves.length > 0;
     if (!el || !curves.length) {
-      g.fillStyle = pal.text3;
-      g.font = "12px Inter, sans-serif";
-      g.textAlign = "center";
-      g.fillText(el ? "No animated properties" : "No layer selected", w / 2, (h + RULER) / 2);
+      const any = this.firstAnimated() !== undefined;
+      this.jump.hidden = !any;
+      this.note.textContent = !any ? "Nothing is animated yet. Add a motion preset or a keyframe to see its curve."
+        : el ? `${el.name || el.id} has no keyframes.` : "Select an animated layer to edit its curves.";
       s.ruler();
       s.cti();
       return;
@@ -194,7 +210,7 @@ export class GraphEditor {
     }
     for (const c of curves) {
       g.strokeStyle = c.color;
-      g.lineWidth = 1.5;
+      g.lineWidth = 2;
       g.beginPath();
       const first = c.keys[0]!, last = c.keys[c.keys.length - 1]!, Y = (v: number | number[]) => this.y(at(v, c.comp) * c.factor);
       g.moveTo(0, Y(sample(c.keys, s.t(0))));
@@ -228,13 +244,15 @@ export class GraphEditor {
       for (const k of c.keys) {
         diamond(g, s.x(k.time), Y(k.value));
         const on = view.keys.has(keyId(el, k));
-        g.fillStyle = on ? pal.accent : c.color;
+        g.fillStyle = pal.keyframe;
         g.fill();
-        if (on) { g.strokeStyle = pal.text; g.lineWidth = 1; g.stroke(); }
+        g.strokeStyle = on ? pal.text : pal.lane;
+        g.lineWidth = on ? 2 : 1;
+        g.stroke();
       }
     }
     let lx = w - 10;
-    g.font = "11px Inter, sans-serif";
+    g.font = "550 12px 'Instrument Sans', sans-serif";
     g.textAlign = "right";
     for (const c of [...curves].reverse()) {
       g.fillStyle = c.color;
