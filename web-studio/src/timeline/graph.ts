@@ -2,6 +2,7 @@ import { h as dom } from "../core/dom";
 import { easingPoints } from "../core/store";
 import type { HfElement, HfKeyframe } from "../core/types";
 import { Surface, diamond, type Ctx, type Palette } from "./axis";
+import { keyMenu } from "./keys";
 import { RULER, keyId, keysOf, locked, quantize, replaceKeyOps, rowKeys, sample, snapCandidates, snapTo, transformSpecs } from "./model";
 
 interface Curve { prop: string; comp: number; label: string; factor: number; color: string; keys: HfKeyframe[] }
@@ -63,7 +64,7 @@ export class GraphEditor {
       if (!hit || hit.part !== "key" || !el || locked(el)) return;
       const id = keyId(el, hit.curve.keys[hit.i]!);
       if (!ctx.view.keys.has(id)) { ctx.view.keys = new Set([id]); ctx.keysChanged(); }
-      ctx.menu(e.clientX, e.clientY);
+      keyMenu(ctx.store, e.clientX, e.clientY);
     });
   }
 
@@ -199,7 +200,7 @@ export class GraphEditor {
     }
     if (!this.dragging) this.fit(curves);
     const [lo, hi] = this.range, step = niceStep(hi - lo, (h - RULER) / 40);
-    g.font = "11px 'JetBrains Mono', monospace";
+    g.font = "10.5px Inter, sans-serif";
     g.textAlign = "left";
     for (let n = Math.ceil(lo / step); n * step <= hi; n++) {
       const y = Math.round(this.y(n * step));
@@ -252,7 +253,7 @@ export class GraphEditor {
       }
     }
     let lx = w - 10;
-    g.font = "550 12px 'Instrument Sans', sans-serif";
+    g.font = "550 11.5px Inter, sans-serif";
     g.textAlign = "right";
     for (const c of [...curves].reverse()) {
       g.fillStyle = c.color;

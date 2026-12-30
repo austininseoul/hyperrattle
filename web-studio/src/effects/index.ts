@@ -1,4 +1,4 @@
-// Effects and presets browser, shown in the left drawer. Rows are built once per catalogue; searching only toggles `hidden`.
+// Effects browser (library) and presets browser (properties panel). Rows are built once per catalogue; searching only toggles `hidden`.
 import { defaultTarget } from "../core/actions";
 import { h, icon, type IconName } from "../core/dom";
 import type { Store } from "../core/store";
@@ -39,8 +39,7 @@ function loadRecent(): string[] {
   }
 }
 
-export function mountEffects(root: HTMLElement, store: Store): void {
-  let tab: Tab = store.s.rail === "presets" ? "presets" : "effects";
+export function mountEffects(root: HTMLElement, store: Store, tab: Tab): void {
   /** Category picked with a chip; empty shows all. */
   let only = "";
   let groups: Group[] = [];
@@ -48,9 +47,8 @@ export function mountEffects(root: HTMLElement, store: Store): void {
   let recent = loadRecent();
   const closed = new Set<string>();
 
-  const search = h("input", { class: "field fx-search", type: "search", "data-testid": "effects-search", title: "Search (Ctrl+F or /)", spellcheck: "false" });
-  /** The drawer shows this browser: open, and on one of its two tabs. */
-  const shown = () => store.s.railOpen && store.s.rail !== "elements";
+  const search = h("input", { class: "field fx-search", type: "search", "data-testid": `${tab}-search`, title: tab === "effects" ? "Search (Ctrl+F or /)" : "Search", spellcheck: "false" });
+  const shown = () => (tab === "effects" ? store.s.rail === "effects" : store.s.side === "presets");
   const chips = h("div", { class: "fx-chips", role: "group", "aria-label": "Category" });
   const hint = h("div", { class: "fx-hint" });
   const list = h("div", { class: "fx-list" });
@@ -226,14 +224,14 @@ export function mountEffects(root: HTMLElement, store: Store): void {
       if (search.value) { search.value = ""; filter(true); } else search.blur();
     } else if (e.target === search) e.stopPropagation();
   });
-  window.addEventListener("keydown", (e) => {
+  if (tab === "effects") window.addEventListener("keydown", (e) => {
     const t = e.target;
     const typing = t instanceof HTMLElement && (t.isContentEditable || t.matches("input, textarea, select"));
     const find = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f";
     if (!find && !(e.key === "/" && !typing && !e.ctrlKey && !e.metaKey)) return;
     if (!panel.isConnected) return;
     e.preventDefault();
-    store.set({ railOpen: true, ...(store.s.rail === "elements" ? { rail: "effects" as const } : {}) });
+    store.set({ rail: "effects" });
     // The panel becomes visible when the store has told its subscribers.
     queueMicrotask(() => { search.focus(); search.select(); });
   });
@@ -245,15 +243,8 @@ export function mountEffects(root: HTMLElement, store: Store): void {
     if (!active) showInfo(null);
   }
   store.on(["effects", "presets"], build);
-  store.on(["rail"], () => {
-    const { rail } = store.s;
-    if (rail === "elements" || rail === tab) return;
-    tab = rail;
-    search.value = "";
-    build();
-  });
   store.on(["selection", "doc", "frame"], () => { if (shown() && !store.s.playing) syncTarget(); });
-  store.on(["rail", "railOpen"], syncTarget);
+  store.on(["rail", "side"], syncTarget);
   build();
   syncTarget();
 }

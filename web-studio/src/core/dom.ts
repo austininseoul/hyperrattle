@@ -15,7 +15,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props?: Props |
 }
 
 const NS = "http://www.w3.org/2000/svg";
-// 16x16 grid, 1.5 stroke. Entries prefixed "!" are filled.
+// 16x16 grid, 1.35 stroke. Entries prefixed "!" are filled.
 const ICONS = {
   play: "!M5 3.2v9.6L12.8 8z", pause: "!M4.5 3.5h2.4v9H4.5zM9.1 3.5h2.4v9H9.1z",
   start: "M4 3.5v9M12 3.8 6.5 8l5.5 4.2z", end: "M12 3.5v9M4 3.8 9.5 8 4 12.2z",
@@ -52,6 +52,13 @@ const ICONS = {
   dots: "M4 4h.1M8 4h.1M12 4h.1M4 8h.1M8 8h.1M12 8h.1M4 12h.1M8 12h.1M12 12h.1", clock: "M8 13.500a5.500 5.500 0 1 0 0-11 5.500 5.500 0 0 0 0 11zM8 5v3.200l2.200 1.300",
   centerH: "M8 2v12M3.500 5.500h9v5h-9z", centerV: "M2 8h12M5.500 3.500h5v9h-5z",
   alignLeft: "M2.500 4h11M2.500 8h7M2.500 12h9", alignCenter: "M2.500 4h11M4.500 8h7M3.500 12h9", alignRight: "M2.500 4h11M6.500 8h7M4.500 12h9", alignJustify: "M2.500 4h11M2.500 8h11M2.500 12h11",
+  playLine: "M5 3.300v9.400L12.600 8z", pauseLine: "M5.500 3.500v9M10.500 3.500v9", toStart: "M3.500 3.500v9M12.500 3.500 6 8l6.500 4.500z", toEnd: "M12.500 3.500v9M3.500 3.500 10 8l-6.500 4.500z",
+  stepBack: "M10 4 5.300 8l4.700 4z", stepNext: "M6 4l4.700 4L6 12z", volume: "M2.500 6.300h2L7.700 3.500v9L4.500 9.700h-2zM10 6.200a2.600 2.600 0 0 1 0 3.600M12 4.300a5.300 5.300 0 0 1 0 7.400",
+  volumeOff: "M2.500 6.300h2L7.700 3.500v9L4.500 9.700h-2zM10.300 6.300l3.400 3.400M13.700 6.300l-3.400 3.400", move: "M8 1.700v12.600M1.700 8h12.600M6.200 3.500 8 1.700l1.800 1.800M6.200 12.500 8 14.300l1.800-1.800M3.500 6.200 1.700 8l1.800 1.800M12.500 6.200 14.300 8l-1.800 1.800",
+  grid3: "M2.500 2.500h11v11h-11zM2.500 6.200h11M2.500 9.800h11M6.200 2.500v11M9.800 2.500v11", list: "M2.500 4h11M2.500 8h11M2.500 12h11", pencil: "M3 13l.8-3.200L10.600 3a1.400 1.400 0 0 1 2 0l.4.4a1.400 1.400 0 0 1 0 2L6.200 12.200z",
+  film: "M2.500 3.500h11v9h-11zM5 3.500v9M11 3.500v9M2.500 8h11M2.500 5.800H5M2.500 10.200H5M11 5.800h2.500M11 10.200h2.500", reset: "M3 3.500v3.200h3.200M3.300 6.500A5.200 5.200 0 1 1 2.900 9.300",
+  fadeIn: "M2.500 12.500h11v-9z", fadeOut: "M13.500 12.500h-11v-9z", pan: "M1.800 8h12.400M4.300 5.500 1.800 8l2.500 2.500M11.700 5.500 14.200 8l-2.500 2.500", speed: "M2.800 11.500a5.800 5.800 0 1 1 10.400 0M8 9.500l2.700-3.700",
+  rotate: "M13 3.500v3.200H9.800M12.700 6.500a5.200 5.200 0 1 0 .4 2.800", opacity: "M8 2.500c2.300 2.600 3.800 4.600 3.800 6.700a3.800 3.800 0 0 1-7.600 0C4.200 7.100 5.700 5.100 8 2.500z", scale: "M6.500 9.500 2.800 13.200M2.800 10v3.200H6M9.500 6.500l3.700-3.700M13.200 6V2.800H10",
 } as const;
 export type IconName = keyof typeof ICONS;
 
@@ -63,7 +70,7 @@ export function icon(name: IconName, size = 16): SVGSVGElement {
   const p = document.createElementNS(NS, "path");
   for (const [k, v] of Object.entries({
     d: fill ? d.slice(1) : d, fill: fill ? "currentColor" : "none",
-    ...(fill ? {} : { stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }),
+    ...(fill ? {} : { stroke: "currentColor", "stroke-width": 1.35, "stroke-linecap": "round", "stroke-linejoin": "round" }),
   })) p.setAttribute(k, String(v));
   svg.append(p);
   return svg;
@@ -95,6 +102,10 @@ export interface NumberOpts {
   unit?: string;
   /** Short caption drawn inside the field; it scrubs too. */
   prefix?: string;
+  /** Sign before the number that says what it is. */
+  glyph?: IconName;
+  /** Always shows `precision` decimals. */
+  fixed?: boolean;
   testid?: string;
   /** Turns the field into a slider-pill: the value fills it between these ends, and a drag follows the pointer. */
   range?: readonly [from: number, to: number];
@@ -112,10 +123,10 @@ export function numberField(o: NumberOpts): NumberField {
   const precision = o.precision ?? (step < 1 ? 2 : 1);
   let value = o.value;
   let dragging = false;
-  const fmt = (v: number) => String(Number(v.toFixed(precision)));
+  const fmt = (v: number) => (o.fixed ? (Math.abs(v) < 1e-9 ? 0 : v).toFixed(precision) : String(Number(v.toFixed(precision))));
   const clamp = (v: number) => Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v));
   const input = h("input", { class: "num-input", type: "text", inputmode: "decimal", spellcheck: "false", "aria-label": o.label, "data-testid": o.testid, value: fmt(value) });
-  const el = h("span", { class: "num", title: o.prefix ? o.label : undefined }, o.prefix ? h("span", { class: "num-prefix" }, o.prefix) : null, input, o.unit ? h("span", { class: "num-unit" }, o.unit) : null);
+  const el = h("span", { class: "num", title: o.prefix || o.glyph ? o.label : undefined }, o.glyph ? icon(o.glyph, 14) : null, o.prefix ? h("span", { class: "num-prefix" }, o.prefix) : null, input, o.unit ? h("span", { class: "num-unit" }, o.unit) : null);
   const { range } = o;
   if (range) el.classList.add("slider");
   const fill = () => { if (range) el.style.setProperty("--at", String(Math.min(1, Math.max(0, (value - range[0]) / (range[1] - range[0]))))); };

@@ -1,20 +1,11 @@
 import { h, icon, numberField, type IconName } from "../core/dom";
-import { LABEL_COLORS, flag, labelOf } from "../core/store";
-import type { HfElement, PatchOp } from "../core/types";
+import { deleteTrack, renameTrack, toggleTrack, trackFlag, type TrackFlag } from "../core/tracks";
+import type { PatchOp } from "../core/types";
 import type { Ctx } from "./axis";
-import {
-  kebab, rowKeys, rowValue, sameTime, setAttr, setEffects, setFlag, setValueOps, stopwatchOps, toggleKeyOps,
-  type PropRow, type Row,
-} from "./model";
-import { closePopover, popover } from "./popover";
+import { menu } from "./keys";
+import { kebab, rowKeys, rowValue, sameTime, setAttr, setEffects, setValueOps, stopwatchOps, toggleKeyOps, type PropRow, type Row } from "./model";
 
-const LABEL_NAMES = ["None", "Red", "Yellow", "Aqua", "Pink", "Lavender", "Peach", "Sea Foam", "Blue", "Green", "Purple", "Orange", "Brown", "Fuchsia", "Cyan", "Sandstone", "Dark Green"];
 const MASK_MODES = ["none", "add", "subtract", "intersect", "lighten", "darken", "difference"];
-const KIND_ICON: Record<HfElement["kind"], IconName> = {
-  video: "play", image: "image", text: "text", audio: "audio", shape: "rect", svg: "code", lottie: "loop",
-  composition: "layers", camera: "camera", light: "light", adjustment: "compare", null: "safe",
-};
-
 /** Inline 16x16 stroke icon for shapes the core set lacks. */
 export function glyph(d: string): SVGSVGElement {
   const svg = icon("minus");
@@ -22,10 +13,6 @@ export function glyph(d: string): SVGSVGElement {
   return svg;
 }
 const STOPWATCH = "M8 13.500a4.800 4.800 0 1 0 0-9.600 4.800 4.800 0 0 0 0 9.600zM8 3.900V2M6.500 2h3M8 8.700V6";
-
-/** A label someone chose shows its own colour; otherwise cobalt for 3D, white for text and grey for the rest. */
-const dotColor = (el: HfElement): string =>
-  el.style.css_raw["data-label"] !== undefined ? LABEL_COLORS[labelOf(el)]! : el.is_3d ? "var(--curve)" : el.kind === "text" ? "var(--text)" : "var(--text3)";
 
 interface RowView { node: HTMLElement; update(row: Row): void; time?(): void }
 
@@ -41,6 +28,7 @@ export class LayerTree {
       let v = this.views.get(key);
       if (!v) this.views.set(key, (v = this.create(row)));
       v.update(row);
+      v.node.style.height = `${row.height}px`;
       if (this.host.children[i] !== v.node) this.host.insertBefore(v.node, this.host.children[i] ?? null);
     });
     for (const [key, v] of this.views) if (!seen.has(key)) { v.node.remove(); this.views.delete(key); }
@@ -49,14 +37,6 @@ export class LayerTree {
   time(): void { for (const v of this.views.values()) v.time?.(); }
 
   private patch(ops: PatchOp | PatchOp[], label: string): void { void this.ctx.store.patch(ops, undefined, label); }
-  private select(e: MouseEvent, el: HfElement): void {
-    const { store } = this.ctx, sel = store.s.selection;
-    if (e.ctrlKey || e.metaKey) store.set({ selection: sel.includes(el.id) ? sel.filter((i) => i !== el.id) : [...sel, el.id] });
-    else if (e.shiftKey && sel.length) {
-      const ids = this.ctx.rows.filter((r) => r.type === "layer").map((r) => r.el.id), a = ids.indexOf(sel[0]!), b = ids.indexOf(el.id);
-      store.set({ selection: [sel[0]!, ...ids.slice(Math.min(a, b), Math.max(a, b) + 1).filter((i) => i !== sel[0])] });
-    } else store.set({ selection: [el.id] });
-  }
   private button(name: string, label: string, glyphs: SVGSVGElement[], run: () => void): HTMLButtonElement {
     return h("button", { class: `tl-b ${name}`, type: "button", "aria-label": label, title: label, onclick: (e: MouseEvent) => { e.stopPropagation(); run(); } }, ...glyphs);
   }
@@ -66,7 +46,8 @@ export class LayerTree {
   }
 
   private create(row: Row): RowView {
-    if (row.type === "layer") return this.layer(row);
+    if (row.type === "track") return this.track(row);
+    if (row.type === "gap") return { node: h("div", { class: "tl-gap" }), update() {} };
     if (row.type === "prop") return this.prop(row);
     if (row.type === "effect") return this.effect(row);
     let cur = row;
@@ -92,34 +73,20 @@ export class LayerTree {
     return node;
   }
 
-  private layer(first: Extract<Row, { type: "layer" }>): RowView {
-    let cur = first;
-    const { ctx } = this;
-    const disc = this.disclosure(() => {
-      const { open, reveal } = ctx.view;
-      reveal.delete(cur.el.id);
-      if (!open.delete(cur.el.id)) open.add(cur.el.id);
-      ctx.refresh();
-    });
-    const swatch = this.button("tl-swatch", "Label colour", [], () => {
-      const r = swatch.getBoundingClientRect();
-      popover(r.left, r.bottom + 4, h("div", { class: "tl-swatches", role: "group", "aria-label": "Label colour" }, ...LABEL_COLORS.map((c, i) =>
-        h("button", {
-          type: "button", style: `--c:${c}`, title: LABEL_NAMES[i], "aria-label": LABEL_NAMES[i], "aria-pressed": String(labelOf(cur.el) === i),
-          onclick: () => { closePopover(); this.patch(setAttr(cur.el, "data-label", String(i)), "Label colour"); },
-        }))));
-    });
-    const index = h("span", { class: "tl-index mono" }), kind = h("span", { class: "tl-kind" }), name = h("span", { class: "tl-name" });
+  /** A track header: name, then eye and lock for pictures or mute, solo and lock for sounds. */
+  private track(first: Extract<Row, { type: "track" }>): RowView {
+    let cur = first.track;
+    const { store } = this.ctx, name = h("span", { class: "tl-name" });
     name.addEventListener("dblclick", (e) => {
       e.stopPropagation();
-      const input = h("input", { class: "tl-rename", type: "text", spellcheck: "false", "aria-label": "Layer name", value: cur.el.name });
+      const input = h("input", { class: "tl-rename", type: "text", spellcheck: "false", "aria-label": "Track name", value: cur.name });
       let live = true;
       const close = (save: boolean) => {
         if (!live) return;
         live = false;
         const v = input.value.trim();
         input.replaceWith(name);
-        if (save && v && v !== cur.el.name) this.patch(setAttr(cur.el, "data-name", v), "Rename layer");
+        if (save && v && v !== cur.name) renameTrack(store, cur, v);
       };
       input.addEventListener("keydown", (k) => { k.stopPropagation(); if (k.key === "Enter") close(true); else if (k.key === "Escape") close(false); });
       input.addEventListener("blur", () => close(true));
@@ -128,39 +95,46 @@ export class LayerTree {
       input.focus();
       input.select();
     });
-    const toggles: [string, string, string, IconName, IconName][] = [
-      ["data-3d", "Enable 3D layer", "Disable 3D layer", "cube", "cube"], ["data-solo", "Solo", "Unsolo", "solo", "solo"],
-      ["data-hidden", "Hide layer", "Show layer", "eye", "eyeOff"], ["data-locked", "Lock", "Unlock", "unlock", "lock"],
-    ];
-    const flags = toggles.map(([attr, off, on, a, b]) => {
-      const node = this.button(`tl-flag ${attr.slice(5)}`, off, [icon(a, 14), ...(a === b ? [] : [icon(b, 14)])], () => this.patch(setFlag(cur.el, attr), node.title));
-      return { node, set: () => { const v = flag(cur.el, attr); node.setAttribute("aria-pressed", String(v)); node.title = v ? on : off; node.setAttribute("aria-label", node.title); } };
-    });
-    const count = h("span", { class: "mono" });
-    const fx = this.button("tl-fx", "Toggle effects", [icon("fx", 14)], () => {
-      const on = cur.el.vfx_effects.some((f) => f.enabled);
-      this.patch(setEffects(cur.el, cur.el.vfx_effects.map((f) => ({ ...f, enabled: !on }))), "Toggle effects");
-    });
-    fx.append(count);
-    const node = h("div", { class: "tl-row layer", "data-testid": "layer-row", "data-element-id": first.el.id, onclick: (e: MouseEvent) => this.select(e, cur.el) },
-      swatch, index, kind, name, fx, ...flags.map((f) => f.node), disc.node);
-    let shown = "";
+    const icons = (attr: TrackFlag, off: string, on: string, a: IconName, b: IconName) => ({ attr, off, on, el: this.button("tl-flag", off, [icon(a, 14), icon(b, 14)], () => toggleTrack(store, cur, attr)) });
+    const letter = (attr: TrackFlag, off: string, on: string, text: string) => {
+      const el = this.button(`tl-letter ${attr.slice(5)}`, off, [], () => toggleTrack(store, cur, attr));
+      el.append(text);
+      return { attr, off, on, el };
+    };
+    const lock = icons("data-locked", "Lock track", "Unlock track", "unlock", "lock");
+    const flags = first.track.audio
+      ? [letter("data-muted", "Mute track", "Unmute track", "M"), letter("data-audio-solo", "Solo track", "Unsolo track", "S"), lock]
+      : [icons("data-hidden", "Hide track", "Show track", "eye", "eyeOff"), lock];
+    const node = h("div", {
+      class: `tl-row track${first.track.audio ? " audio" : ""}`, "data-testid": "layer-row",
+      onclick: (e: MouseEvent) => {
+        const ids = cur.clips.map((c) => c.id), sel = store.s.selection;
+        store.set({ selection: e.shiftKey || e.metaKey || e.ctrlKey ? [...new Set([...sel, ...ids])] : ids });
+      },
+      oncontextmenu: (e: MouseEvent) => {
+        e.preventDefault();
+        menu(e.clientX, e.clientY, [
+          ["Rename", "Double-click", () => name.dispatchEvent(new MouseEvent("dblclick"))],
+          ["Select clips", "", () => store.set({ selection: cur.clips.map((c) => c.id) })],
+          null, ["Delete track", "", () => deleteTrack(store, cur)],
+        ]);
+      },
+    }, name, ...flags.map((f) => f.el));
     return {
       node,
       update: (r) => {
-        cur = r as typeof cur;
-        const el = cur.el, n = el.vfx_effects.length;
-        disc.set(cur.open);
-        swatch.style.setProperty("--c", dotColor(el));
-        index.textContent = String(cur.index);
-        name.textContent = name.title = el.name || el.id;
-        if (shown !== el.kind) { shown = el.kind; kind.title = el.kind; kind.replaceChildren(icon(KIND_ICON[el.kind], 14)); }
-        for (const f of flags) f.set();
-        fx.hidden = n === 0;
-        fx.setAttribute("aria-pressed", String(el.vfx_effects.some((f) => f.enabled)));
-        count.textContent = String(n);
-        node.classList.toggle("selected", this.ctx.store.s.selection.includes(el.id));
-        node.classList.toggle("dim", flag(el, "data-hidden"));
+        cur = (r as typeof first).track;
+        name.textContent = name.title = cur.name;
+        // Tests and tools find a layer by its element.
+        node.dataset.elementId = cur.clips[0]?.id ?? "";
+        for (const f of flags) {
+          const on = trackFlag(cur, f.attr);
+          f.el.setAttribute("aria-pressed", String(on));
+          f.el.title = on ? f.on : f.off;
+          f.el.setAttribute("aria-label", f.el.title);
+        }
+        node.classList.toggle("selected", cur.clips.length > 0 && cur.clips.some((c) => store.s.selection.includes(c.id)));
+        node.classList.toggle("dim", trackFlag(cur, "data-hidden"));
       },
     };
   }

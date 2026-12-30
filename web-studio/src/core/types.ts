@@ -102,7 +102,7 @@ export interface Frame { time: number; width: number; height: number; pixels: Ui
   layers: Record<string, LayerGeometry> }
 export interface RenderRequest { time: number; scale: number; draft: boolean; bypass?: boolean }
 
-export type ExportFormat = "mp4" | "av1" | "webm" | "gif" | "png" | "jpeg" | "exr" | "lottie" | "ecproj" | "html";
+export type ExportFormat = "mp4" | "av1" | "webm" | "gif" | "wav" | "png" | "jpeg" | "exr" | "lottie" | "ecproj" | "html";
 export interface ExportRequest { format: ExportFormat; fps: number; scale: number; start: number; end: number; time: number }
 
 /** `warnings`: content the format could not hold, one readable sentence each. */

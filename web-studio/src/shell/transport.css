@@ -1,0 +1,27 @@
+.vp-bar { position: relative; display: grid; grid-template-columns: minmax(76px, 1fr) auto auto; align-items: center; gap: 6px; flex: none; height: 39px; padding: 0 13px 0 6px; background: var(--panel); }
+.tp-time { position: relative; display: block; width: 76px; height: 26px; }
+.tp-short { position: absolute; inset: 0 0 0 6px; line-height: 27px; font-size: 13.5px; font-weight: 500; font-variant-numeric: tabular-nums; pointer-events: none; }
+.tp-code { width: 100px; height: 100%; padding: 0 6px; border: 0; border-radius: 5px; background: none; color: transparent; font-size: 13.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.tp-code:hover { background: var(--hover); }
+.tp-code:focus { background: var(--control); color: var(--text); outline: none; }
+.tp-time:focus-within > .tp-short { visibility: hidden; }
+.tp-mid, .tp-right { display: flex; align-items: center; }
+.tp-btn { display: grid; place-items: center; flex: none; width: 25.5px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--icon); cursor: default; }
+.tp-btn:hover { background: var(--hover); color: var(--text); }
+.tp-btn[aria-pressed="true"]:not([aria-label^="Move"]) { background: var(--on); color: var(--text); }
+.tp-space { width: 9px; }
+.tp-right { gap: 2px; font-size: 12.5px; }
+.tp-notes, .tp-note { display: inline-flex; align-items: center; gap: 9px; height: 26px; padding: 0 9px; border: 0; border-radius: 5px; background: var(--control); font-weight: 600; white-space: nowrap; cursor: default; }
+.tp-notes b { color: var(--gold); font-weight: 600; }
+.tp-note { gap: 6px; background: var(--on); }
+.tp-notes:hover, .tp-note:hover { filter: brightness(1.12); }
+.tp-note kbd { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: var(--gold); color: #1c1708; font: 600 11.5px/17px var(--sans); }
+.tp-length { padding-left: 9px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.vp-more { display: grid; gap: 8px; width: 264px; padding: 8px; }
+.vp-more > div { display: flex; align-items: center; gap: 2px; }
+.vp-more .ibtn { width: 28px; height: 26px; color: var(--text2); }
+.vp-more .ibtn[aria-pressed="true"] { background: var(--on); color: var(--text); }
+.vp-more .select { flex: 1; height: 26px; border: 0; font-size: 12px; }
+.vp-more [hidden] { display: none; }
+.vp-more small { flex: 1; color: var(--text3); font-size: 12px; }
+@container (max-width: 640px) { .tp-length { display: none; } .tp-note, .tp-notes { font-size: 0; gap: 0; } .tp-notes b, .tp-note kbd { font-size: 11.5px; } }

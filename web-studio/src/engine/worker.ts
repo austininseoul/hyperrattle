@@ -51,8 +51,9 @@ async function settle(json: string): Promise<EditResult> {
   return result;
 }
 
-function render({ time, scale, draft, bypass }: Calls["render"]["req"]): Frame {
+function render({ time, scale, draft, bypass, stills }: Calls["render"]["req"]): Frame {
   const s = engine();
+  for (const { src, bytes } of stills ?? []) s.registerAsset(src, bytes);
   const t0 = performance.now();
   const pixels = bypass ? s.renderFrameBypassedRgba(time, scale, draft) : s.renderFrameRgba(time, scale, draft);
   const ms = performance.now() - t0;
