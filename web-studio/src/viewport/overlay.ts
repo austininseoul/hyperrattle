@@ -5,7 +5,7 @@ export interface View { zoom: number; x: number; y: number }
 export interface OverlayState {
   view: View; width: number; height: number; dpr: number;
   comp: { width: number; height: number };
-  safeAreas: boolean;
+  safeAreas: boolean; thirds: boolean;
   hover: Evaluated | null; selected: Evaluated[]; handles: Evaluated | null;
   guides: { x: number[]; y: number[] }; marquee: Box | null; draft: Box | null;
   accent: string; contrast: string; soft: string; selection: string;
@@ -49,6 +49,13 @@ export function drawOverlay(c: CanvasRenderingContext2D, s: OverlayState): void 
   if (s.safeAreas) {
     c.strokeStyle = s.soft;
     for (const m of [0.05, 0.1]) c.strokeRect(...box({ left: s.comp.width * m, top: s.comp.height * m, right: s.comp.width * (1 - m), bottom: s.comp.height * (1 - m) }));
+  }
+  if (s.thirds) {
+    c.strokeStyle = "rgb(255 255 255 / 38%)";
+    for (const m of [1 / 3, 2 / 3]) {
+      const p = toScreen(s.view, { x: s.comp.width * m, y: s.comp.height * m }), a = toScreen(s.view, { x: 0, y: 0 }), b = toScreen(s.view, { x: s.comp.width, y: s.comp.height });
+      line(snap(p.x), a.y, snap(p.x), b.y); line(a.x, snap(p.y), b.x, snap(p.y));
+    }
   }
   c.strokeStyle = s.accent;
   if (s.hover) { c.globalAlpha = 0.6; outline(s.hover); c.globalAlpha = 1; }

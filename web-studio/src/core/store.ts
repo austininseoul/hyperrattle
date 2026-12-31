@@ -1,7 +1,10 @@
 import type { EditResult, EffectSpec, EngineClient, Frame, HfDocument, HfElement, PatchOp, PresetSpec } from "./types";
 
 export type Tool = "select" | "hand" | "zoom" | "text" | "shape";
-export type Rail = "elements" | "effects" | "presets";
+/** Tab of the left panel. `library` shows media: the files, or one folder. */
+export type Rail = "library" | "elements" | "effects";
+/** An open composition. The one on screen lives in the engine; the others wait here as HTML. */
+export interface Sequence { id: number; title: string; html: string; portrait: boolean }
 export interface AgentEvent { id: number; at: number; source: "local" | "agent" | "server"; title: string; detail: string }
 
 export interface State {
@@ -31,9 +34,19 @@ export interface State {
   safeAreas: boolean;
   graphOpen: boolean;
   drawerOpen: boolean;
-  /** Tab of the left drawer, which slides out of the icon rail while `railOpen`. */
   rail: Rail;
-  railOpen: boolean;
+  /** Folder shown by the library; empty shows every file. */
+  folder: string;
+  side: "properties" | "presets";
+  sequences: Sequence[];
+  sequence: number;
+  /** Sound off, for the whole studio. */
+  muted: boolean;
+  loop: boolean;
+  /** Thirds over the picture. */
+  thirds: boolean;
+  /** Increments when the selected keyframes change; they are shared by the timeline and the graph. */
+  keysRev: number;
   /** Increments to ask the inspector to focus the main field of the selected layer. */
   inspect: number;
   theme: "dark" | "light";
@@ -53,7 +66,7 @@ export class Store {
     doc: null, docId: 0, html: "", revision: 0, canUndo: false, canRedo: false, time: 0, playing: false,
     scrubbing: false, selection: [], tool: "select", quality: 0, frame: null, bypassFrame: null,
     compare: false, cached: new Set(), workArea: [0, 0], snapping: true, safeAreas: false,
-    graphOpen: false, drawerOpen: false, rail: "elements", railOpen: false, inspect: 0, theme: "dark", effects: [], presets: [], connected: false,
+    graphOpen: true, drawerOpen: false, rail: "library", folder: "SFX", side: "properties", sequences: [], sequence: 0, muted: false, loop: false, thirds: false, keysRev: 0, inspect: 0, theme: "dark", effects: [], presets: [], connected: false,
     feed: [], status: "Starting engine", error: null,
   };
   private subs = new Map<Key, Set<() => void>>();

@@ -1,5 +1,7 @@
 import { addImage } from "../core/actions";
 import { h } from "../core/dom";
+import { insertMedia } from "../core/insert";
+import { importMedia, isMedia } from "../core/media";
 import type { Store } from "../core/store";
 
 export const BLANK_HTML = `<!doctype html>
@@ -17,8 +19,11 @@ export type OpenDocument = (title: string, html: string) => Promise<void>;
 
 async function openFile(store: Store, file: File, open: OpenDocument): Promise<void> {
   if (IMAGES.split(",").includes(file.type)) return addImage(store, file);
+  if (isMedia(file)) {
+    try { return await insertMedia(store, await importMedia(file, store.s.folder)); } catch (e) { return store.set({ error: e instanceof Error ? e.message : String(e) }); }
+  }
   if (!/\.html?$/i.test(file.name) && file.type !== "text/html") {
-    store.set({ error: `${file.name} is not an HTML file or an image` });
+    store.set({ error: `${file.name} is not HTML, a picture, a video or a sound` });
     return;
   }
   try {
@@ -55,9 +60,9 @@ export function acceptDrops(target: HTMLElement, store: Store, open: OpenDocumen
   addEventListener("dragleave", (e) => { if (!e.relatedTarget) target.classList.remove("drop-target"); });
   addEventListener("drop", (e) => {
     target.classList.remove("drop-target");
-    const file = e.dataTransfer?.files[0];
-    if (!file || e.defaultPrevented) return;
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (!files.length || e.defaultPrevented) return;
     e.preventDefault();
-    void openFile(store, file, open);
+    void (async () => { for (const file of files) await openFile(store, file, open); })();
   });
 }

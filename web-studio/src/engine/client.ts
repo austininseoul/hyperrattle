@@ -1,4 +1,7 @@
-import type { EngineClient, Frame, RenderRequest } from "../core/types";
+import { Footage } from "../core/footage";
+import { audible, mixdown, wav } from "../core/sound";
+import type { EditResult, EngineClient, Frame, HfDocument, RenderRequest } from "../core/types";
+import { movie, needsMovie } from "../export/movie";
 import type { Calls, FromWorker, Op, ToWorker } from "./protocol";
 import workerUrl from "./worker.ts?worker&url";
 
@@ -71,6 +74,15 @@ export function createEngine(onCrash?: (error: Error) => void): StudioEngine {
   }
   const call = <K extends Op>(op: K, req: Calls[K]["req"]) => send(op, req).result;
 
+  // Video clips are drawn from pictures taken here: the worker has no video decoder.
+  const footage = new Footage();
+  let doc: HfDocument | null = null;
+  const edited = async (p: Promise<EditResult>): Promise<EditResult> => { const r = await p; doc = r.document; return r; };
+  const render = async (req: RenderRequest): Promise<Frame> => {
+    const stills = doc?.elements.some((e) => e.kind === "video") ? await footage.at(doc, req.time, req.scale) : [];
+    return call("render", stills.length ? { ...req, stills } : req);
+  };
+
   // One render is in flight at a time; per lane only the newest waits, older ones are dropped.
   const waiting: Record<"main" | "bypass", QueuedRender | null> = { main: null, bypass: null };
   let rendering = false;
@@ -81,20 +93,20 @@ export function createEngine(onCrash?: (error: Error) => void): StudioEngine {
     if (!job) return;
     waiting[lane] = null;
     rendering = true;
-    call("render", job.req).then(job.resolve, job.reject).finally(() => { rendering = false; pump(); });
+    render(job.req).then(job.resolve, job.reject).finally(() => { rendering = false; pump(); });
   };
 
   call("init", null).catch((e: Error) => { if (!isAbort(e)) die(e.message); });
 
   return {
     get exporting() { return exports > 0; },
-    load: (html, base = document.baseURI) => call("load", { html, base }),
-    setHtml: (html, coalesce = "") => call("setHtml", { html, key: coalesce }),
-    patch: (ops, coalesce = "") => call("patch", { ops, key: coalesce }),
-    exec: (id, params) => call("exec", { id, params }),
-    applyPreset: (elementId, presetId) => call("preset", { elementId, presetId }),
-    undo: () => call("undo", null),
-    redo: () => call("redo", null),
+    load: (html, base = document.baseURI) => edited(call("load", { html, base })),
+    setHtml: (html, coalesce = "") => edited(call("setHtml", { html, key: coalesce })),
+    patch: (ops, coalesce = "") => edited(call("patch", { ops, key: coalesce })),
+    exec: (id, params) => edited(call("exec", { id, params })),
+    applyPreset: (elementId, presetId) => edited(call("preset", { elementId, presetId })),
+    undo: () => edited(call("undo", null)),
+    redo: () => edited(call("redo", null)),
     effects: () => call("effects", null),
     presets: () => call("presets", null),
     commands: () => call("commands", null),
@@ -106,12 +118,24 @@ export function createEngine(onCrash?: (error: Error) => void): StudioEngine {
     }),
     async export(req, onProgress, signal) {
       if (signal.aborted) throw aborted("Export cancelled");
+      const scene = doc;
+      if (scene && (req.format === "wav" || (req.format === "mp4" && needsMovie(scene)))) {
+        exports++;
+        try {
+          if (req.format === "wav") return { bytes: wav(await mixdown(scene, req.start, req.end)), warnings: audible(scene).length ? [] : ["The composition has no sound, so the file is silent"] };
+          const made = await movie(scene, req, render, onProgress, signal);
+          if (made) return made;
+        } finally { exports--; }
+      }
+      const lost = scene && ["mp4", "av1", "webm", "gif"].includes(req.format)
+        ? [...(audible(scene).length ? [`${req.format.toUpperCase()} files from here are silent. MP4 H.264 keeps the sound.`] : []), ...(scene.elements.some((e) => e.kind === "video") ? ["Video clips show one frame. MP4 H.264 keeps them moving."] : [])] : [];
       const { id, result } = send("export", req, onProgress);
       const cancel = () => worker.postMessage({ cancel: id } satisfies ToWorker);
       signal.addEventListener("abort", cancel);
       exports++;
       try {
-        return await result;
+        const made = await result;
+        return { ...made, warnings: [...lost, ...made.warnings] };
       } finally {
         exports--;
         signal.removeEventListener("abort", cancel);

@@ -8,8 +8,21 @@ export type Rgba = [number, number, number, number];
 let session = 0;
 export const newKey = (): string => `insp-${++session}`;
 
+/** Diamond, fields, label, reset: the same four columns in every section. */
 export function row(label: string, ...controls: (Node | null)[]): HTMLElement {
-  return h("div", { class: "i-row" }, h("span", { class: "i-label", title: label }, label), h("div", { class: "i-ctl" }, ...controls));
+  return h("div", { class: "i-row" }, h("div", { class: "i-ctl" }, ...controls), h("span", { class: "i-label", title: label }, label));
+}
+/** A row with a keyframe diamond, and an arrow back to the default that shows while the value differs from it. */
+export function prop(syncs: Syncs, label: string, o: { key?: HTMLElement; changed?: () => boolean; reset?: () => void }, ...controls: (Node | null)[]): HTMLElement {
+  const el = row(label, ...controls);
+  if (o.key) el.prepend(o.key);
+  if (!o.changed) return el;
+  const back = h("button", { class: "ibtn i-reset", type: "button", title: `Reset ${label.toLowerCase()}`, "aria-label": `Reset ${label.toLowerCase()}`, onclick: () => o.reset?.() }, icon("reset", 14));
+  const sync = () => { const on = o.changed!(); el.classList.toggle("plain", !on); back.hidden = !on; };
+  el.append(back);
+  sync();
+  syncs.push(sync);
+  return el;
 }
 
 /** What a write returns: a promise while the edit is queued, `false` when the value was refused. */
@@ -44,7 +57,7 @@ export function num(store: Store, syncs: Syncs, o: NumField): HTMLElement {
     onScrub: (on) => { scrubbing = on; store.set({ scrubbing: on }); if (!on) sync(); },
   });
   const input = f.el.querySelector("input")!;
-  const text = (v: number) => String(Number(v.toFixed(o.precision ?? 2)));
+  const text = (v: number) => (o.fixed ? v.toFixed(o.precision ?? 2) : String(Number(v.toFixed(o.precision ?? 2))));
   let dirty = false, arrow = false, scrubbing = false;
   const sync = () => {
     const result = o.evaluated?.() ?? null;

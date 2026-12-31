@@ -26,7 +26,7 @@ export function installKeys(store: Store): void {
   const nudgeBy = (dx: number, dy: number) => {
     const ids = store.s.selection.join(" ");
     if (nudge?.ids !== ids) {
-      nudge = { key: `nudge-${++gestures}`, ids, x: 0, y: 0, axes: new Set(), time: store.s.time, from: editable(store) };
+      nudge = { key: `nudge-${++gestures}`, ids, x: 0, y: 0, axes: new Set(), time: store.s.time, from: editable(store).filter((el) => el.kind !== "audio") };
     }
     const n = nudge;
     n.x += dx;
@@ -46,6 +46,11 @@ export function installKeys(store: Store): void {
 
   // A select keeps focus after its menu closes and would swallow the next shortcut.
   addEventListener("change", (e) => { if (e.target instanceof HTMLSelectElement) e.target.blur(); });
+
+  // The same goes for a button that was clicked or dragged: Space belongs to playback. Buttons reached with Tab keep it.
+  const letGo = () => { const a = document.activeElement; if (a instanceof HTMLButtonElement && !a.closest("dialog, .tl-pop")) a.blur(); };
+  addEventListener("click", (e) => { if (e.detail > 0) letGo(); });
+  addEventListener("dragend", letGo);
 
   addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.isComposing || isTyping(e.target) || document.querySelector("dialog[open], [aria-modal='true']")) return;
@@ -67,7 +72,7 @@ export function installKeys(store: Store): void {
     if (arrow) {
       if (e.target instanceof HTMLInputElement && e.target.type === "range") return;
       const by = e.shiftKey ? 10 : 1;
-      if (s.selection.length) nudgeBy(arrow[0] * by, arrow[1] * by);
+      if (editable(store).some((el) => el.kind !== "audio")) nudgeBy(arrow[0] * by, arrow[1] * by);
       else if (arrow[0]) step(arrow[0] * by);
       else return;
     } else if (key === " ") {

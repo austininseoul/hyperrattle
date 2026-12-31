@@ -1,10 +1,11 @@
 // Layer sections. `key` describes structure: a section is rebuilt only when it changes.
 import { MOTIONS, activeMotions, applyMotion, clearMotion } from "../core/actions";
 import { h, icon, numberField, type IconName } from "../core/dom";
+import { eqOf, fadeIn, fadeOut, fromDb, panOf, toDb } from "../core/sound";
 import type { HfElement } from "../core/types";
 import { rowKeys, transformSpecs } from "../timeline/model";
-import type { Channel, Target } from "./anim";
-import { check, colorField, iconButton, newKey, num, row, select, swatches, textField, type Syncs } from "./fields";
+import { sample, type Channel, type Target } from "./anim";
+import { check, colorField, iconButton, newKey, num, prop, row, select, swatches, textField, type Syncs } from "./fields";
 
 export interface Section {
   title: string;
@@ -12,8 +13,6 @@ export interface Section {
   build: (t: Target, syncs: Syncs) => Node[];
   /** Starts folded: rarely needed. */
   folded?: (el: HfElement) => boolean;
-  /** The quick controls at the top, without a heading. */
-  bare?: true;
 }
 
 const BLEND_MODES = [
@@ -33,15 +32,16 @@ const words = (t: Target, s: Syncs): Node => textField(s, {
   put: (v, key) => t.patch({ op: "set_text", element_id: t.id, text: v }, key, "Edit text"),
 });
 
-interface ChannelOpts { factor?: number; step?: number; min?: number; max?: number; unit?: string; testid?: string; range?: readonly [number, number] }
-/** A transform value as a slider-pill, with its keyframe diamond inside. */
-function pill(t: Target, s: Syncs, c: Channel, name: string, prefix: string, o: ChannelOpts = {}): HTMLElement {
+interface ChannelOpts { factor?: number; step?: number; min?: number; max?: number; unit?: string; testid?: string; prefix?: string; glyph?: IconName; precision?: number }
+/** A transform value as a field. */
+function channel(t: Target, s: Syncs, c: Channel, name: string, o: ChannelOpts = {}): HTMLElement {
   const { factor = 1, ...rest } = o;
-  const el = num(t.store, s, { label: name, prefix, precision: 2, ...rest, get: () => t.read(c) * factor, put: (v, key) => t.write([[c, v / factor]], key) });
-  el.append(t.channelKey(s, name.toLowerCase(), () => [c]));
-  return el;
+  return num(t.store, s, { label: name, precision: 2, ...rest, get: () => t.read(c) * factor, put: (v, key) => t.write([[c, v / factor]], key) });
 }
-const pair = (...cells: Node[]) => h("div", { class: "i-pair" }, ...cells);
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+/** One channel in a row of its own, with its diamond and the way back to `rest`. */
+const channelRow = (t: Target, s: Syncs, c: Channel, name: string, rest: number, o: ChannelOpts = {}): HTMLElement =>
+  prop(s, name, { key: t.channelKey(s, name.toLowerCase(), () => [c]), changed: () => t.animated(c) || !near(t.read(c), rest), reset: () => t.write([[c, rest]], newKey()) }, channel(t, s, c, name, o));
 
 /** Writes one scale axis; `linked` moves the other in proportion. */
 function writeScale(t: Target, c: "scale_x" | "scale_y", v: number, key: string, linked: boolean): void {
@@ -51,25 +51,29 @@ function writeScale(t: Target, c: "scale_x" | "scale_y", v: number, key: string,
 }
 
 /** What people reach for first: the words, the place, scale, rotation, opacity and one colour. */
-function quick(t: Target, s: Syncs): Node[] {
-  const { width = 1920, height = 1080 } = t.store.s.doc ?? {};
-  const x = pill(t, s, "x", "Position X", "X", { testid: "inspector-x", range: [0, width] }), y = pill(t, s, "y", "Position Y", "Y", { range: [0, height] });
-  if (!visual(t.el)) return [pair(x, y), pill(t, s, "z", "Position Z", "Z", { range: [-3000, 3000], step: 5 })];
-  const scale = num(t.store, s, {
-    label: "Scale", prefix: "Scale", unit: "%", precision: 2, range: [0, 300], get: () => t.read("scale_x") * 100,
-    put: (v, key) => writeScale(t, "scale_x", v / 100, key, true),
+function transform(t: Target, s: Syncs): Node[] {
+  const place = prop(s, "Position", { key: t.channelKey(s, "position", () => ["x", "y"]) }, channel(t, s, "x", "Position X", { prefix: "X", testid: "inspector-x" }), channel(t, s, "y", "Position Y", { prefix: "Y" }));
+  if (!visual(t.el)) return [place, channelRow(t, s, "z", "Depth", 0, { step: 5 })];
+  let linked = near(t.read("scale_x"), t.read("scale_y"));
+  const scale = (c: "scale_x" | "scale_y", label: string, prefix: string) => num(t.store, s, {
+    label, prefix, unit: "%", precision: 1, get: () => t.read(c) * 100, put: (v, key) => writeScale(t, c, v / 100, key, linked),
   });
-  scale.append(t.channelKey(s, "scale", () => ["scale_x", "scale_y"]));
+  const link = iconButton("Link scale axes", "link", () => { linked = !linked; link.setAttribute("aria-pressed", String(linked)); });
+  link.setAttribute("aria-pressed", String(linked));
+  const scales = prop(s, "Scale", {
+    key: t.channelKey(s, "scale", () => ["scale_x", "scale_y"]), changed: () => t.animated("scale_x") || !near(t.read("scale_x"), 1) || !near(t.read("scale_y"), 1),
+    reset: () => t.write([["scale_x", 1], ["scale_y", 1]], newKey()),
+  }, scale("scale_x", "Scale X", "X"), scale("scale_y", "Scale Y", "Y"));
+  scales.querySelector(".i-label")!.append(link);
   const color = t.el.kind === "text"
     ? { label: "Text color", get: () => t.el.style.color ?? "", put: (v: string, key: string) => t.style("color", v, key) }
     : { label: "Fill color", get: () => t.el.style.background ?? "", put: (v: string, key: string) => t.style("background", v, key) };
   return [
     ...(t.el.kind === "text" ? [words(t, s)] : []),
-    pair(x, y),
-    scale,
-    pill(t, s, "rotation", "Rotation", "Rotation", { unit: "°", range: [-180, 180] }),
-    pill(t, s, "opacity", "Opacity", "Opacity", { factor: 100, min: 0, max: 100, unit: "%", range: [0, 100] }),
-    ...(["text", "shape"].includes(t.el.kind) ? [swatches(s, color), colorField(s, color)] : []),
+    place, scales,
+    channelRow(t, s, "rotation", "Rotation", 0, { glyph: "rotate", unit: "°", precision: 1 }),
+    channelRow(t, s, "opacity", "Opacity", 1, { glyph: "opacity", factor: 100, min: 0, max: 100, unit: "%", precision: 0 }),
+    ...(["text", "shape"].includes(t.el.kind) ? [row("Color", colorField(s, color)), swatches(s, color)] : []),
   ];
 }
 
@@ -77,12 +81,6 @@ function geometry(t: Target, s: Syncs): Node[] {
   const size = (p: "width" | "height", label: string) => num(t.store, s, {
     label, prefix: label[0], min: 0, get: () => t.el.rect[p], put: (v, key) => t.patch({ op: "set_transform", element_id: t.id, [p]: v }, key, "Resize"),
   });
-  let linked = Math.abs(t.read("scale_x") - t.read("scale_y")) < 1e-6;
-  const scale = (c: "scale_x" | "scale_y", label: string) => num(t.store, s, {
-    label, prefix: label.slice(-1), unit: "%", get: () => t.read(c) * 100, put: (v, key) => writeScale(t, c, v / 100, key, linked),
-  });
-  const link = iconButton("Link scale axes", "link", () => { linked = !linked; link.setAttribute("aria-pressed", String(linked)); });
-  link.setAttribute("aria-pressed", String(linked));
   const anchor = (axis: "x" | "y") => num(t.store, s, {
     label: `Anchor ${axis.toUpperCase()}`, prefix: axis.toUpperCase(), unit: "%",
     get: () => { const v = t.css(`data-anchor-${axis}`); return v === "" ? 50 : Number(v) * 100; },
@@ -90,10 +88,42 @@ function geometry(t: Target, s: Syncs): Node[] {
   });
   return [
     row("Size", size("width", "Width"), size("height", "Height")),
-    row("Scale", scale("scale_x", "Scale X"), scale("scale_y", "Scale Y"), link),
-    row("Anchor", anchor("x"), anchor("y")),
+    prop(s, "Anchor", { changed: () => t.css("data-anchor-x") !== "" || t.css("data-anchor-y") !== "", reset: () => { const key = newKey(); t.style("data-anchor-x", "", key); t.style("data-anchor-y", "", key); } }, anchor("x"), anchor("y")),
   ];
 }
+
+// ---- sound ----
+
+function sound(t: Target, s: Syncs): Node[] {
+  const fps = () => t.store.s.doc?.fps ?? 30, clear = (...names: string[]) => t.patch(names.map((property) => ({ op: "set_style", element_id: t.id, property, value: "" })), undefined, "Reset");
+  const gain = () => { const v = sample(t.el.keyframes, "volume", t.store.s.time); return typeof v === "number" ? v : t.el.volume; };
+  const level = num(t.store, s, {
+    label: "Level", glyph: "volume", unit: "dB", step: 0.1, min: -60, max: 12, precision: 1, fixed: true, testid: "inspector-level", get: () => Math.max(-60, toDb(gain())),
+    put: (v, key) => { const g = Number(fromDb(v <= -60 ? -80 : v).toFixed(5)); if (t.animated("volume")) t.patch(t.keyOp("volume", g), key, "Level"); else t.style("data-volume", String(g), key); },
+  });
+  const fade = (name: "data-fade-in" | "data-fade-out", label: string, glyph: IconName, get: () => number) => num(t.store, s, {
+    label, glyph, unit: "fr", step: 0.25, min: 0, max: Math.round(t.el.duration * fps()), precision: 0, get: () => Math.round(get() * fps()),
+    put: (v, key) => t.style(name, v ? String(Number((v / fps()).toFixed(5))) : "", key),
+  });
+  return [
+    prop(s, "Level", { key: t.keyButton(s, "level", () => ["volume"], gain, (_, v) => ({ op: "set_style", element_id: t.id, property: "data-volume", value: String(v) })), changed: () => t.animated("volume") || !near(t.el.volume, 1), reset: () => t.patch([
+      ...t.el.keyframes.filter((k) => k.property === "volume").map((k) => ({ op: "remove_keyframe" as const, element_id: t.id, property: "volume", time: k.time })), { op: "set_style", element_id: t.id, property: "data-volume", value: "1" }], undefined, "Reset level") }, level),
+    prop(s, "Fade in, out", { changed: () => fadeIn(t.el) + fadeOut(t.el) > 0, reset: () => clear("data-fade-in", "data-fade-out") },
+      fade("data-fade-in", "Fade in", "fadeIn", () => fadeIn(t.el)), fade("data-fade-out", "Fade out", "fadeOut", () => fadeOut(t.el))),
+    prop(s, "Pan", { changed: () => panOf(t.el) !== 0, reset: () => clear("data-pan") },
+      num(t.store, s, { label: "Pan", glyph: "pan", min: -100, max: 100, precision: 0, get: () => panOf(t.el) * 100, put: (v, key) => t.style("data-pan", v ? String(v / 100) : "", key) })),
+    ...(eqOf(t.el) ? [equaliser(t, s, clear)] : []),
+  ].flat();
+}
+function equaliser(t: Target, s: Syncs, clear: (name: string) => void): Node[] {
+  const now = () => eqOf(t.el) ?? [0, 0, 0];
+  const bands = (["Low", "Mid", "High"] as const).map((name, i) => prop(s, `${name} (${["180 Hz", "1.2 kHz", "5 kHz"][i]})`, { changed: () => now()[i] !== 0, reset: () => band(i, 0, newKey()) },
+    num(t.store, s, { label: `${name} gain`, unit: "dB", step: 0.1, min: -24, max: 24, precision: 1, fixed: true, get: () => now()[i]!, put: (v, key) => band(i, v, key) })));
+  const band = (i: number, v: number, key: string) => { const next = [...now()]; next[i] = v; t.style("data-eq", next.join(","), key); };
+  return [h("div", { class: "i-sub" }, h("span", null, "EQ"), iconButton("Remove EQ", "close", () => clear("data-eq"))), ...bands];
+}
+const speedRow = (t: Target, s: Syncs): Node => prop(s, "Speed", { changed: () => t.css("data-playback-rate") !== "", reset: () => t.style("data-playback-rate", "") },
+  num(t.store, s, { label: "Speed", glyph: "speed", unit: "%", step: 1, min: 10, max: 800, precision: 0, get: () => t.el.playback_rate * 100, put: (v, key) => t.style("data-playback-rate", String(v / 100), key) }));
 
 /** Seconds an added in or out animation takes; kept between layers. */
 let motionLength = 0.5;
@@ -116,11 +146,7 @@ function timing(t: Target, s: Syncs): Node[] {
     label, unit: "s", step: 0.02, precision: 3, min: p === "duration" ? 0.001 : 0, get: () => t.el[p],
     put: (v, key) => t.patch({ op: "set_timing", element_id: t.id, [p]: v }, key, "Timing"),
   });
-  return [
-    row("Start", field("start", "Start")),
-    row("Duration", field("duration", "Duration")),
-    row("Rate", num(t.store, s, { label: "Playback rate", unit: "×", step: 0.01, min: 0.01, get: () => t.el.playback_rate, put: (v, key) => t.style("data-playback-rate", String(v), key) })),
-  ];
+  return [row("Start, length", field("start", "Start"), field("duration", "Duration")), ...(["audio", "video"].includes(t.el.kind) ? [speedRow(t, s)] : [])];
 }
 
 const WEIGHTS = [
@@ -240,9 +266,9 @@ function threeD(t: Target, s: Syncs): Node[] {
   return [
     toggle("3D layer", "data-3d", "", () => t.el.is_3d),
     ...(t.el.is_3d ? [
-      pill(t, s, "z", "Position Z", "Depth", { range: [-2000, 2000], step: 5 }),
-      pill(t, s, "rotation_x", "Rotation X", "Tilt X", { unit: "°", range: [-180, 180] }),
-      pill(t, s, "rotation_y", "Rotation Y", "Tilt Y", { unit: "°", range: [-180, 180] }),
+      channelRow(t, s, "z", "Depth", 0, { step: 5 }),
+      channelRow(t, s, "rotation_x", "Tilt X", 0, { unit: "°" }),
+      channelRow(t, s, "rotation_y", "Tilt Y", 0, { unit: "°" }),
     ] : []),
     toggle("Casts shadows", "data-casts-shadows", "false", () => t.el.casts_shadows),
     toggle("Accepts shadows", "data-accepts-shadows", "false", () => t.el.accepts_shadows),
@@ -281,7 +307,8 @@ function expressions(t: Target, s: Syncs): Node[] {
 }
 
 const folded = () => true;
-const QUICK: Section = { title: "Transform", key: (el) => (el.kind === "audio" ? null : ""), build: quick, bare: true };
+const SOUND: Section = { title: "Sound", key: (el) => (el.kind === "audio" ? (eqOf(el) ? "eq" : "") : null), build: sound };
+const TRANSFORM: Section = { title: "Transform", key: (el) => (el.kind === "audio" ? null : ""), build: transform };
 const MOTION: Section = { title: "Motion", key: (el) => (visual(el) ? "" : null), build: motion };
 const REST: Section[] = [
   { title: "Text", key: (el) => (el.kind === "text" ? "" : null), build: text },
@@ -292,9 +319,9 @@ const REST: Section[] = [
   { title: "Shadow", key: (el) => (visual(el) ? "" : null), build: shadow, folded },
   { title: "3D", key: (el) => (visual(el) ? `${el.is_3d}` : null), build: threeD, folded },
   { title: "Blending and masks", key: (el) => (visual(el) ? "" : null), build: compositing, folded },
-  { title: "Timing", key: () => "", build: timing, folded: (el) => el.kind !== "audio" },
+  { title: "Timing", key: () => "", build: timing, folded },
   { title: "Expressions", key: (el) => (visual(el) ? "" : null), build: expressions, folded },
 ];
 
-/** The quick controls and motion first; everything else waits in folded sections below. */
-export const sectionsFor = (effects: Section): Section[] => [QUICK, MOTION, effects, ...REST];
+/** Sound, or place and motion, first; everything else waits in folded sections below. */
+export const sectionsFor = (effects: Section): Section[] => [SOUND, TRANSFORM, MOTION, effects, ...REST];

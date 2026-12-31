@@ -1,11 +1,10 @@
-import { deleteSelection, duplicateSelection, renameLayer, toggleFlag } from "../core/actions";
 import { h, icon } from "../core/dom";
-import { flag, type Store } from "../core/store";
+import type { Store } from "../core/store";
 import { Target } from "./anim";
 import { EFFECTS_SECTION } from "./applied";
 import { buildComposition, compositionKey } from "./composition";
 import type { HfElement } from "../core/types";
-import { textField, iconButton, type Syncs } from "./fields";
+import type { Syncs } from "./fields";
 import { sectionsFor, type Section } from "./sections";
 import "./inspector.css";
 
@@ -17,7 +16,6 @@ export function mountInspector(root: HTMLElement, store: Store): void {
   /** Sections the user folded or unfolded, by title. */
   const folds = new Map<string, boolean>();
   let sections: Section[] = [];
-  let headSyncs: Syncs = [];
   let shown: string | null = null;
   let target: Target | null = null;
   let mounted: Mounted[] = [];
@@ -36,7 +34,7 @@ export function mountInspector(root: HTMLElement, store: Store): void {
     const head = h("button", { class: "i-title", type: "button" });
     const paint = () => {
       const open = !(folds.get(section.title) ?? section.folded?.(target?.el ?? el) ?? false);
-      head.replaceChildren(section.title, icon(open ? "minus" : "plus", 13));
+      head.replaceChildren(icon(open ? "chevronDown" : "chevronRight", 13), section.title);
       head.setAttribute("aria-expanded", String(open));
       body.hidden = !open;
     };
@@ -45,43 +43,8 @@ export function mountInspector(root: HTMLElement, store: Store): void {
       paint();
     });
     paint();
-    return { el: h("section", { class: section.bare ? "i-sec i-quick" : "i-sec", "data-section": section.title }, section.bare ? null : head, body), body, key: null, syncs: [], paint };
+    return { el: h("section", { class: "i-sec", "data-section": section.title }, head, body), body, key: null, syncs: [], paint };
   }
-
-  /** Layer name, kind and the switches that apply to the whole layer. */
-  function header(t: Target, syncs: Syncs): HTMLElement {
-    const name = textField(syncs, { label: "Layer name", get: () => t.el.name || t.el.id, put: (v) => (v.trim() ? renameLayer(store, t.el, v.trim()) : false) });
-    name.classList.add("i-name");
-    const more = h("span", { class: "i-more" }), about = h("div", { class: "i-about" });
-    const hide = iconButton("Hide layer", "eye", () => toggleFlag(store, t.el, "data-hidden", hide.title));
-    const lock = iconButton("Lock layer", "unlock", () => toggleFlag(store, t.el, "data-locked", lock.title));
-    const paint = (b: HTMLButtonElement, on: boolean, glyph: "eye" | "eyeOff" | "lock" | "unlock", label: string) => {
-      if (b.getAttribute("aria-pressed") === String(on)) return;
-      b.setAttribute("aria-pressed", String(on));
-      b.title = label;
-      b.setAttribute("aria-label", label);
-      b.replaceChildren(icon(glyph, 14));
-    };
-    const remove = iconButton("Delete layer", "trash", () => void deleteSelection(store));
-    const sync = () => {
-      const hidden = flag(t.el, "data-hidden"), locked = flag(t.el, "data-locked"), others = store.s.selection.length - 1;
-      paint(hide, hidden, hidden ? "eyeOff" : "eye", hidden ? "Show layer" : "Hide layer");
-      paint(lock, locked, locked ? "lock" : "unlock", locked ? "Unlock layer" : "Lock layer");
-      remove.disabled = locked && others < 1;
-      const { kind, is_3d, start, duration } = t.el, what = `${is_3d ? "3D " : ""}${kind} layer`;
-      about.textContent = `${what[0]!.toUpperCase()}${what.slice(1)}, ${start.toFixed(1)} to ${(start + duration).toFixed(1)} s`;
-      more.textContent = others > 0 ? `+${others}` : "";
-      more.title = others > 0 ? `${others} more selected. Fields edit this layer.` : "";
-    };
-    sync();
-    syncs.push(sync);
-    return h("div", { class: "i-head" }, h("div", { class: "i-top" }, name, more, hide, lock,
-      iconButton("Duplicate layer", "copy", () => void duplicateSelection(store)), remove), about);
-  }
-
-  const footer = (): HTMLElement => h("div", { class: "i-foot" },
-    h("button", { class: "tbtn", type: "button", onclick: () => void duplicateSelection(store) }, icon("copy", 15), "Duplicate"),
-    h("button", { class: "tbtn", type: "button", onclick: () => void deleteSelection(store) }, icon("trash", 15), "Delete"));
 
   /** Puts the cursor in the field a new layer is most likely to need. */
   function focusMain(): void {
@@ -110,9 +73,7 @@ export function mountInspector(root: HTMLElement, store: Store): void {
       if (target) {
         sections = sectionsFor(EFFECTS_SECTION);
         mounted = sections.map((section) => mountSection(section, el!));
-        headSyncs = [];
-        panel.append(header(target, headSyncs), ...mounted.map((m) => m.el));
-        mounted[1]!.el.after(footer());
+        panel.append(...mounted.map((m) => m.el));
       }
     }
     if (id === null) return;
@@ -126,7 +87,6 @@ export function mountInspector(root: HTMLElement, store: Store): void {
       } else for (const sync of compSyncs) sync();
       return;
     }
-    for (const sync of headSyncs) sync();
     sections.forEach((section, i) => {
       const m = mounted[i]!;
       const key = section.key(el);

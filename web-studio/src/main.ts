@@ -1,4 +1,7 @@
 import "./styles/tokens.css";
+import { missingMedia } from "./core/insert";
+import { restoreMedia } from "./core/media";
+import { SoundPlayer } from "./core/sound";
 import { Store } from "./core/store";
 import { demos } from "./demos/index";
 import { createEngine } from "./engine/client";
@@ -6,6 +9,7 @@ import { FrameScheduler } from "./engine/frames";
 import { mountShell } from "./shell/index";
 import { installKeys } from "./shell/keys";
 import { connectLive } from "./shell/live";
+import { openSequence } from "./shell/tabs";
 
 declare global {
   interface Window {
@@ -32,17 +36,16 @@ async function boot(): Promise<void> {
     drawerOpen: localStorage.getItem("hr.drawer") === "open",
   });
 
+  await restoreMedia();
   const open = async (title: string, html: string) => {
-    await store.load(html);
-    // A rejected document leaves the previous one open, so the title must not change either.
-    if (store.s.error === null) current = title;
-    shell.setTitle(current);
+    if (!(await openSequence(store, title, html))) return;
+    const lost = store.s.doc ? missingMedia(store.s.doc) : [];
+    if (lost.length) store.set({ error: `${lost.length} media ${lost.length === 1 ? "file is" : "files are"} not in this browser: ${lost.slice(0, 3).join(", ")}` });
   };
   const wanted = new URLSearchParams(location.search).get("demo");
   const first = demos.find((d) => d.id === wanted) ?? demos[0]!;
-  let current = first.name;
-  const shell = mountShell(document.getElementById("app")!, store, open);
-  shell.setTitle(current);
+  const player = new SoundPlayer(store);
+  mountShell(document.getElementById("app")!, store, player, open);
   new FrameScheduler(store, () => !engine.exporting);
   installKeys(store);
 

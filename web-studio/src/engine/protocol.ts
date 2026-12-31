@@ -10,7 +10,8 @@ export interface Calls {
   preset: { req: { elementId: string; presetId: string }; res: EditResult };
   undo: { req: null; res: EditResult };
   redo: { req: null; res: EditResult };
-  render: { req: RenderRequest; res: Frame };
+  /** `stills`: pictures of the video clips at this time, for sources whose picture changed. */
+  render: { req: RenderRequest & { stills?: { src: string; bytes: Uint8Array }[] }; res: Frame };
   export: { req: ExportRequest; res: ExportResult };
   effects: { req: null; res: EffectSpec[] };
   presets: { req: null; res: PresetSpec[] };

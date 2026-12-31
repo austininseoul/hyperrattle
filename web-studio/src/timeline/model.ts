@@ -1,10 +1,11 @@
 // Pure row, keyframe, snapping and timing logic. No DOM layout, no drawing.
 import { easingPoints, flag, type Store } from "../core/store";
+import { notesOf, tracksOf, type Track } from "../core/tracks";
 import type { HfDocument, HfElement, HfKeyframe, PatchOp } from "../core/types";
 
-export const ROW = 28;
-export const RULER = 28;
-export const PAD = 12;
+export const ROW = 25;
+export const RULER = 27;
+export const PAD = 10;
 
 export const kebab = (s: string): string => s.trim().toLowerCase().replace(/[\s_]+/g, "-");
 
@@ -19,12 +20,16 @@ export interface PropSpec {
   min?: number;
   max?: number;
 }
-export type Row =
-  | { type: "layer"; key: string; el: HfElement; index: number; open: boolean }
+type RowKind =
+  | { type: "track"; key: string; track: Track }
+  /** The bar between pictures and sounds. */
+  | { type: "gap"; key: string }
   | { type: "group"; key: string; el: HfElement; label: string; open: boolean }
   | { type: "effect"; key: string; el: HfElement; fx: number }
   | { type: "mask"; key: string; el: HfElement }
   | { type: "prop"; key: string; el: HfElement; spec: PropSpec; depth: number };
+/** `top` counts from the first row, without the ruler. */
+export type Row = RowKind & { top: number; height: number };
 export type PropRow = Extract<Row, { type: "prop" }>;
 
 export type Reveal = "position" | "scale" | "rotation" | "opacity" | "animated";
@@ -45,6 +50,8 @@ export interface View {
   clips: Map<string, Clip>;
   /** Seconds the selected keys are displaced by during a drag. */
   keyShift: number;
+  /** Where the clip or file being dragged would land. */
+  drop: { key: string; start: number; duration: number; free: boolean } | null;
 }
 export interface Clip { start: number; duration: number; shift: number }
 
@@ -55,6 +62,7 @@ const REVEAL: Record<Reveal, string[]> = {
 };
 
 export function transformSpecs(el: HfElement): PropSpec[] {
+  if (el.kind === "audio") return [P(["volume"], "Level", 100, "%", 1, 0, 400)];
   const out = [P(["x"], "Position X"), P(["y"], "Position Y")];
   if (el.is_3d) out.push(P(["z"], "Position Z"));
   out.push(P(["scale", "scale_x", "scale_y"], "Scale", 100, "%", 0.5));
@@ -69,36 +77,44 @@ function effectSpecs(el: HfElement, i: number): PropSpec[] {
 }
 export const rowKeys = (el: HfElement, spec: PropSpec): HfKeyframe[] => el.keyframes.filter((k) => spec.props.includes(k.property));
 
-/** Front layer first. */
+const HEIGHT: Record<Track["role"], number> = { graphics: 39, camera: 50, sync: 38, voice: 44, sfx: 33, music: 40 };
+export const GAP = 9;
+
+/** Front track first, sounds last. The keyframe rows of an opened clip follow its track. */
 export function buildRows(doc: HfDocument | null, view: View): Row[] {
-  const rows: Row[] = [];
-  const els = doc?.elements ?? [];
-  for (let i = els.length - 1; i >= 0; i--) {
-    const el = els[i]!, id = el.id, open = view.open.has(id);
-    rows.push({ type: "layer", key: id, el, index: els.length - i, open });
-    if (!open) continue;
-    const prop = (spec: PropSpec, depth: number) => rows.push({ type: "prop", key: `${id}/${spec.props[0]}`, el, spec, depth });
-    const mode = view.reveal.get(id);
-    if (mode) {
-      const all = [...transformSpecs(el), ...el.vfx_effects.flatMap((_, f) => effectSpecs(el, f))];
-      for (const s of all) if (mode === "animated" ? rowKeys(el, s).length > 0 : REVEAL[mode].includes(s.props[0]!)) prop(s, 1);
-      continue;
-    }
-    const group = (name: string, label: string): boolean => {
-      const key = `${id}/#${name}`, isOpen = !view.closed.has(key);
-      rows.push({ type: "group", key, el, label, open: isOpen });
-      return isOpen;
-    };
-    if (group("transform", "Transform")) for (const s of transformSpecs(el)) prop(s, 2);
-    if (el.vfx_effects.length && group("effects", "Effects")) {
-      el.vfx_effects.forEach((_, f) => {
-        rows.push({ type: "effect", key: `${id}/#fx${f}`, el, fx: f });
-        for (const s of effectSpecs(el, f)) prop(s, 3);
-      });
-    }
-    if (el.mask_path && group("masks", "Masks")) rows.push({ type: "mask", key: `${id}/#mask`, el });
-  }
+  const rows: Row[] = [], tracks = tracksOf(doc);
+  let top = 0;
+  const push = (row: RowKind, height = ROW) => { rows.push({ ...row, top, height }); top += height; };
+  // A composition of many single layers keeps them all in reach.
+  const dense = tracks.length > 12;
+  tracks.forEach((track, i) => {
+    if (track.audio && !tracks[i - 1]?.audio && i > 0) push({ type: "gap", key: "#gap" }, GAP);
+    push({ type: "track", key: track.key, track }, dense && track.role === "graphics" ? 30 : HEIGHT[track.role]);
+    for (const el of track.clips) if (view.open.has(el.id)) details(el, view, push);
+  });
   return rows;
+}
+function details(el: HfElement, view: View, push: (row: RowKind) => void): void {
+  const id = el.id, prop = (spec: PropSpec, depth: number) => push({ type: "prop", key: `${id}/${spec.props[0]}`, el, spec, depth });
+  const mode = view.reveal.get(id);
+  if (mode) {
+    const all = [...transformSpecs(el), ...el.vfx_effects.flatMap((_, f) => effectSpecs(el, f))];
+    for (const s of all) if (mode === "animated" ? rowKeys(el, s).length > 0 : REVEAL[mode].includes(s.props[0]!)) prop(s, 1);
+    return;
+  }
+  const group = (name: string, label: string): boolean => {
+    const key = `${id}/#${name}`, isOpen = !view.closed.has(key);
+    push({ type: "group", key, el, label, open: isOpen });
+    return isOpen;
+  };
+  if (group("transform", `${el.name || id}: Transform`)) for (const s of transformSpecs(el)) prop(s, 2);
+  if (el.vfx_effects.length && group("effects", "Effects")) {
+    el.vfx_effects.forEach((_, f) => {
+      push({ type: "effect", key: `${id}/#fx${f}`, el, fx: f });
+      for (const s of effectSpecs(el, f)) prop(s, 3);
+    });
+  }
+  if (el.mask_path && group("masks", "Masks")) push({ type: "mask", key: `${id}/#mask`, el });
 }
 
 // ---- values ----
@@ -147,6 +163,7 @@ function baseValue(el: HfElement, prop: string): number | number[] {
     case "rotation_x": return el.rot_xyz[0];
     case "rotation_y": return el.rot_xyz[1];
     case "opacity": return el.style.opacity ?? 1;
+    case "volume": return el.volume;
   }
   const m = /^vfx\.(\d+)\.(.+)$/.exec(prop);
   const v = m ? el.vfx_effects[Number(m[1])]?.params[m[2]!] : undefined;
@@ -185,6 +202,7 @@ export function staticOps(el: HfElement, prop: string, value: number | number[])
       case "rotation": return [{ op: "set_transform", element_id: id, rotation: value }];
       case "opacity": return [{ op: "set_transform", element_id: id, opacity: value }];
       case "z": return [attr(el, "data-pos-z", String(value))];
+      case "volume": return [attr(el, "data-volume", String(value))];
       case "rotation_x": return [attr(el, "data-rot-x", String(value))];
       case "rotation_y": return [attr(el, "data-rot-y", String(value))];
     }
@@ -250,7 +268,7 @@ export function moveKeyOps(refs: KeyRef[], dt: number, fps: number): { ops: Patc
 export const replaceKeyOps = (el: HfElement, from: number, key: HfKeyframe): PatchOp[] =>
   [...(from === key.time ? [] : [removeKey(el, { ...key, time: from })]), addKey(el, key.property, key.time, key.value, key.easing)];
 
-const hasMedia = (el: HfElement): boolean => ["video", "audio", "lottie", "composition"].includes(el.kind);
+export const hasMedia = (el: HfElement): boolean => ["video", "audio", "lottie", "composition"].includes(el.kind);
 
 export type ClipDrag = "move" | "in" | "out";
 export function dragClip(el: HfElement, mode: ClipDrag, dt: number, fps: number): Clip {
@@ -292,6 +310,7 @@ export function snapCandidates(store: Store, exclude: ReadonlySet<string>, withC
   const out = [0, doc.duration, ...workArea];
   if (withCti) out.push(time);
   for (const e of doc.elements) if (!exclude.has(e.id)) out.push(e.start, e.start + e.duration);
+  for (const n of notesOf(doc)) out.push(n.time);
   return out;
 }
 

@@ -35,6 +35,13 @@ The bundled fonts in `assets/fonts/` are licensed under the **SIL Open Font Lice
 
 Vector stroke icons in [`rune-app/src/ui/icons.rs`](rune-app/src/ui/icons.rs) follow the clean minimalist stroke style inspired by Lucide (ISC / MIT licenses) and are authored directly as inline SVG path descriptors for the Rune canvas renderer.
 
+## Web Studio Example Media
+
+- `web-studio/public/sfx/*.wav` and `web-studio/public/demo/slow-keys.wav`: synthesized for this project (sound effects by `web-studio/scripts/make-sfx.mjs`).
+- `web-studio/public/demo/voice-take.wav`: synthetic speech made with Piper, voice `en_US-bryce-medium` (public domain dataset).
+- `web-studio/public/demo/take-01.jpg`: AI-generated picture of a person who does not exist.
+- `web-studio/public/demo/aperture.png`: drawn for this project.
+
 ## Rust Crates
 
 `rattlefx-engine` (`rust-engine/Cargo.toml`) uses the following direct crates (each under its own license, pinned in `rust-engine/Cargo.lock`):

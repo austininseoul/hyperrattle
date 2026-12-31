@@ -3,6 +3,7 @@ import { addLayers, canSplit, centerSelection, deleteSelection, duplicateSelecti
 import { h, icon, type IconName } from "../core/dom";
 import type { State, Store, Tool } from "../core/store";
 import type { HfElement, PatchOp } from "../core/types";
+import { transport } from "../shell/transport";
 import { evaluateElement, type Evaluated } from "./evaluate";
 import { bounds, boxHitsQuad, changes, hitTest, isActive, isLocked, moveAnchor, pickable, resizeBox, rotationFrom, round2, seenCorners, snapAxis, snapTargets, transformOps, unseen, type Box, type Point } from "./geometry";
 import { lensOf } from "./lens";
@@ -18,10 +19,9 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   const ctx = overlay.getContext("2d");
   const split = h("div", { class: "vp-split", role: "separator", "aria-label": "Compare divider" }, h("span", null, "Original"), h("span", null, "Effects"));
   const stage = h("div", { class: "vp-stage", tabindex: "-1", "aria-label": "Composition" });
-  const bar = h("div", { class: "vp-bar" });
   // Spans exactly the composition, unlike the timeline, which zooms and scrolls.
   const scrub = h("input", { class: "vp-scrub", type: "range", min: 0, max: 1, step: "any", value: 0, "aria-label": "Time", "data-testid": "timeline-scrubber" });
-  const vp = h("div", { class: "vp empty" }, stage, bar, scrub);
+  const vp = h("div", { class: "vp empty" }, stage, scrub);
   root.append(vp);
 
   const view: View = { zoom: 1, x: 0, y: 0 };
@@ -72,7 +72,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
 
   function refit(): void {
     if (!s.doc || !width || !height) return;
-    view.zoom = Math.max(0.01, Math.min((width - 28) / s.doc.width, (height - 22) / s.doc.height));
+    view.zoom = Math.max(0.01, Math.min((width - 22) / s.doc.width, (height - 20) / s.doc.height));
     view.x = (width - s.doc.width * view.zoom) / 2;
     view.y = (height - s.doc.height * view.zoom) / 2;
   }
@@ -114,7 +114,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
       const main = editor ? null : handled(), over = hover && !s.selection.includes(hover) && !drag ? byId(hover) : undefined;
       const live = s.playing || editor ? [] : s.selection.map(byId).filter((e): e is HfElement => !!e && isActive(e, s.time) && e.kind !== "audio");
       drawOverlay(ctx, {
-        view, width, height, dpr, comp: doc, safeAreas: s.safeAreas, hover: over && !s.playing ? evaluate(over, s.time) : null,
+        view, width, height, dpr, comp: doc, safeAreas: s.safeAreas, thirds: s.thirds, hover: over && !s.playing ? evaluate(over, s.time) : null,
         selected: live.map((e) => evaluate(e, s.time)), handles: main && evaluate(main, s.time), guides, marquee, draft,
         accent: colors.accent, contrast: colors.contrast, soft: colors.soft, selection: colors.selection,
       });
@@ -389,7 +389,7 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   zoom.addEventListener("change", () => { if (zoom.value === "fit") { fit = true; invalidate(); } else zoomTo(Number(zoom.value)); zoom.blur(); });
   const quality = h("select", { class: "select", "aria-label": "Preview resolution", title: "Preview resolution" }, ...([[0, "Auto"], [1, "Full"], [0.5, "1/2"], [0.25, "1/4"]] as const).map(([v, t]) => h("option", { value: v }, t)));
   quality.addEventListener("change", () => { store.set({ quality: Number(quality.value) as State["quality"] }); quality.blur(); });
-  const toggles = ([["snapping", "magnet", "Snap to layers, center and guides"], ["safeAreas", "safe", "Safe-area guides"], ["compare", "compare", "Compare original and effects"]] as ["snapping" | "safeAreas" | "compare", IconName, string][])
+  const toggles = ([["snapping", "magnet", "Snap to layers, center and guides"], ["compare", "compare", "Compare original and effects"]] as ["snapping" | "compare", IconName, string][])
     .map(([key, name, label]) => ({ key, el: button(name, label, () => store.set({ [key]: !s[key] })) }));
   const size = h("span", { class: "vp-read" });
   const action = (name: IconName, label: string, title: string, run: () => void) =>
@@ -399,7 +399,8 @@ export function mountViewport(root: HTMLElement, store: Store): void {
     splitAction, action("copy", "Duplicate", "Duplicate (Ctrl+D)", () => void duplicateSelection(store)),
     button("centerH", "Center horizontally", () => centerSelection(store, "x")), button("centerV", "Center vertically", () => centerSelection(store, "y")),
     button("trash", "Delete (Del)", () => void deleteSelection(store)));
-  bar.append(...tools.map((t) => t.el), h("span", { class: "vp-rule" }), zoom, quality, h("span", { class: "vp-rule" }), ...toggles.map((t) => t.el), h("span", { class: "vp-gap" }), actions, size);
+  const more = h("div", { class: "vp-more" }, h("div", null, ...tools.map((t) => t.el), h("span", { class: "vp-gap" }), ...toggles.map((t) => t.el)), h("div", null, zoom, quality), actions, h("div", null, size));
+  vp.append(h("div", { class: "vp-bar" }, ...transport(store, more)));
 
   scrub.addEventListener("input", () => {
     if (!s.doc) return;
@@ -431,17 +432,16 @@ export function mountViewport(root: HTMLElement, store: Store): void {
   };
   const context = () => {
     actions.hidden = editable(store).length === 0;
-    size.hidden = !actions.hidden;
     readout();
   };
   const document_ = () => {
     vp.classList.toggle("empty", !s.doc);
     if (!s.doc) editor?.finish(false);
     if (s.doc) scrub.max = String(s.doc.duration);
-    size.textContent = s.doc ? `${s.doc.width} × ${s.doc.height}` : "";
+    size.textContent = s.doc ? `${s.doc.width} × ${s.doc.height}, ${round2(s.doc.fps)} fps` : "";
     context();
   };
-  store.on(["tool", "snapping", "safeAreas", "compare", "quality"], controls);
+  store.on(["tool", "snapping", "safeAreas", "thirds", "compare", "quality"], controls);
   store.on(["time"], readout);
   store.on(["doc"], document_);
   store.on(["selection"], context);

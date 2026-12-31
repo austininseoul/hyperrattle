@@ -4,14 +4,15 @@ import type { ExportFormat } from "../core/types";
 import { download, fileStem } from "./download";
 import "./export.css";
 
-/** `frames`: a sequence over a range; `still`: the current frame; `doc`: the document itself. */
-type Shape = "frames" | "still" | "doc";
+/** `frames`: a sequence over a range; `sound`: the mix over a range; `still`: the current frame; `doc`: the document itself. */
+type Shape = "frames" | "sound" | "still" | "doc";
 /** `minSide`: set for video, whose encoders take even sizes of at least this many pixels a side. */
 const FORMATS: { id: ExportFormat; label: string; ext: string; shape: Shape; text: string; minSide?: number }[] = [
-  { id: "mp4", label: "MP4 H.264", ext: "mp4", shape: "frames", text: "Plays everywhere", minSide: 2 },
+  { id: "mp4", label: "MP4 H.264", ext: "mp4", shape: "frames", text: "With sound", minSide: 2 },
   { id: "webm", label: "WebM AV1", ext: "webm", shape: "frames", text: "Small, for the web", minSide: 16 },
   { id: "av1", label: "MP4 AV1", ext: "mp4", shape: "frames", text: "Smaller, slower", minSide: 16 },
   { id: "gif", label: "GIF", ext: "gif", shape: "frames", text: "Short loops" },
+  { id: "wav", label: "WAV", ext: "wav", shape: "sound", text: "Sound mix only" },
   { id: "png", label: "PNG", ext: "png", shape: "still", text: "Current frame" },
   { id: "jpeg", label: "JPEG", ext: "jpg", shape: "still", text: "Current frame" },
   { id: "exr", label: "OpenEXR", ext: "exr", shape: "still", text: "Frame, for grading" },
@@ -115,17 +116,19 @@ export function openExport(store: Store): void {
       input.disabled = tooSmall(minSide);
       small.textContent = input.disabled ? `Needs ${minSide} px a side` : text;
     }
-    scaleRow.hidden = f.shape === "doc";
-    fpsRow.hidden = rangeRow.hidden = f.shape !== "frames";
-    customRow.hidden = f.shape !== "frames" || range.value !== "custom";
+    const ranged = f.shape === "frames" || f.shape === "sound";
+    scaleRow.hidden = f.shape === "doc" || f.shape === "sound";
+    fpsRow.hidden = f.shape !== "frames";
+    rangeRow.hidden = !ranged;
+    customRow.hidden = !ranged || range.value !== "custom";
     const [a, b] = bounds(), rate = Number(fps.value), length = Math.max(0, b - a);
-    spec.textContent = [
+    spec.textContent = f.shape === "sound" ? `48 kHz stereo · ${length.toFixed(1)}s` : [
       dims().join(" × "),
       ...(f.shape === "frames" ? [`${Number(rate.toFixed(3))} fps`, `${length.toFixed(1)}s`, `${Math.round(length * rate)} frames`]
         : f.shape === "still" ? [`frame at ${timecode(time, doc.fps)}`] : ["whole composition"]),
     ].join(" · ");
-    serverRow.hidden = !store.s.connected;
-    const invalid = f.shape === "frames" && range.value === "custom" && !(to > from);
+    serverRow.hidden = !store.s.connected || f.shape === "sound";
+    const invalid = ranged && range.value === "custom" && !(to > from);
     const reason = tooSmall(f.minSide) ? `${f.label} needs at least ${f.minSide} px a side`
       : invalid ? "End must be after start" : "";
     go.disabled = abort !== null || reason !== "";
@@ -150,7 +153,7 @@ export function openExport(store: Store): void {
     const [w, ht] = dims();
     let start = 0, end = doc.duration;
     if (f.shape === "still") { start = time; end = time + 1 / doc.fps; }
-    else if (f.shape === "frames") [start, end] = bounds();
+    else if (f.shape === "frames" || f.shape === "sound") [start, end] = bounds();
     const req = {
       format: f.id,
       fps: f.shape === "frames" ? Number(fps.value) : doc.fps,
@@ -158,8 +161,8 @@ export function openExport(store: Store): void {
       start, end,
       time: f.shape === "still" ? time : start,
     };
-    const name = `${fileStem(doc.composition_id)}-${w}x${ht}.${f.ext}`;
-    const remote = store.s.connected && server.checked;
+    const name = `${fileStem(doc.composition_id)}${f.shape === "sound" ? "" : `-${w}x${ht}`}.${f.ext}`;
+    const remote = store.s.connected && server.checked && f.shape !== "sound";
     const controller = new AbortController();
     abort = controller;
     busy(true);

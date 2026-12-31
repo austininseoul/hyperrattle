@@ -1,5 +1,6 @@
 // Shared by the track canvas and the graph editor: time mapping, palette, ruler, CTI, zoom and pan.
 import { timecode, type Store } from "../core/store";
+import { notesOf, type Note } from "../core/tracks";
 import { LivePatch, PAD, RULER, quantize, snapCandidates, snapTo, tickStep, type Row, type View } from "./model";
 
 export interface Ctx {
@@ -13,10 +14,9 @@ export interface Ctx {
   /** Keyframe selection changed. */
   keysChanged(): void;
   scrollRows(dy: number): void;
-  menu(x: number, y: number): void;
 }
 
-const TOKENS = ["chrome", "panel", "raised", "line", "line-strong", "text", "text2", "text3", "accent", "accent-text", "lane", "selection", "hover", "ok", "warn", "keyframe", "playhead", "clip", "clip-line", "clip-on", "clip-on-line", "wave", "wave-bg", "curve", "fill-grip", "axis-x", "axis-y", "axis-z", "on-primary"] as const;
+const TOKENS = ["chrome", "panel", "raised", "line", "line-strong", "text", "text2", "text3", "accent", "accent-text", "lane", "selection", "hover", "ok", "warn", "keyframe", "playhead", "clip", "clip-line", "clip-on", "clip-on-line", "wave", "wave-bg", "curve", "fill-grip", "axis-x", "axis-y", "axis-z", "on-primary", "tick", "note", "lane-audio", "lane-line", "lane-gap"] as const;
 export type Palette = Record<(typeof TOKENS)[number], string>;
 
 export class Surface {
@@ -58,15 +58,17 @@ export class Surface {
     const d = this.ctx.store.s.doc;
     return d ? Math.max(1, (this.canvas.clientWidth || this.w) - PAD * 2) / Math.max(d.duration, 1 / d.fps) : 100;
   }
-  get maxPps(): number { return Math.max(this.fitPps, (this.ctx.store.s.doc?.fps ?? 30) * 48); }
+  /** Zoomed out, a quarter of the view stays free behind the last clip. */
+  get minPps(): number { return this.fitPps * 0.75; }
+  get maxPps(): number { return Math.max(this.minPps, (this.ctx.store.s.doc?.fps ?? 30) * 48); }
   clampScroll(): void {
     const v = this.ctx.view, dur = this.ctx.store.s.doc?.duration ?? 0;
-    v.scrollX = Math.max(0, Math.min(v.scrollX, dur * v.pps + PAD * 2 - this.canvas.clientWidth));
+    v.scrollX = Math.max(0, Math.min(v.scrollX, dur * v.pps + PAD + this.canvas.clientWidth * 0.25 - this.canvas.clientWidth));
   }
   /** Keeps the time under `x` in place. */
   zoom(pps: number, x: number): void {
     const v = this.ctx.view, t = this.t(x);
-    v.pps = Math.min(this.maxPps, Math.max(this.fitPps, pps));
+    v.pps = Math.min(this.maxPps, Math.max(this.minPps, pps));
     v.scrollX = PAD + t * v.pps - x;
     this.clampScroll();
     this.ctx.redraw();
@@ -94,25 +96,21 @@ export class Surface {
       g.fillRect(a, 0, 3, 5);
       g.fillRect(b - 3, 0, 3, 5);
     }
-    const { major, minor } = tickStep(this.ctx.view.pps, doc.fps, 120), step = major / minor;
+    const { major, minor } = tickStep(this.ctx.view.pps, doc.fps, 100), rate = Math.max(1, Math.round(doc.fps));
+    // Whole seconds are halved once; a fraction of a second keeps its frame marks.
+    const parts = major % rate === 0 && major > rate ? 2 : minor, step = major / parts;
     const last = Math.round(doc.duration * doc.fps);
-    g.font = "11px 'JetBrains Mono', monospace";
+    g.font = "10.5px 'Segoe UI', Inter, system-ui, sans-serif";
     g.textAlign = "left";
-    const rate = Math.max(1, Math.round(doc.fps)), seconds = major % rate === 0;
-    const label = (f: number) => (seconds ? `${f / rate}s` : timecode(f / doc.fps, doc.fps).slice(3));
-    const cap = this.x(this.ctx.store.s.time);
-    let used = -Infinity;
-    for (let n = Math.max(0, Math.floor((this.t(0) * doc.fps) / step)); ; n++) {
-      const f = n * step, x = Math.round(this.x(f / doc.fps)) + 0.5;
-      if (x > w || f > last) break;
-      const big = n % minor === 0;
-      if (!big) { g.fillStyle = pal["line-strong"]; g.fillRect(x - 0.5, RULER - 6, 1, 3); continue; }
-      // The last label ends at its mark. One the playhead cap would touch gives way to it.
-      const text = label(f), wide = g.measureText(text).width, left = Math.min(x - 0.5, w - PAD - wide);
-      g.fillStyle = pal.text3;
-      if (left < used) continue;
-      used = left + wide + 10;
-      if (cap < left - 8 || cap > left + wide + 8) g.fillText(text, left, 14);
+    for (let n = Math.max(0, Math.floor((this.t(-90) * doc.fps) / step)); ; n++) {
+      const f = n * step, x = Math.round(this.x(f / doc.fps));
+      if (x > w) break;
+      const big = n % parts === 0;
+      g.fillStyle = big ? pal["tick"] : pal["line-strong"];
+      g.fillRect(x, big ? RULER - 15 : RULER - 7, 1, big ? 15 : 7);
+      if (!big) continue;
+      g.fillStyle = f > last ? pal.text3 : pal.text2;
+      g.fillText(timecode(f / doc.fps, doc.fps).replace(/^00:/, ""), x + 4, 9.5);
     }
     if (cached.size) {
       g.fillStyle = pal.wave;
@@ -121,17 +119,31 @@ export class Surface {
       for (let f = Math.max(0, Math.floor(this.t(0) * doc.fps)); f <= f1 + 1; f++) {
         const hit = f <= f1 && cached.has(f);
         if (hit && run < 0) run = f;
-        else if (!hit && run >= 0) { g.fillRect(this.x(run / doc.fps), RULER - 2, ((f - run) / doc.fps) * this.ctx.view.pps, 1); run = -1; }
+        else if (!hit && run >= 0) { g.fillRect(this.x(run / doc.fps), RULER - 1, ((f - run) / doc.fps) * this.ctx.view.pps, 1); run = -1; }
       }
     }
+    for (const n of notesOf(doc)) {
+      const x = Math.round(this.x(n.time));
+      if (x < -10 || x > w + 10) continue;
+      g.fillStyle = n.done ? pal["line-strong"] : pal.note;
+      g.beginPath();
+      g.roundRect(x - 6, RULER - 16, 12, 9, 2.5);
+      g.moveTo(x - 3, RULER - 7.5); g.lineTo(x + 3, RULER - 7.5); g.lineTo(x, RULER - 4); g.closePath();
+      g.fill();
+    }
+  }
+  /** The note whose mark is under the pointer. */
+  noteAt(x: number, y: number): Note | null {
+    if (y < RULER - 17 || y > RULER) return null;
+    return notesOf(this.ctx.store.s.doc).find((n) => Math.abs(this.x(n.time) - x) <= 7) ?? null;
   }
   cti(): void {
     const { g, pal } = this, x = Math.round(this.x(this.ctx.store.s.time)) + 0.5;
     if (x < -8 || x > this.w + 8) return;
     g.fillStyle = pal.playhead;
-    g.fillRect(x - 0.5, 8, 1, this.h - 8);
+    g.fillRect(x - 0.5, RULER - 8, 1, this.h - RULER + 8);
     g.beginPath();
-    g.moveTo(x - 6, 5); g.lineTo(x + 6, 5); g.lineTo(x, 16);
+    g.moveTo(x - 6, RULER - 16); g.lineTo(x + 6, RULER - 16); g.lineTo(x + 6, RULER - 9); g.lineTo(x, RULER - 3); g.lineTo(x - 6, RULER - 9);
     g.closePath();
     g.fill();
   }

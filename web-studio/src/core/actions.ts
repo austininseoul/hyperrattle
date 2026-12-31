@@ -4,7 +4,8 @@ import {
 } from "../timeline/model";
 import { evaluateElement } from "../viewport/evaluate";
 import { bounds, corners, dataKeyed, isLocked, pickable, round2, transformOps, zIndex, type Box } from "../viewport/geometry";
-import type { Store } from "./store";
+import { flag, type Store } from "./store";
+import { clipEnd, isFree, trackOf, tracksOf } from "./tracks";
 import type { HfDocument, HfElement, HfKeyframe, PatchOp } from "./types";
 
 // ---- targets ----
@@ -71,7 +72,7 @@ export async function addLayers(store: Store, label: string, specs: LayerSpec[])
   if (!doc) return null;
   const { start, duration } = layerSpan(doc, store.s.time);
   const z = Math.max(0, ...doc.elements.map(zIndex));
-  let track = Math.max(-1, ...doc.elements.map((e) => e.track_index));
+  let track = Math.max(-1, ...tracksOf(doc).map((t) => t.index));
   // Repeated inserts cascade; an exact overlap would look as if the click did nothing.
   const step = Math.round(Math.min(doc.width, doc.height) * 0.04), first = specs[0]!;
   let shift = 0;
@@ -167,7 +168,10 @@ function duplicateHtml(store: Store, el: HfElement, id: string): string | null {
   for (const [property, value] of Object.entries(el.style.css_raw)) {
     if (!property.startsWith("data-") && !node.style.getPropertyValue(property)) node.style.setProperty(property, value);
   }
-  if (el.keyframes.length > 0) node.setAttribute("data-keyframes", JSON.stringify(el.keyframes));
+  // A copied sound plays after the first one when its track has room; two at once would only be louder.
+  const own = el.kind === "audio" ? trackOf(store.s.doc!, el) : undefined, by = own && isFree(own, clipEnd(el), clipEnd(el) + el.duration) ? el.duration : 0;
+  if (by) node.setAttribute("data-start", String(round(el.start + by)));
+  if (el.keyframes.length > 0) node.setAttribute("data-keyframes", JSON.stringify(el.keyframes.map((k) => ({ ...k, time: round(k.time + by) }))));
   return node.outerHTML;
 }
 
@@ -222,6 +226,11 @@ export function centerSelection(store: Store, axis: "x" | "y"): void {
 
 export const toggleFlag = (store: Store, el: HfElement, name: "data-hidden" | "data-locked", label: string): void =>
   void store.patch(setFlag(el, name), undefined, label);
+/** Switches a flag on every selected layer; it goes off only when all of them have it. */
+export function setClipFlag(store: Store, name: string): void {
+  const els = store.s.doc?.elements.filter((e) => store.s.selection.includes(e.id)) ?? [], on = !els.every((e) => flag(e, name));
+  if (els.length) void store.patch(els.map((e) => setAttr(e, name, on ? "true" : "")), undefined, `${on ? "Set" : "Clear"} ${name.replace("data-", "")}`);
+}
 export const renameLayer = (store: Store, el: HfElement, name: string): Promise<unknown> =>
   store.patch(setAttr(el, "data-name", name), undefined, "Rename layer");
 

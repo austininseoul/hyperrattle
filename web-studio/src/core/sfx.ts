@@ -1,0 +1,21 @@
+// Written by scripts/make-sfx.mjs. File name and length in seconds.
+export const SFX: readonly (readonly [file: string, duration: number])[] = [
+  ["camera-click.wav", 1.1],
+  ["futuristic-ui.wav", 4.71],
+  ["camera-shutter.wav", 1.2],
+  ["impact-deep.wav", 5.6],
+  ["swoosh-ui.wav", 2.6],
+  ["ui-motion-rise.wav", 1.4],
+  ["cinematic-whoosh.wav", 4.8],
+  ["light-reveal.wav", 4.6],
+  ["room-tone.wav", 16.5],
+  ["small-tick.wav", 0.9],
+  ["bell-notification.wav", 1.4],
+  ["large-whoosh.wav", 3.1],
+  ["magical-sparkle.wav", 3.8],
+  ["hissing-whoosh.wav", 4.7],
+  ["magical-twinkle.wav", 3.6],
+  ["cash-register.wav", 2.18],
+  ["glitch-22.wav", 1.05],
+  ["boom-low.wav", 6.6],
+];

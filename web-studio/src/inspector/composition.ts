@@ -2,6 +2,7 @@
 import { h, icon } from "../core/dom";
 import { ASPECTS, resizeComposition } from "../core/resize";
 import type { Store } from "../core/store";
+import { isPrivate } from "../core/tracks";
 import { colorField, num, row, textField, type Syncs } from "./fields";
 
 const START_TAG = /<[a-zA-Z][\w-]*(?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*\s*\/?>/g;
@@ -31,7 +32,7 @@ export const compositionKey = (store: Store): string =>
   `${Object.keys(store.s.doc?.variables ?? {}).join("|")}#${JSON.stringify(store.s.doc?.diagnostics ?? [])}`;
 
 const BACKDROPS: [color: string, name: string][] = [
-  ["#090a0e", "Obsidian"], ["#20232b", "Graphite"], ["#ffffff", "White"], ["#f1ede4", "Paper"], ["#12305c", "Navy"], ["#335cff", "Cobalt"], ["#0f5b4c", "Pine"], ["#e8542f", "Vermilion"],
+  ["#090a0e", "Black"], ["#20232b", "Graphite"], ["#ffffff", "White"], ["#f1ede4", "Paper"], ["#12305c", "Navy"], ["#335cff", "Cobalt"], ["#0f5b4c", "Pine"], ["#e8542f", "Vermilion"],
 ];
 
 export function buildComposition(store: Store, syncs: Syncs): Node[] {
@@ -42,7 +43,7 @@ export function buildComposition(store: Store, syncs: Syncs): Node[] {
       put: (v, key) => void store.patch({ op: "set_composition_meta", [p]: v }, key, `Composition ${p}`),
     });
   const group = (title: string, ...children: Node[]) =>
-    h("section", { class: "i-sec" }, h("h3", { class: "i-title" }, title), h("div", { class: "i-body" }, ...children));
+    h("section", { class: "i-sec" }, h("h3", { class: "i-title" }, icon("chevronDown", 13), title), h("div", { class: "i-body" }, ...children));
   const setBackground = (v: string, key?: string) => {
     const html = withRootBackground(store.s.html, v);
     if (html !== null) void store.setHtml(html, key);
@@ -61,9 +62,9 @@ export function buildComposition(store: Store, syncs: Syncs): Node[] {
   const backdrops = BACKDROPS.map(([color, name]) =>
     h("button", { class: "i-chip", type: "button", style: `--c:${color}`, title: name, "aria-label": `${name} background`, onclick: () => setBackground(color) }));
   const tip = h("section", { class: "i-tip" }, h("strong", null, "Quick start"),
-    ...[["Click a layer to edit it, or drag it on the canvas."], ["Double-click text on the canvas to retype it."], ["Split at the playhead", "S"], ["Play or pause", "Space"], ["Duplicate", "Ctrl+D"], ["Undo", "Ctrl+Z"]]
+    ...[["Click a layer to edit it, or drag it on the canvas."], ["Double-click text on the canvas to retype it."], ["Split at the playhead", "S"], ["Leave a note", "F1"], ["Play or pause", "Space"], ["Duplicate", "Ctrl+D"], ["Undo", "Ctrl+Z"]]
       .map(([text, key]) => h("div", null, h("span", null, text!), key ? h("kbd", null, key) : null)));
-  const variables = Object.keys(doc().variables).map((name) =>
+  const variables = Object.keys(doc().variables).filter((name) => !isPrivate(name)).map((name) =>
     row(name, textField(syncs, {
       label: name, mono: true, get: () => doc().variables[name] ?? "",
       put: (value) => void store.patch({ op: "set_variable", name, value }, undefined, `Set ${name}`),
